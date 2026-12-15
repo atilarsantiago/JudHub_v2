@@ -274,8 +274,8 @@ class ConfiguracaoForaDoCodigoTest(SimpleTestCase):
         self.assertEqual([e.id for e in erros], ["judhub.E001"])
 
     def test_config_dentro_da_pasta_do_codigo_impede_de_subir(self):
-        amb = dict(os.environ, JUDHUB_ARQUIVO_CONFIG=str(settings.BASE_DIR / "contas" / "x.env"))
+        amb = dict(AMBIENTE, JUDHUB_ARQUIVO_CONFIG=str(settings.BASE_DIR / "contas" / "x.env"))
         r = subprocess.run([sys.executable, "-c", "import judhub.settings"], cwd=settings.BASE_DIR, env=amb,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("não pode apontar para dentro da pasta do código", r.stderr)
