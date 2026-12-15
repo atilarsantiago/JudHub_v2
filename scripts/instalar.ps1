@@ -1,0 +1,28 @@
+# Instala o JudHub na máquina (Windows). Rodar dentro de C:\JudHub\app:  powershell -ExecutionPolicy Bypass -File scripts\instalar.ps1
+$ErrorActionPreference = "Stop"
+function Confere($passo) { if ($LASTEXITCODE -ne 0) { Write-Host "Falhou: $passo"; exit 1 } }
+$app = Split-Path -Parent $PSScriptRoot
+$dados = "C:\JudHub\dados"
+New-Item -ItemType Directory -Force -Path $dados | Out-Null
+
+# 1. Ambiente Python isolado
+if (-not (Test-Path "$app\.venv")) { python -m venv "$app\.venv"; Confere "criar ambiente Python" }
+& "$app\.venv\Scripts\python.exe" -m pip install --upgrade pip | Out-Null
+& "$app\.venv\Scripts\python.exe" -m pip install -r "$app\requirements.txt"; Confere "instalar bibliotecas"
+
+# 2. Arquivo .env (fica só na máquina; nunca vai para o GitHub)
+if (-not (Test-Path "$app\.env")) {
+    $chave = & "$app\.venv\Scripts\python.exe" -c "import secrets; print(secrets.token_urlsafe(50))"
+    $temPg = $null -ne (Get-Command psql -ErrorAction SilentlyContinue)
+    $banco = if ($temPg) { "postgres" } else { "sqlite" }
+    (Get-Content "$app\.env.exemplo") `
+        -replace '^JUDHUB_CHAVE_SECRETA=.*', "JUDHUB_CHAVE_SECRETA=$chave" `
+        -replace '^JUDHUB_BANCO=.*', "JUDHUB_BANCO=$banco" | Set-Content -Encoding UTF8 "$app\.env"
+    Write-Host "Criado $app\.env (banco: $banco). Se for postgres, preencha JUDHUB_BANCO_SENHA antes de seguir."
+    if ($temPg) { exit 0 }
+}
+
+# 3. Banco, perfis e gancho que barra dados e senhas antes de cada commit
+& "$app\.venv\Scripts\python.exe" "$app\manage.py" migrate; Confere "preparar o banco"
+git -C $app config core.hooksPath .githooks
+Write-Host "Pronto. Crie o primeiro usuário:  .venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN `"Seu Nome`" --perfil Administrador"

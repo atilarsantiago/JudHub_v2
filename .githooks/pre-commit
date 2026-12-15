@@ -1,0 +1,3 @@
+#!/bin/sh
+# Gancho da máquina: roda antes de cada commit. Ligar uma vez com:  git config core.hooksPath .githooks
+python scripts/verificar_envio.py || python3 scripts/verificar_envio.py

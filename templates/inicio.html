@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<div class="cartao">
+  <h2 style="margin-top:0">Olá, {{ user.first_name|default:user.get_username }}</h2>
+  <p>Perfil: {% for p in perfis %}{{ p }}{% if not forloop.last %}, {% endif %}{% empty %}nenhum perfil atribuído{% endfor %}</p>
+  <p style="color:var(--suave)">Fase 0: login, perfis e registro de auditoria. Painel gerencial e busca de processos chegam na Fase 1.</p>
+  {% if perms.contas.administrar_usuarios or perms.contas.ver_auditoria %}<p><a class="botao" href="{% url 'admin:index' %}">Administração</a></p>{% endif %}
+</div>
+{% endblock %}
