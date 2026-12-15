@@ -1,56 +1,38 @@
-# ===== JudHub: NADA de dados, senhas ou configuracao local no GitHub =====
-# Configuracao local e segredos
+# ===== JudHub: LISTA DO QUE PODE IR PARA O GITHUB. Todo o resto fica fora. =====
+# Regra objetiva: só entram os tipos de arquivo de código listados abaixo. Configuração (.env), senhas, chaves,
+# bancos, bases, planilhas, relatórios e registros não estão na lista e por isso nunca entram.
+# Para liberar um tipo novo, só por PR com auditoria (o verificar_envio.py tem a mesma lista e também barra).
+
+# 1. Ignora tudo
+*
+# 2. Volta a enxergar as pastas (para achar o código dentro delas)
+!*/
+# 3. Libera só estes tipos
+!.gitignore
+!.gitattributes
+!.env.exemplo
+!.githooks/*
+!.github/**/*.yml
+!.github/**/*.md
+!*.py
+!*.md
+!*.ps1
+!requirements.txt
+!**/templates/**/*.html
+!**/static/**/*.css
+!**/static/**/*.js
+!.claude/settings.json
+
+# 4. Mesmo sendo desses tipos, nunca entram:
 .env
 .env.*
 !.env.exemplo
-*.pem
-*.key
-*.pfx
-*.p12
-segredos/
-# Dados e bases (ficam fora da pasta do codigo, em C:\JudHub\dados ou C:\00_DADOS_JUDICIALIZACAO)
+.venv/
+venv/
+__pycache__/
 dados/
 saidas/
 exportados/
-*.csv
-*.csv.gz
-*.xlsx
-*.xlsm
-*.xls
-*.parquet
-*.pkl
-*.pickle
-*.json.gz
-*.zip
-*.7z
-*.db
-*.sqlite3
-*.sqlite
-*.sqlite3-journal
-*.db-journal
-*-wal
-*-shm
-*.duckdb
-*.dump
-*.bak
-*.pdf
-*.pptx
-# Relatorios exportados (HTML gerado fica fora; modelos ficam em templates/)
-*.html
-!**/templates/**/*.html
-# Registros
+segredos/
 logs/
-*.log
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.pytest_cache/
-.coverage
-htmlcov/
 staticfiles/
-# Sistema
-.DS_Store
-Thumbs.db
-desktop.ini

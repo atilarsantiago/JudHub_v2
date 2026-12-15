@@ -1,3 +1,5 @@
+<!-- Antes de enviar este texto: salve-o num arquivo e rode  python scripts/verificar_envio.py --mensagem ARQUIVO  (nada de número de processo, nome de pessoa, senha ou dado real aqui) -->
+
 ## O que muda
 
 <!-- uma ou duas frases -->
@@ -6,7 +8,7 @@
 
 Revisão independente, só do que importa. Marque e cole o resultado.
 
-- [ ] Envio seguro: nenhuma senha, chave, `.env`, base, banco ou relatório no PR (verificação de envio passou)
+- [ ] Envio seguro (docs/SEGREDOS.md): nenhuma senha, chave, `.env`, base, banco ou relatório no PR; ganchos ligados, sem pular os ganchos nem forçar arquivo ignorado; verificação de envio e gitleaks passaram
 - [ ] Perfis: toda tela, busca e exportação nova confere o perfil no servidor; testes de perfil passam
 - [ ] Números: teste de ouro passou na máquina com as bases reais (ou não se aplica); mudança proposital de total explicada aqui
 - [ ] Funcional: conferido na tela, no computador e no celular quando mexe em tela
