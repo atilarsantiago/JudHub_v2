@@ -134,3 +134,32 @@ class FalhaRegistradaTest(TestCase):
         cont = ex.comparar(a, b, limite=1)["por_bloco"]
         self.assertEqual(cont, {"SF": 2, "L": 1})  # conta todas, não só as listadas
         self.assertNotIn("123456", str(cont))
+
+
+class SempreDeterministicoTest(TestCase):
+    def test_rodar_usa_sempre_o_involucro(self):
+        from unittest import mock
+        with _pasta_teste() as d, override_settings(PASTA_DADOS=Path(d), PASTA_BASES_CONSOLIDADAS=Path(d) / "bases"):
+            (Path(d) / "bases" / "prontas").mkdir(parents=True)  # sem bases reais (também roda no GitHub)
+            tmp = ex.criar_tmp("t")
+            with mock.patch.object(ex.subprocess, "run", side_effect=RuntimeError("parar")) as run, \
+                 self.assertRaises(RuntimeError):
+                ex.rodar(ex.SCRIPT_APP, Path(d) / "s.json", Path(d) / "h.csv.gz", tmp)
+            comando, amb = run.call_args.args[0], run.call_args.kwargs["env"]
+            self.assertEqual(comando[2], str(ex.DETERMINISTA))
+            self.assertEqual(comando[3], str(ex.SCRIPT_APP))
+            self.assertEqual(amb["PYTHONHASHSEED"], "0")
+            ex.apagar_tmp(tmp)
+
+    def test_motor_tem_o_set_que_o_involucro_corrige(self):
+        # O invólucro age logo depois do "SET threads" do motor; se essa linha sumir, o modo determinístico não liga.
+        self.assertIn("SET threads", ex.SCRIPT_APP.read_text(encoding="utf-8"))
+
+    def test_involucro_falha_se_o_motor_nao_pedir_o_set(self):
+        import subprocess
+        import sys
+        with _pasta_teste() as d:
+            falso = Path(d) / "sem_set.py"
+            falso.write_text("import duckdb\nduckdb.connect().execute('SELECT 1')\n", encoding="utf-8")
+            r = subprocess.run([sys.executable, "-B", str(ex.DETERMINISTA), str(falso)], capture_output=True)
+        self.assertEqual(r.returncode, 3)
