@@ -22,4 +22,22 @@ A aplicação confere, ao subir, que os ganchos do git estão ligados: o `git` p
 
 Regra de segredos: veja `docs/SEGREDOS.md`.
 
+## Motor gerencial e teste de ouro
+
+O motor é uma cópia das regras e do motor do painel gerencial (`motor/nucleo`). A origem e as mudanças de encaixe estão em `motor/ORIGEM.md`. Ele lê as bases prontas mais recentes de `JUDHUB_PASTA_BASES\prontas` e o histórico do painel de auditoria mais recente (`JUDHUB_HISTORICO_PAINEL`; se vazio, `Downloads\Painel Judicializacao`).
+
+- **Rodar o motor:** `.venv\Scripts\python.exe manage.py rodar_motor`
+  - Grava em `C:\JudHub\dados\motor\<data_hora>\dados.json` e `resumo.json`.
+  - Leva cerca de 4 minutos.
+  - A rodada fica no registro de auditoria, com quem rodou, quando, as datas das bases, a duração e o resultado.
+  - Para dizer quem rodou: `--usuario LOGIN`. Para usar outro histórico: `--historico ARQUIVO`.
+- **Teste de ouro:** `.venv\Scripts\python.exe manage.py teste_de_ouro`
+  - Roda o motor do JudHub e o script original (`C:\00_DADOS_JUDICIALIZACAO\codigo\gerencial_dados.py`) sobre as mesmas bases e compara os dois resultados chave por chave. Só o horário de geração é ignorado.
+  - Passa só se forem idênticos.
+  - Mostra os totais principais: casos, casos Cível, bloqueio 2026 de todas as naturezas e despesamento Cível 2026.
+  - O relatório fica em `C:\JudHub\dados\teste_de_ouro\`.
+  - Leva cerca de 8 minutos.
+- **Temporários:** ficam só em `C:\JudHub\dados\tmp` e são apagados no fim. Nada é gravado na pasta das bases, em Downloads, no OneDrive ou no Drive.
+- **Testes do código:** `manage.py test` também roda o motor com as bases reais quando a pasta das bases existe (mais 4 minutos). No GitHub, sem bases, esse teste é pulado.
+
 Uso interno · Átila Rodrigues Santiago · versão 0.2

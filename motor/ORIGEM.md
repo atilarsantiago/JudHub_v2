@@ -1,0 +1,65 @@
+# Origem do motor (motor/nucleo)
+
+As regras e o motor gerencial são **cópias** dos arquivos que geram o painel gerencial v20/v21, na pasta
+`C:\00_DADOS_JUDICIALIZACAO\codigo` do notebook. As regras não foram reescritas. Toda mudança futura nas regras é feita por PR,
+com teste de ouro e explicação de qualquer número que mudar.
+
+Copiados em 15/12/2026.
+
+| Arquivo | md5 do original | md5 da cópia | Situação |
+| --- | --- | --- | --- |
+| `regras.py` | `d6030c83deb0f115977753a3e1fa9b00` | `d6030c83deb0f115977753a3e1fa9b00` | cópia exata |
+| `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
+| `gerencial_dados.py` | `bd41eb681e167e2b32d7c3a6dbf938c3` | `635ec82f81fbddbfdcfd44cb143799ef` | 4 mudanças de encaixe (abaixo) |
+
+`gerencial_dados.py` só importa, além das bibliotecas (duckdb, pandas, numpy), `areas` e `regras`. Os outros arquivos da
+pasta `codigo` (montagem do HTML, conversão das bases, versão externa) não fazem parte do motor de dados.
+`motor/nucleo/__init__.py` é novo e vazio.
+
+O md5 da cópia é conferido pelo teste `motor.tests.CopiasTest`. Se um arquivo mudar sem atualizar esta tabela, o teste falha.
+
+## Mudanças de encaixe em gerencial_dados.py
+
+As mudanças tratam só de onde ler e gravar. Nenhuma linha de cálculo mudou.
+
+```diff
+@@ linha 21: caminho de bibliotecas do ambiente antigo (não existe no JudHub; as bibliotecas vêm do .venv)
+-sys.path.insert(0, os.path.expanduser('~/py'))
+@@ linha 24: pasta das bases prontas vem do comando (antes: pasta vizinha à do script)
+-... PR = os.path.join(PASTA, 'prontas')
++... PR = os.environ['JUDHUB_MOTOR_PRONTAS']   # JudHub: pasta prontas/ vem do comando (era PASTA/prontas)
+@@ linha 27: histórico do painel de auditoria passa a ser obrigatório (antes: padrão em ~/mnt/Downloads/...)
+-HIST = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser('~/mnt/Downloads/Painel Judicializacao/historico.csv.gz')
++HIST = sys.argv[2]   # JudHub: histórico do painel de auditoria é obrigatório (era padrão em ~/mnt/Downloads)
+@@ linha 40: pasta temporária do DuckDB vem do comando (antes: ~/conv_tmp)
+-c.execute(f"SET temp_directory='{os.path.expanduser('~/conv_tmp')}'")
++c.execute(f"SET temp_directory='{os.environ['JUDHUB_MOTOR_TMP']}'")   # JudHub: temporários na pasta do comando (era ~/conv_tmp)
+```
+
+- **Saída:** continua sendo o 1º argumento. O motor grava `SAIDA.parcial` e troca pelo nome final, sem nenhum outro arquivo.
+  Ele não grava pickle nem cópia extra, então não houve nada a tirar.
+- **Variáveis:** `JUDHUB_MOTOR_PRONTAS` e `JUDHUB_MOTOR_TMP` são preenchidas por `motor/execucao.py`, a partir de
+  `JUDHUB_PASTA_BASES\prontas` e `JUDHUB_PASTA_DADOS\tmp\...`.
+
+## Como o original roda no teste de ouro
+
+O `teste_de_ouro` roda o script original sem mudar nada nele.
+
+- **Bases:** o original lê `prontas` ao lado da sua própria pasta, que é a mesma pasta das bases que a cópia lê.
+- **Temporários:** a "casa" do usuário (`USERPROFILE`/`HOME`) aponta para a pasta temporária do JudHub, então o `~/conv_tmp`
+  do original fica dentro de `C:\JudHub\dados\tmp`.
+- **Pasta das bases:** o Python roda com `-B`, para não criar `__pycache__` na pasta das bases.
+
+## Ordem fixa no teste de ouro (motor/determinista.py)
+
+O motor pede ao DuckDB 4 núcleos e `preserve_insertion_order=false`. Com isso, uma consulta sem ORDER BY (por exemplo
+`SELECT DISTINCT evento`) devolve as linhas em ordem diferente a cada rodada. Os totais não mudam, mas mudam a ordem das
+listas e os códigos dos dicionários. Na primeira tentativa, o original comparado com a cópia acusou 446 mil diferenças, todas
+de posição, com os totais iguais.
+
+Por isso o teste de ouro roda **os dois lados** pelo mesmo invólucro, `motor/determinista.py`:
+- logo depois do SET do motor, o invólucro troca para 1 núcleo e `preserve_insertion_order=true`;
+- `PYTHONHASHSEED=0` fixa a ordem dos conjuntos do Python.
+
+Nem o script nem as regras mudam: só a execução fica determinística. Com isso, os dois JSON saem idênticos, fora o horário de
+geração. O `rodar_motor` do dia a dia roda o motor sem o invólucro, como o original.

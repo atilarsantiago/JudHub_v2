@@ -58,6 +58,8 @@ CSRF_TRUSTED_ORIGINS = [o.strip() for o in env("JUDHUB_ORIGENS_CONFIAVEIS", "").
 # Pastas de dados: sempre FORA da pasta do código
 PASTA_DADOS = Path(env("JUDHUB_PASTA_DADOS", r"C:\JudHub\dados"))
 PASTA_BASES_CONSOLIDADAS = Path(env("JUDHUB_PASTA_BASES", r"C:\00_DADOS_JUDICIALIZACAO"))
+# histórico do painel de auditoria (arquivo historico.csv.gz ou a pasta dele; usa o mais recente da pasta)
+HISTORICO_PAINEL = Path(env("JUDHUB_HISTORICO_PAINEL", "") or Path.home() / "Downloads" / "Painel Judicializacao")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -68,6 +70,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "contas",
     "auditoria",
+    "motor",
 ]
 
 MIDDLEWARE = [
