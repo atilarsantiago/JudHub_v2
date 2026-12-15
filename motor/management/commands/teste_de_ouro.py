@@ -8,6 +8,7 @@ o relatório fica em JUDHUB_PASTA_DADOS/teste_de_ouro/<data_hora>.json.
 import datetime as dt
 import getpass
 import json
+import os
 from pathlib import Path
 
 from django.conf import settings
@@ -48,12 +49,12 @@ class Command(BaseCommand):
             tot_app, tot_ori = ex.totais(app, hist), ex.totais(ori, hist)
             identico = difs["total"] == 0
             detalhe.update(resultado="idêntico" if identico else "diferente", diferencas=difs["total"],
-                           diferencas_por_bloco=ex.por_bloco(difs["itens"]), duracao_s={"judhub": seg_app, "original": seg_ori},
+                           diferencas_por_bloco=difs["por_bloco"], duracao_s={"judhub": seg_app, "original": seg_ori},
                            bases=res_app.get("bases", {}), totais=tot_app)
             relatorio = dict(detalhe, todas_listadas=difs["itens"], totais_original=tot_ori)
             pasta_rel = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "teste_de_ouro")
             pasta_rel.mkdir(parents=True, exist_ok=True)
-            (pasta_rel / f"{ex.carimbo()}.json").write_text(json.dumps(relatorio, ensure_ascii=False, indent=1), encoding="utf-8")
+            (pasta_rel / f"{ex.carimbo()}_{os.getpid()}.json").write_text(json.dumps(relatorio, ensure_ascii=False, indent=1), encoding="utf-8")
             registrar(None, RegistroAuditoria.Evento.RODADA_MOTOR, usuario_nome=quem, **detalhe)
         except BaseException as e:  # toda falha (inclusive Ctrl+C) vai para o registro
             detalhe.update(resultado="falhou", erro=ex.descrever_falha(e),

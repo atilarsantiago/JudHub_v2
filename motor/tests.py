@@ -19,8 +19,11 @@ from motor import execucao as ex
 ORIGEM = Path(__file__).resolve().parent / "ORIGEM.md"
 def _pasta_teste():
     """Pasta temporária dos testes: dentro de C:\\JudHub\\dados\\tmp quando ela existe (na máquina); no GitHub, a padrão."""
-    base = Path(settings.PASTA_DADOS) / "tmp"
-    return tempfile.TemporaryDirectory(dir=base if base.is_dir() else None)
+    dados = Path(settings.PASTA_DADOS)
+    if dados.is_dir():
+        (dados / "tmp").mkdir(exist_ok=True)
+        return tempfile.TemporaryDirectory(dir=dados / "tmp")
+    return tempfile.TemporaryDirectory()
 
 
 TEM_BASES = (Path(settings.PASTA_BASES_CONSOLIDADAS) / "prontas").is_dir() and ex.SCRIPT_APP.is_file()
@@ -126,7 +129,8 @@ class FalhaRegistradaTest(TestCase):
         self.assertNotIn("valor secreto", str(r.detalhe))
 
     def test_registro_nao_leva_chaves_internas(self):
-        itens = ["/SF/123456-7/9: JudHub 1 x original 2", "/SF/a765432-b/0: JudHub 1 x original 3", "/L: tamanho"]
-        cont = ex.por_bloco(itens)
-        self.assertEqual(cont, {"SF": 2, "L": 1})
+        a = {"SF": {"123456-7": [1, 2], "a765432-b": [0]}, "L": [1]}
+        b = {"SF": {"123456-7": [1, 9], "a765432-b": [3]}, "L": [1, 2]}
+        cont = ex.comparar(a, b, limite=1)["por_bloco"]
+        self.assertEqual(cont, {"SF": 2, "L": 1})  # conta todas, não só as listadas
         self.assertNotIn("123456", str(cont))

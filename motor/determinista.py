@@ -3,7 +3,7 @@
 Uso: python -B determinista.py SCRIPT SAIDA.json HISTORICO.csv.gz
 
 O motor pede ao DuckDB 4 núcleos e "preserve_insertion_order=false". Com isso, consultas sem ORDER BY (por exemplo
-SELECT DISTINCT evento) devolvem as linhas numa ordem diferente a cada rodada. Os números não mudam, mas as listas e os
+SELECT DISTINCT evento) devolvem as linhas numa ordem diferente a cada rodada. Os totais conferidos não mudaram, mas as listas e os
 códigos dos dicionários mudam de posição, e a comparação chave por chave acusa diferenças que não existem.
 Para o teste de ouro, logo depois desse SET, este invólucro troca para 1 núcleo e preserve_insertion_order=true. Os dois
 lados (cópia e original) rodam com o mesmo invólucro. As regras e o script não mudam: só a execução fica determinística.

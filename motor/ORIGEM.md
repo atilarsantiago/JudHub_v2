@@ -53,7 +53,7 @@ O `teste_de_ouro` roda o script original sem mudar nada nele.
 ## Ordem fixa no teste de ouro (motor/determinista.py)
 
 O motor pede ao DuckDB 4 núcleos e `preserve_insertion_order=false`. Com isso, uma consulta sem ORDER BY (por exemplo
-`SELECT DISTINCT evento`) devolve as linhas em ordem diferente a cada rodada. Os totais não mudam, mas mudam a ordem das
+`SELECT DISTINCT evento`) devolve as linhas em ordem diferente a cada rodada. Os totais conferidos não mudaram, mas mudam a ordem das
 listas e os códigos dos dicionários. Na primeira tentativa, o original comparado com a cópia acusou 446 mil diferenças, todas
 de posição, com os totais iguais.
 
@@ -62,4 +62,6 @@ Por isso o teste de ouro roda **os dois lados** pelo mesmo invólucro, `motor/de
 - `PYTHONHASHSEED=0` fixa a ordem dos conjuntos do Python.
 
 Nem o script nem as regras mudam: só a execução fica determinística. Com isso, os dois JSON saem idênticos, fora o horário de
-geração. O `rodar_motor` do dia a dia roda o motor sem o invólucro, como o original.
+geração. O `rodar_motor` do dia a dia roda o motor sem o invólucro, como o original. Com vários núcleos, além da ordem, valores
+escolhidos por `any_value` e somas com casas decimais podem variar levemente entre rodadas. Isso vem do motor original. O
+teste de ouro prova a igualdade no modo de 1 núcleo. Usar o invólucro também no dia a dia fica para decidir por PR.

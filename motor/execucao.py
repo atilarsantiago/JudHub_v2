@@ -19,7 +19,7 @@ from django.core.management.base import CommandError
 NUCLEO = Path(__file__).resolve().parent / "nucleo"
 SCRIPT_APP = NUCLEO / "gerencial_dados.py"
 DETERMINISTA = Path(__file__).resolve().parent / "determinista.py"
-PROIBIDAS = ("onedrive", "google drive", "googledrive", "\\downloads", "/downloads")
+PROIBIDAS = ("onedrive", "google drive", "googledrive", "meu drive", "my drive", "\\downloads", "/downloads")
 LIMITE_SEGUNDOS = 30 * 60
 
 
@@ -83,7 +83,8 @@ def rodar(script, saida_json, historico, tmp, deterministico=False):
     saida_json = pasta_gravavel(saida_json)
     tmp = pasta_gravavel(tmp)
     saida_json.parent.mkdir(parents=True, exist_ok=True)
-    amb = dict(os.environ)
+    # Ambiente sem a configuração do JudHub (chave secreta, senha do banco etc. não vão para o motor)
+    amb = {k: v for k, v in os.environ.items() if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE"))}
     amb.update({
         "JUDHUB_MOTOR_PRONTAS": str(pasta_prontas()),
         "JUDHUB_MOTOR_TMP": str(tmp / "duckdb"),
@@ -159,16 +160,6 @@ def md5(caminho):
     return hashlib.md5(Path(caminho).read_bytes()).hexdigest()
 
 
-def por_bloco(itens):
-    """Para o registro de auditoria: só a contagem de diferenças por bloco do primeiro nível do JSON.
-    O caminho completo pode conter chaves que são números de pasta ou processo; ele fica só no relatório."""
-    cont = {}
-    for i in itens:
-        bloco = i.split(": ", 1)[0].strip("/").split("/", 1)[0] or "/"
-        cont[bloco] = cont.get(bloco, 0) + 1
-    return cont
-
-
 def descrever_falha(e):
     """Texto da falha para o registro: a mensagem só quando é nossa (CommandError); senão, só o tipo do erro."""
     if isinstance(e, CommandError):
@@ -180,10 +171,12 @@ def comparar(a, b, caminho="", difs=None, limite=30):
     """Compara dois JSON (a = JudHub, b = original) chave por chave, sem tolerância nos números.
     Devolve {'total': nº de diferenças, 'itens': as primeiras 'limite' descritas}."""
     if difs is None:
-        difs = {"total": 0, "itens": []}
+        difs = {"total": 0, "itens": [], "por_bloco": {}}
 
     def anota(msg):
         difs["total"] += 1
+        bloco = (caminho or "/").strip("/").split("/", 1)[0] or "/"
+        difs["por_bloco"][bloco] = difs["por_bloco"].get(bloco, 0) + 1
         if len(difs["itens"]) < limite:
             difs["itens"].append(f"{caminho or '/'}: {msg}")
 
