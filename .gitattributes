@@ -1,3 +1,5 @@
 # Ganchos do git rodam no sh: precisam de fim de linha LF mesmo no Windows
 .githooks/* text eol=lf
 *.sh text eol=lf
+# Cópias do motor: guardadas byte a byte (o md5 é conferido contra o original)
+motor/nucleo/*.py -text

@@ -1,0 +1,202 @@
+"""Roda o motor gerencial (cópia em motor/nucleo ou o script original) num processo separado.
+
+Regras de pasta: saída e temporários só dentro de JUDHUB_PASTA_DADOS (C:\\JudHub\\dados). Nada é gravado na pasta das
+bases (C:\\00_DADOS_JUDICIALIZACAO), em Downloads, OneDrive ou Drive.
+"""
+import datetime as dt
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from django.conf import settings
+from django.core.management.base import CommandError
+
+NUCLEO = Path(__file__).resolve().parent / "nucleo"
+SCRIPT_APP = NUCLEO / "gerencial_dados.py"
+DETERMINISTA = Path(__file__).resolve().parent / "determinista.py"
+PROIBIDAS = ("onedrive", "google drive", "googledrive", "meu drive", "my drive", "\\downloads", "/downloads")
+LIMITE_SEGUNDOS = 30 * 60
+
+
+def pasta_bases():
+    return Path(settings.PASTA_BASES_CONSOLIDADAS)
+
+
+def pasta_prontas():
+    p = pasta_bases() / "prontas"
+    if not p.is_dir():
+        raise CommandError(f"Pasta das bases prontas não encontrada: {p}")
+    return p
+
+
+def script_original():
+    p = pasta_bases() / "codigo" / "gerencial_dados.py"
+    if not p.is_file():
+        raise CommandError(f"Script original do motor não encontrado: {p}")
+    return p
+
+
+def pasta_gravavel(p):
+    """Confere que p fica dentro de JUDHUB_PASTA_DADOS e fora das pastas proibidas; devolve o caminho resolvido."""
+    p = Path(p).resolve()
+    dados = Path(settings.PASTA_DADOS).resolve()
+    bases = pasta_bases().resolve()
+    texto = str(p).lower()
+    if not p.is_relative_to(dados):
+        raise CommandError(f"Só é permitido gravar dentro de {dados} (pedido: {p})")
+    if p.is_relative_to(bases) or any(x in texto for x in PROIBIDAS):
+        raise CommandError(f"Pasta proibida para gravação: {p}")
+    return p
+
+
+def carimbo():
+    return dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+
+
+def achar_historico(indicado=None):
+    """Histórico do painel de auditoria: o arquivo indicado ou o historico*.csv.gz mais recente da pasta configurada."""
+    alvo = Path(indicado or settings.HISTORICO_PAINEL)
+    if alvo.is_file():
+        return alvo
+    if alvo.is_dir():
+        candidatos = sorted(alvo.glob("historico*.csv.gz"), key=lambda x: x.stat().st_mtime)
+        if candidatos:
+            return candidatos[-1]
+    raise CommandError(f"Histórico do painel de auditoria não encontrado em {alvo}")
+
+
+def criar_tmp(nome):
+    tmp = pasta_gravavel(Path(settings.PASTA_DADOS) / "tmp" / f"{nome}_{carimbo()}_{os.getpid()}")
+    (tmp / "home").mkdir(parents=True, exist_ok=False)
+    (tmp / "duckdb").mkdir()
+    return tmp
+
+
+def rodar(script, saida_json, historico, tmp, deterministico=False):
+    """Roda um gerencial_dados.py; devolve (resumo impresso pelo motor, segundos). Levanta CommandError se falhar.
+    deterministico=True: roda pelo invólucro determinista.py (ordem fixa nos resultados, usado no teste de ouro)."""
+    saida_json = pasta_gravavel(saida_json)
+    tmp = pasta_gravavel(tmp)
+    saida_json.parent.mkdir(parents=True, exist_ok=True)
+    # Ambiente sem a configuração do JudHub (chave secreta, senha do banco etc. não vão para o motor)
+    amb = {k: v for k, v in os.environ.items() if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE"))}
+    amb.update({
+        "JUDHUB_MOTOR_PRONTAS": str(pasta_prontas()),
+        "JUDHUB_MOTOR_TMP": str(tmp / "duckdb"),
+        # o script original usa ~/conv_tmp: a "casa" aponta para a pasta temporária do JudHub
+        "USERPROFILE": str(tmp / "home"),
+        "HOME": str(tmp / "home"),
+        "PYTHONDONTWRITEBYTECODE": "1",  # não cria __pycache__ ao lado do script (nem na pasta das bases)
+        "PYTHONIOENCODING": "utf-8",
+    })
+    comando = [sys.executable, "-B", str(script), str(saida_json), str(historico)]
+    if deterministico:
+        amb["PYTHONHASHSEED"] = "0"
+        comando = [sys.executable, "-B", str(DETERMINISTA), str(script), str(saida_json), str(historico)]
+    inicio = time.monotonic()
+    try:
+        r = subprocess.run(comando, cwd=tmp, env=amb,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=LIMITE_SEGUNDOS)
+    except subprocess.TimeoutExpired:
+        raise CommandError(f"O motor passou de {LIMITE_SEGUNDOS // 60} minutos e foi interrompido.")
+    segundos = round(time.monotonic() - inicio, 1)
+    if r.returncode != 0 or not saida_json.is_file():
+        # A saída de erro pode trazer valores das bases: vai para um arquivo em C:\JudHub\dados, nunca para o registro.
+        pasta_err = pasta_gravavel(Path(settings.PASTA_DADOS) / "motor" / "erros")
+        pasta_err.mkdir(parents=True, exist_ok=True)
+        arq = pasta_err / f"{carimbo()}_{os.getpid()}.txt"
+        arq.write_text((r.stderr or "") + "\n--- saída ---\n" + (r.stdout or ""), encoding="utf-8")
+        raise CommandError(f"O motor falhou (código {r.returncode}). Detalhes em {arq}")
+    linhas = [x for x in r.stdout.strip().splitlines() if x.startswith("{")]
+    resumo = json.loads(linhas[-1]) if linhas else {}
+    return resumo, segundos
+
+
+def apagar_tmp(tmp):
+    tmp = pasta_gravavel(tmp)
+    if tmp.parent.name == "tmp":
+        shutil.rmtree(tmp, ignore_errors=True)
+        if tmp.exists():
+            print(f"Aviso: não consegui apagar toda a pasta temporária {tmp}; apague-a à mão.", file=sys.stderr)
+
+
+def totais(dados, historico):
+    """Totais principais para conferir com o painel gerencial."""
+    meta = dados.get("meta", {})
+    foto = max(dados.get("C", {}) or [""])
+    casos = len(dados.get("C", {}).get(foto, []))
+    blq = meta.get("funil_blq", {}).get("2026", {}).get("final", [None, None])
+    lib = meta.get("tot", {}).get("lib", {}).get("r", [])
+    # despesamento = grupo 'p' (pago ao adverso) das liberações; meses 24 a 35 = 2026; sem condenação (cond = 0)
+    desp = sum(x[5] for x in lib if x[1] == "Cível" and x[2] == "p" and 24 <= x[0] <= 35 and x[3] == 0)
+    civ = None
+    try:
+        import pandas as pd
+        h = pd.read_csv(historico, sep=";", dtype=str, keep_default_na=False, usecols=["foto", "natureza"])
+        civ = int(h[h.foto == foto].natureza.str.match("C.vel").sum())
+    except Exception:  # o total Cível é só conferência; não impede o resultado
+        pass
+    return {
+        "foto": foto,
+        "casos": casos,
+        "casos_civel": civ,
+        "bloqueio_2026_todas_naturezas_milhoes": round(blq[1] / 1e6, 1) if blq and blq[1] is not None else None,
+        "despesamento_civel_2026_milhoes": round(desp / 1e6, 1),
+        "bases": meta.get("bases", {}),
+    }
+
+
+IGNORAR = {"/meta/gerado"}  # só o horário de geração pode diferir
+
+
+def md5(caminho):
+    """md5 de um arquivo (para provar quais versões foram comparadas)."""
+    import hashlib
+    return hashlib.md5(Path(caminho).read_bytes()).hexdigest()
+
+
+def descrever_falha(e):
+    """Texto da falha para o registro: a mensagem só quando é nossa (CommandError); senão, só o tipo do erro."""
+    if isinstance(e, CommandError):
+        return str(e)[:500]
+    return f"{type(e).__name__} (interrompido)" if isinstance(e, KeyboardInterrupt) else type(e).__name__
+
+
+def comparar(a, b, caminho="", difs=None, limite=30):
+    """Compara dois JSON (a = JudHub, b = original) chave por chave, sem tolerância nos números.
+    Devolve {'total': nº de diferenças, 'itens': as primeiras 'limite' descritas}."""
+    if difs is None:
+        difs = {"total": 0, "itens": [], "por_bloco": {}}
+
+    def anota(msg):
+        difs["total"] += 1
+        bloco = (caminho or "/").strip("/").split("/", 1)[0] or "/"
+        difs["por_bloco"][bloco] = difs["por_bloco"].get(bloco, 0) + 1
+        if len(difs["itens"]) < limite:
+            difs["itens"].append(f"{caminho or '/'}: {msg}")
+
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b), key=str):
+            if f"{caminho}/{k}" in IGNORAR and k in a and k in b:
+                continue  # só o valor é ignorado; a chave tem de existir nos dois
+            if k not in a:
+                anota(f"chave {k!r} só no original")
+            elif k not in b:
+                anota(f"chave {k!r} só no JudHub")
+            else:
+                comparar(a[k], b[k], f"{caminho}/{k}", difs, limite)
+    elif isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            anota(f"tamanho diferente (JudHub {len(a)}, original {len(b)})")
+        for i, (x, y) in enumerate(zip(a, b)):
+            comparar(x, y, f"{caminho}/{i}", difs, limite)
+    elif isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
+        pass  # NaN nos dois lados é igual
+    elif type(a) is not type(b) or a != b:
+        anota(f"JudHub {str(a)[:80]!r} x original {str(b)[:80]!r}")
+    return difs
