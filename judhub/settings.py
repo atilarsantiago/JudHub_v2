@@ -1,7 +1,8 @@
-"""Configuração do JudHub.
+r"""Configuração do JudHub.
 
-Tudo o que é sensível ou muda de máquina para máquina vem do arquivo .env (que nunca vai para o GitHub).
-Veja .env.exemplo para a lista de variáveis.
+Tudo o que é sensível ou muda de máquina para máquina vem do arquivo de configuração da máquina, que fica FORA
+da pasta do código (padrão: C:\JudHub\dados\.env; outro lugar só pela variável JUDHUB_ARQUIVO_CONFIG).
+Assim ele não tem como ir para o GitHub. Veja .env.exemplo para a lista de variáveis.
 """
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def _carregar_env(caminho: Path) -> None:
-    """Lê o .env da pasta do projeto (CHAVE=valor por linha) sem depender de biblioteca externa."""
+    """Lê o arquivo de configuração (CHAVE=valor por linha) sem depender de biblioteca externa."""
     if not caminho.exists():
         return
     for linha in caminho.read_text(encoding="utf-8-sig").splitlines():
@@ -21,13 +22,27 @@ def _carregar_env(caminho: Path) -> None:
         os.environ.setdefault(chave.strip(), valor.strip().strip('"').strip("'"))
 
 
-_carregar_env(BASE_DIR / ".env")
+# Regra de segredos: nenhum arquivo de configuração pode ficar dentro da pasta do código.
+_proibidos = []
+for _raiz, _pastas, _arquivos in os.walk(BASE_DIR):
+    _pastas[:] = [d for d in _pastas if d not in {".git", ".venv", "venv", "node_modules", "__pycache__"}]
+    _proibidos += [str(Path(_raiz, a).relative_to(BASE_DIR)) for a in _arquivos
+                   if (a.lower().startswith(".env") and a.lower() != ".env.exemplo") or a.lower().endswith(".env")]
+if _proibidos:
+    raise RuntimeError(
+        f"Arquivo de configuração dentro da pasta do código ({', '.join(_proibidos)}). Mova para "
+        f"{BASE_DIR.parent / 'dados' / '.env'} (o instalador faz isso). Segredos nunca ficam junto do código."
+    )
+ARQUIVO_CONFIG = Path(os.environ.get("JUDHUB_ARQUIVO_CONFIG", BASE_DIR.parent / "dados" / ".env")).resolve()
+if ARQUIVO_CONFIG.is_relative_to(BASE_DIR):
+    raise RuntimeError("JUDHUB_ARQUIVO_CONFIG não pode apontar para dentro da pasta do código.")
+_carregar_env(ARQUIVO_CONFIG)
 
 
 def env(chave: str, padrao: str | None = None) -> str:
     valor = os.environ.get(chave, padrao)
     if valor is None:
-        raise RuntimeError(f"Falta a variável {chave} no arquivo .env (veja .env.exemplo).")
+        raise RuntimeError(f"Falta a variável {chave} em {ARQUIVO_CONFIG} (veja .env.exemplo).")
     return valor
 
 

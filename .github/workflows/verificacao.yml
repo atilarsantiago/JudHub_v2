@@ -1,11 +1,13 @@
 name: Verificação do PR
+# Roda em TODO envio, de qualquer ramo, e em todo PR. Regra do projeto: nunca fazer merge com esta verificação vermelha.
 on:
   pull_request:
-    branches: [main]
+    types: [opened, edited, synchronize, reopened]  # "edited": confere de novo quando o título ou o texto do PR muda
   push:
-    branches: [main]
+    branches: ["**"]
 permissions:
   contents: read
+  pull-requests: write  # o gitleaks lê os commits do PR e comenta onde achou segredo
 jobs:
   verificar:
     runs-on: ubuntu-latest
@@ -16,8 +18,42 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Nada de dados, senhas ou .env
-        run: python scripts/verificar_envio.py --todos
+      - name: Nada de dados, senhas ou .env (arquivos de agora e cada commit novo do ramo)
+        run: |
+          git fetch --no-tags origin main
+          python scripts/verificar_envio.py --todos
+          ANTES="${{ github.event.before }}"
+          if [ "${{ github.ref }}" = "refs/heads/main" ] && [ "${{ github.event_name }}" = "push" ] && [ -n "$ANTES" ] && [ "$ANTES" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$ANTES^{commit}" 2>/dev/null; then
+            # envio direto ao main (ex.: edição pelo site): confere cada commit novo sem descontar o próprio main
+            python scripts/verificar_envio.py --desde "$ANTES" --sem-excluir-main
+          else
+            if [ "${{ github.ref }}" = "refs/heads/main" ] && [ "${{ github.event_name }}" = "push" ]; then
+              echo "::warning::Envio ao main sem a versão anterior conhecida (envio forçado?): só os arquivos atuais foram conferidos."
+            fi
+            python scripts/verificar_envio.py --desde origin/main
+          fi
+      - name: Título e texto do PR (sem número de processo nem segredo)
+        if: github.event_name == 'pull_request'
+        env:
+          TITULO: ${{ github.event.pull_request.title }}
+          CORPO: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n%s\n' "$TITULO" "$CORPO" > "$RUNNER_TEMP/texto_pr.txt"
+          python scripts/verificar_envio.py --mensagem "$RUNNER_TEMP/texto_pr.txt"
+      - name: Aviso quando o PR mexe nas próprias travas (auditoria dobrada)
+        if: github.event_name == 'pull_request'
+        run: |
+          mexe=$(git diff --name-only origin/main...HEAD -- .gitignore .gitattributes .githooks .github .claude scripts/verificar_envio.py scripts/ligar_ganchos.py scripts/instalar.ps1 judhub/verificacoes.py judhub/settings.py judhub/tests.py auditoria/apps.py)
+          if [ -n "$mexe" ]; then echo "::warning::Este PR mexe nas travas de segredos: $mexe. A auditoria tem que conferir que nada foi afrouxado."; fi
+      - name: Mesma verificação com a regra que já está no main (um PR não afrouxa a regra para si mesmo)
+        run: |
+          git show origin/main:scripts/verificar_envio.py > "$RUNNER_TEMP/regra_main.py"
+          if grep -q -- "--desde" "$RUNNER_TEMP/regra_main.py"; then
+            python "$RUNNER_TEMP/regra_main.py" --todos
+            python "$RUNNER_TEMP/regra_main.py" --desde origin/main
+          else
+            echo "A regra do main ainda é a antiga (sem --desde): passo pulado."
+          fi
       - name: Segredos no histórico (gitleaks)
         uses: gitleaks/gitleaks-action@v2
         env:

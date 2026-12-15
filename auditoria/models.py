@@ -20,7 +20,7 @@ class _ConsultaSoLeitura(models.QuerySet):
 class RegistroAuditoria(models.Model):
     class Evento(models.TextChoices):
         ENTRADA = "entrada", "Entrada"
-        SENHA_ERRADA = "senha_errada", "Senha errada"  # nome de evento, não é senha. verificar_envio: ok
+        LOGIN_FALHOU = "senha_errada", "Senha errada"
         BLOQUEIO = "bloqueio", "Usuário bloqueado por tentativas"
         SAIDA = "saida", "Saída"
         BUSCA = "busca", "Busca de processo"
