@@ -1,0 +1,50 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(*--no-verify*)",
+      "Bash(git commit -n*)",
+      "Bash(git commit * -n*)",
+      "Bash(*core.hooksPath*)",
+      "Bash(*core.hookspath*)",
+      "Bash(rm *.githooks*)",
+      "Bash(git add -f*)",
+      "Bash(git add --force*)",
+      "Bash(git add * -f*)",
+      "Bash(git add * --force*)",
+      "PowerShell(*--no-verify*)",
+      "PowerShell(git commit -n*)",
+      "PowerShell(git commit * -n*)",
+      "PowerShell(*core.hooksPath*)",
+      "PowerShell(*core.hookspath*)",
+      "PowerShell(*Remove-Item*.githooks*)",
+      "PowerShell(git add -f*)",
+      "PowerShell(git add --force*)",
+      "PowerShell(git add * -f*)",
+      "PowerShell(git add * --force*)",
+      "Read(**/.env)",
+      "Read(**/*.env)",
+      "Read(//**/.env)",
+      "Bash(*dados/.env*)",
+      "Bash(*dados\\.env*)",
+      "PowerShell(*dados/.env*)",
+      "PowerShell(*dados\\.env*)"
+    ],
+    "ask": [
+      "Edit(./.githooks/**)",
+      "Edit(./scripts/verificar_envio.py)",
+      "Edit(./.github/workflows/**)",
+      "Edit(./.gitignore)",
+      "Edit(./.claude/settings.json)",
+      "Edit(./scripts/ligar_ganchos.py)",
+      "Edit(./judhub/verificacoes.py)",
+      "Edit(./judhub/settings.py)",
+      "Edit(./.gitattributes)",
+      "Edit(./scripts/instalar.ps1)",
+      "Edit(./judhub/tests.py)"
+    ],
+    "allow": [
+      "Bash(python scripts/ligar_ganchos.py)",
+      "Bash(python3 scripts/ligar_ganchos.py)"
+    ]
+  }
+}

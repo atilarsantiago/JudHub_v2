@@ -1,4 +1,5 @@
 """Testes de login, bloqueio, perfis e registro de auditoria (não usam dados de processos)."""
+import secrets
 from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -8,7 +9,9 @@ from django.urls import reverse
 from auditoria.models import RegistroAuditoria, RegistroImutavel
 from contas.perfis import ADMINISTRADOR, ANALISTA, GESTAO
 
-SENHA = "abc12345"  # senha de teste, não é credencial real. verificar_envio: ok
+SENHA = "t" + secrets.token_urlsafe(12)  # gerada a cada rodada: nenhuma senha escrita no código
+ERRADA = "e" + secrets.token_urlsafe(12)
+NOVA = "n" + secrets.token_urlsafe(12)
 
 
 def _usuario(login, perfil):
@@ -44,7 +47,7 @@ class LoginTest(TestCase):
     def test_bloqueio_depois_de_5_erros(self):
         _usuario("bia", GESTAO)
         for _ in range(5):
-            self.client.post(reverse("contas:entrar"), {"username": "bia", "password": "errada99"})
+            self.client.post(reverse("contas:entrar"), {"username": "bia", "password": ERRADA})
         # com a senha certa, continua bloqueado
         r = self.client.post(reverse("contas:entrar"), {"username": "bia", "password": SENHA})
         self.assertEqual(r.status_code, 200)
@@ -54,7 +57,7 @@ class LoginTest(TestCase):
     def test_erro_some_depois_de_acertar(self):
         _usuario("caio", GESTAO)
         for _ in range(4):
-            self.client.post(reverse("contas:entrar"), {"username": "caio", "password": "errada99"})
+            self.client.post(reverse("contas:entrar"), {"username": "caio", "password": ERRADA})
         r = self.client.post(reverse("contas:entrar"), {"username": "caio", "password": SENHA})
         self.assertEqual(r.status_code, 302)
 
@@ -142,7 +145,7 @@ class CorrecoesDaAuditoriaTest(TestCase):
     def test_bloqueio_vale_para_formas_unicode_equivalentes(self):
         _usuario("bia", GESTAO)
         for _ in range(5):
-            self.client.post(reverse("contas:entrar"), {"username": "bia", "password": "errada99"})
+            self.client.post(reverse("contas:entrar"), {"username": "bia", "password": ERRADA})
         r = self.client.post(reverse("contas:entrar"), {"username": "ｂia", "password": SENHA})
         self.assertEqual(r.status_code, 200)
         self.assertFalse("_auth_user_id" in self.client.session)
@@ -164,7 +167,7 @@ class CorrecoesDaAuditoriaTest(TestCase):
         r = self.client.get("/administracao/")
         self.assertContains(r, "Registros de auditoria")
         r = self.client.post(f"/administracao/auth/user/{alvo.pk}/password/",
-                             {"password1": "novasenha1", "password2": "novasenha1", "usable_password": "true"})
+                             {"password1": NOVA, "password2": NOVA, "usable_password": "true"})
         self.assertEqual(r.status_code, 302)
         self.assertTrue(RegistroAuditoria.objects.filter(evento="usuario_perfil",
                                                          detalhe__acao="trocou a senha").exists())

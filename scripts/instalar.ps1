@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 function Confere($passo) { if ($LASTEXITCODE -ne 0) { Write-Host "Falhou: $passo"; exit 1 } }
 $app = Split-Path -Parent $PSScriptRoot
-$dados = "C:\JudHub\dados"
+$dados = Join-Path (Split-Path -Parent $app) "dados"   # a aplicação lê a configuração de <pasta acima do código>\dados\.env
 New-Item -ItemType Directory -Force -Path $dados | Out-Null
 
 # 1. Ambiente Python isolado
@@ -28,19 +28,34 @@ if (-not (Test-Path "$app\.venv")) {
 & "$app\.venv\Scripts\python.exe" -m pip install --upgrade pip | Out-Null
 & "$app\.venv\Scripts\python.exe" -m pip install -r "$app\requirements.txt"; Confere "instalar bibliotecas"
 
-# 2. Arquivo .env (fica só na máquina; nunca vai para o GitHub)
-if (-not (Test-Path "$app\.env")) {
+# Ganchos que barram dados e senhas em cada commit e em cada envio (antes de qualquer outra coisa)
+& "$app\.venv\Scripts\python.exe" "$app\scripts\ligar_ganchos.py"; Confere "ligar os ganchos do git (commit e push)"
+
+# 2. Arquivo de configuração: fica em C:\JudHub\dados\.env, FORA da pasta do código, para nunca ir ao GitHub
+$config = "$dados\.env"
+$soltos = Get-ChildItem -Path $app -Recurse -Force -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '\\(\.git|\.venv|venv|node_modules)\\' -and $_.FullName -ne "$app\.env" -and
+                   ((($_.Name -like ".env*") -and ($_.Name -ne ".env.exemplo")) -or ($_.Name -like "*.env")) }
+if ($soltos) {
+    Write-Host "Falhou: arquivos de configuração dentro da pasta do código (a aplicação não sobe assim). Mova ou apague:"
+    $soltos | ForEach-Object { Write-Host "  $($_.FullName)" }; exit 1
+}
+if (Test-Path "$app\.env") {
+    if (Test-Path $config) { Write-Host "Falhou: existe $app\.env e também $config. Apague o de $app depois de conferir."; exit 1 }
+    Move-Item "$app\.env" $config
+    Write-Host "Movido o arquivo de configuração para $config (fora da pasta do código)."
+}
+if (-not (Test-Path $config)) {
     $chave = & "$app\.venv\Scripts\python.exe" -c "import secrets; print(secrets.token_urlsafe(50))"
     $temPg = $null -ne (Get-Command psql -ErrorAction SilentlyContinue)
     $banco = if ($temPg) { "postgres" } else { "sqlite" }
     (Get-Content -Encoding UTF8 "$app\.env.exemplo") `
         -replace '^JUDHUB_CHAVE_SECRETA=.*', "JUDHUB_CHAVE_SECRETA=$chave" `
-        -replace '^JUDHUB_BANCO=.*', "JUDHUB_BANCO=$banco" | Set-Content -Encoding UTF8 "$app\.env"
-    Write-Host "Criado $app\.env (banco: $banco). Se for postgres, preencha JUDHUB_BANCO_SENHA antes de seguir."
+        -replace '^JUDHUB_BANCO=.*', "JUDHUB_BANCO=$banco" | Set-Content -Encoding UTF8 $config
+    Write-Host "Criado $config (banco: $banco). Se for postgres, preencha JUDHUB_BANCO_SENHA antes de seguir."
     if ($temPg) { exit 0 }
 }
 
-# 3. Banco, perfis e gancho que barra dados e senhas antes de cada commit
+# 3. Banco e perfis
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" migrate; Confere "preparar o banco"
-git -C $app config core.hooksPath .githooks; Confere "ligar o gancho do git"
 Write-Host "Pronto. Crie o primeiro usuário:  .venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN `"Seu Nome`" --perfil Administrador"

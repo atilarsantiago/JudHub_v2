@@ -31,7 +31,7 @@ class Entrar(auth_views.LoginView):
         digitado = request.POST.get("username", "")
         tentativas = TentativasLogin.de(digitado)
         if tentativas.bloqueado():
-            registrar(request, RegistroAuditoria.Evento.SENHA_ERRADA, usuario_nome=digitado,
+            registrar(request, RegistroAuditoria.Evento.LOGIN_FALHOU, usuario_nome=digitado,
                       motivo="tentativa durante bloqueio")
             form = self.get_form()
             form.add_error(None, MSG_BLOQUEIO)

@@ -17,4 +17,4 @@ def ao_sair(sender, request, user, **kwargs):
 
 @receiver(user_login_failed)
 def ao_errar_senha(sender, credentials, request=None, **kwargs):
-    registrar(request, RegistroAuditoria.Evento.SENHA_ERRADA, usuario_nome=str(credentials.get("username", "")))
+    registrar(request, RegistroAuditoria.Evento.LOGIN_FALHOU, usuario_nome=str(credentials.get("username", "")))
