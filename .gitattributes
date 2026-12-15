@@ -1,0 +1,3 @@
+# Ganchos do git rodam no sh: precisam de fim de linha LF mesmo no Windows
+.githooks/* text eol=lf
+*.sh text eol=lf

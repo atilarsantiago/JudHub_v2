@@ -1,0 +1,36 @@
+name: Verificação do PR
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Nada de dados, senhas ou .env
+        run: python scripts/verificar_envio.py --todos
+      - name: Segredos no histórico (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Instalar
+        run: pip install -r requirements.txt
+      - name: Testes (sem dados de processos)
+        env:
+          JUDHUB_BANCO: sqlite
+          JUDHUB_PASTA_DADOS: /tmp/judhub
+        run: |
+          mkdir -p /tmp/judhub
+          export JUDHUB_CHAVE_SECRETA="$(python -c 'import secrets; print(secrets.token_urlsafe(40))')"
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py test

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block titulo %}Página não encontrada · JudHub{% endblock %}
+{% block conteudo %}
+<div class="cartao">
+  <h2 style="margin-top:0">Página não encontrada</h2>
+  <p>O endereço digitado não existe.</p>
+  <p><a class="botao" href="{% url 'inicio' %}">Voltar ao início</a></p>
+</div>
+{% endblock %}

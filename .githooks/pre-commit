@@ -1,0 +1,13 @@
+#!/bin/sh
+# Gancho da máquina: roda antes de cada commit. Ligar uma vez com:  git config core.hooksPath .githooks
+export PYTHONIOENCODING=utf-8
+# Usa primeiro o Python do ambiente da aplicação (no Windows, "python" pode ser só o atalho da Microsoft Store).
+for py in .venv/Scripts/python.exe .venv/bin/python; do
+    if [ -x "$py" ]; then exec "$py" scripts/verificar_envio.py; fi
+done
+if command -v py >/dev/null 2>&1 && py -3 --version >/dev/null 2>&1; then exec py -3 scripts/verificar_envio.py; fi
+for py in python3 python; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" --version >/dev/null 2>&1; then exec "$py" scripts/verificar_envio.py; fi
+done
+echo "Gancho: Python não encontrado. Rode scripts/instalar.ps1 para criar o .venv." >&2
+exit 1
