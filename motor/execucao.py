@@ -77,9 +77,10 @@ def criar_tmp(nome):
     return tmp
 
 
-def rodar(script, saida_json, historico, tmp, deterministico=False):
+def rodar(script, saida_json, historico, tmp):
     """Roda um gerencial_dados.py; devolve (resumo impresso pelo motor, segundos). Levanta CommandError se falhar.
-    deterministico=True: roda pelo invólucro determinista.py (ordem fixa nos resultados, usado no teste de ouro)."""
+    Roda SEMPRE pelo invólucro determinista.py (1 núcleo do DuckDB, ordem fixa): o mesmo modo do teste de ouro, no
+    dia a dia e no teste. Não há opção para rodar de outro jeito: consistência dos números vem antes da velocidade."""
     saida_json = pasta_gravavel(saida_json)
     tmp = pasta_gravavel(tmp)
     saida_json.parent.mkdir(parents=True, exist_ok=True)
@@ -94,10 +95,8 @@ def rodar(script, saida_json, historico, tmp, deterministico=False):
         "PYTHONDONTWRITEBYTECODE": "1",  # não cria __pycache__ ao lado do script (nem na pasta das bases)
         "PYTHONIOENCODING": "utf-8",
     })
-    comando = [sys.executable, "-B", str(script), str(saida_json), str(historico)]
-    if deterministico:
-        amb["PYTHONHASHSEED"] = "0"
-        comando = [sys.executable, "-B", str(DETERMINISTA), str(script), str(saida_json), str(historico)]
+    amb["PYTHONHASHSEED"] = "0"  # ordem fixa dos conjuntos do Python
+    comando = [sys.executable, "-B", str(DETERMINISTA), str(script), str(saida_json), str(historico)]
     inicio = time.monotonic()
     try:
         r = subprocess.run(comando, cwd=tmp, env=amb,

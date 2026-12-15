@@ -28,7 +28,8 @@ O motor é uma cópia das regras e do motor do painel gerencial (`motor/nucleo`)
 
 - **Rodar o motor:** `.venv\Scripts\python.exe manage.py rodar_motor`
   - Grava em `C:\JudHub\dados\motor\<data_hora>\dados.json` e `resumo.json`.
-  - Leva cerca de 4 minutos.
+  - Roda sempre em modo determinístico: 1 núcleo do DuckDB e ordem fixa, o mesmo modo do teste de ouro. Duas rodadas sobre as mesmas bases dão resultado idêntico, fora o horário de geração. Se o motor deixar de pedir o ajuste de núcleos que o invólucro corrige, a rodada falha em vez de seguir com vários núcleos. Não há opção para rodar de outro jeito, porque a consistência dos números vem antes da velocidade.
+  - Leva de 2 a 3 minutos (medido em 15/12/2026: duas rodadas seguidas, 152 s e 148 s).
   - A rodada fica no registro de auditoria, com quem rodou, quando, as datas das bases, a duração e o resultado.
   - Para dizer quem rodou: `--usuario LOGIN`. Para usar outro histórico: `--historico ARQUIVO`.
 - **Teste de ouro:** `.venv\Scripts\python.exe manage.py teste_de_ouro`
@@ -38,6 +39,6 @@ O motor é uma cópia das regras e do motor do painel gerencial (`motor/nucleo`)
   - O relatório fica em `C:\JudHub\dados\teste_de_ouro\`.
   - Leva cerca de 8 minutos.
 - **Temporários:** ficam só em `C:\JudHub\dados\tmp` e são apagados no fim. Nada é gravado na pasta das bases, em Downloads, no OneDrive ou no Drive.
-- **Testes do código:** `manage.py test` também roda o motor com as bases reais quando a pasta das bases existe (mais 4 minutos). No GitHub, sem bases, esse teste é pulado.
+- **Testes do código:** `manage.py test` também roda o motor com as bases reais quando a pasta das bases existe (mais 2 a 5 minutos). No GitHub, sem bases, esse teste é pulado.
 
 Uso interno · Átila Rodrigues Santiago · versão 0.2

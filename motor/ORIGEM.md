@@ -50,7 +50,7 @@ O `teste_de_ouro` roda o script original sem mudar nada nele.
   do original fica dentro de `C:\JudHub\dados\tmp`.
 - **Pasta das bases:** o Python roda com `-B`, para não criar `__pycache__` na pasta das bases.
 
-## Ordem fixa no teste de ouro (motor/determinista.py)
+## Ordem fixa em toda rodada (motor/determinista.py)
 
 O motor pede ao DuckDB 4 núcleos e `preserve_insertion_order=false`. Com isso, uma consulta sem ORDER BY (por exemplo
 `SELECT DISTINCT evento`) devolve as linhas em ordem diferente a cada rodada. Os totais conferidos não mudaram, mas mudam a ordem das
@@ -62,6 +62,9 @@ Por isso o teste de ouro roda **os dois lados** pelo mesmo invólucro, `motor/de
 - `PYTHONHASHSEED=0` fixa a ordem dos conjuntos do Python.
 
 Nem o script nem as regras mudam: só a execução fica determinística. Com isso, os dois JSON saem idênticos, fora o horário de
-geração. O `rodar_motor` do dia a dia roda o motor sem o invólucro, como o original. Com vários núcleos, além da ordem, valores
-escolhidos por `any_value` e somas com casas decimais podem variar levemente entre rodadas. Isso vem do motor original. O
-teste de ouro prova a igualdade no modo de 1 núcleo. Usar o invólucro também no dia a dia fica para decidir por PR.
+geração.
+
+**O `rodar_motor` do dia a dia roda SEMPRE pelo mesmo invólucro** (decisão do dono, 15/12/2026: consistência dos números
+antes da velocidade). Com vários núcleos, além da ordem, valores escolhidos por `any_value` e somas com casas decimais podem
+variar levemente entre rodadas. Com 1 núcleo, duas rodadas sobre as mesmas bases dão o mesmo JSON, e esse JSON é o mesmo que o
+teste de ouro conferiu com o original. Não há opção, na tela ou na linha de comando, para rodar de outro jeito.
