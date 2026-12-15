@@ -1,0 +1,51 @@
+# ===== JudHub: NADA de dados, senhas ou configuracao local no GitHub =====
+# Configuracao local e segredos
+.env
+.env.*
+!.env.exemplo
+*.pem
+*.key
+*.pfx
+*.p12
+segredos/
+# Dados e bases (ficam fora da pasta do codigo, em C:\JudHub\dados ou C:\00_DADOS_JUDICIALIZACAO)
+dados/
+saidas/
+exportados/
+*.csv
+*.csv.gz
+*.xlsx
+*.xlsm
+*.xls
+*.parquet
+*.pkl
+*.pickle
+*.json.gz
+*.zip
+*.7z
+*.db
+*.sqlite3
+*.duckdb
+*.dump
+*.bak
+*.pdf
+*.pptx
+# Relatorios exportados (HTML gerado fica fora; modelos ficam em templates/)
+*.html
+!**/templates/**/*.html
+# Registros
+logs/
+*.log
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+staticfiles/
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
