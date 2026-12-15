@@ -2,7 +2,7 @@
 
 - Aplicação web da Judicialização (Django 6.1, PostgreSQL; motor gerencial em Python com Parquet/DuckDB). Plano: documento "Plano da aplicação web do motor gerencial da Judicialização".
 - Escrever em português, sem siglas sem explicação nos textos que o usuário vê. Rodapé de toda página e relatório: "Uso interno · Átila Rodrigues Santiago · versão".
-- NUNCA enviar ao GitHub: dados (bases, CSV, Excel, Parquet, pickles), banco, `.env`, senhas, chaves, relatórios exportados, registros. Dados ficam fora da pasta do código (`C:\JudHub\dados`, `C:\00_DADOS_JUDICIALIZACAO`). Rode `python scripts/verificar_envio.py` antes de todo commit (o gancho `.githooks/pre-commit` faz isso; ligar com `git config core.hooksPath .githooks`).
+- NUNCA enviar ao GitHub: dados (bases, CSV, Excel, Parquet, pickles), banco, `.env`, senhas, chaves, relatórios exportados, registros. Dados ficam fora da pasta do código (`C:\JudHub\dados`, `C:\00_DADOS_JUDICIALIZACAO`). Rode `.venv\Scripts\python.exe scripts\verificar_envio.py` antes de todo commit (o gancho `.githooks/pre-commit` faz isso; ligar com `git config core.hooksPath .githooks`).
 - Toda mudança: ramo próprio -> PR -> verificação do GitHub -> rotina de auditoria (modelo do PR) -> merge pelo dono. Nada direto no `main`.
 - Testes com as BASES REAIS, rodados na máquina (teste de ouro do motor). Não criar dados de processos falsos. Testes que vão ao GitHub não leem dados.
 - Perfis (contas/perfis.py) e permissões: conferir sempre no servidor (`permission_required` / `has_perm`), nunca só escondendo botão.

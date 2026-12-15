@@ -18,6 +18,7 @@ EXTENSOES_PROIBIDAS = {
     ".duckdb", ".dump", ".bak", ".pdf", ".pptx", ".pem", ".key", ".pfx", ".p12", ".log", ".json", ".jsonl", ".tsv",
     ".txt", ".sql", ".xml", ".sqlite", ".sqlite-journal", ".sqlite-wal", ".db-journal", ".db-wal", ".mdb", ".accdb",
     ".env", ".docx", ".doc", ".ods", ".msg", ".eml",
+    ".sqlite3-journal", ".sqlite3-wal", ".sqlite3-shm", ".sqlite-shm", ".db-shm",
 }
 LIBERADOS_POR_NOME = {"requirements.txt"}
 NOMES_PROIBIDOS = re.compile(r"(^|/)\.env($|\.(?!exemplo$))|(^|/)[^/]*(dados|bases|saidas|exportad|segredo|logs)[^/]*/", re.I)

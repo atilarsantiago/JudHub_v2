@@ -25,6 +25,11 @@ exportados/
 *.7z
 *.db
 *.sqlite3
+*.sqlite
+*.sqlite3-journal
+*.db-journal
+*-wal
+*-shm
 *.duckdb
 *.dump
 *.bak

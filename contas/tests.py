@@ -77,6 +77,51 @@ class PerfisTest(TestCase):
         r = self.client.get("/administracao/auth/user/")
         self.assertEqual(r.status_code, 403)
 
+    def test_logado_sem_acesso_a_administracao_nao_entra_em_loop(self):
+        u = _usuario("g2", ANALISTA)  # sem is_staff
+        self.client.force_login(u)
+        r = self.client.get("/administracao/", follow=True)
+        self.assertEqual(r.status_code, 403)
+        self.assertLess(len(r.redirect_chain), 3)
+        self.assertNotContains(self.client.get(reverse("inicio")), reverse("admin:index"))
+
+    def test_403_em_portugues_com_rodape(self):
+        self.client.force_login(_usuario("g3", GESTAO))
+        r = self.client.get("/administracao/login/")
+        self.assertEqual(r.status_code, 403)
+        self.assertContains(r, "Acesso negado", status_code=403)
+        self.assertContains(r, "Uso interno", status_code=403)
+
+    def test_administrador_logado_vai_para_administracao(self):
+        u = _usuario("ad1", ADMINISTRADOR)
+        u.is_staff = True
+        u.save()
+        self.client.force_login(u)
+        r = self.client.get("/administracao/login/?next=/administracao/")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r["Location"], "/administracao/")
+        r = self.client.get("/administracao/login/?next=https://exemplo.invalido/")
+        self.assertEqual(r["Location"], reverse("admin:index"))
+
+    def test_next_para_o_proprio_login_nao_da_erro(self):
+        self.client.force_login(_usuario("g4", GESTAO))
+        r = self.client.get(reverse("contas:entrar") + "?next=" + reverse("contas:entrar"))
+        self.assertEqual(r.status_code, 302)
+
+    def test_paginas_de_erro_em_portugues(self):
+        from django.test import Client
+        r = Client(enforce_csrf_checks=True).post(reverse("contas:entrar"), {"username": "x", "password": "y"})
+        self.assertContains(r, "A página expirou", status_code=403)
+        self.assertContains(r, "Uso interno", status_code=403)
+        self.client.force_login(_usuario("g5", GESTAO))
+        r = self.client.get("/nao-existe/")
+        self.assertContains(r, "Página não encontrada", status_code=404)
+
+    def test_admin_login_mantem_destino(self):
+        r = self.client.get("/administracao/login/?next=/administracao/")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r["Location"].endswith(reverse("contas:entrar") + "?next=/administracao/"))
+
 
 class AuditoriaTest(TestCase):
     def test_registro_nao_altera_nem_apaga(self):
