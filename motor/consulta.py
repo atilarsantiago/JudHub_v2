@@ -254,7 +254,7 @@ def buscar(con, termo, limite=50):
     sql = """SELECT chave, numero, pastas, projuris, pbl, planilha, motor,
                     (chave = ? OR list_contains(string_split(coalesce(pastas, ''), ', '), ?)) AS exato
              FROM indice
-             WHERE chave = ? OR list_contains(string_split(coalesce(pastas, ''), ', '), ?) OR (length(?) >= 4 AND chave LIKE '%' || ? || '%')
+             WHERE chave = ? OR list_contains(string_split(coalesce(pastas, ''), ', '), ?) OR (length(?) >= 3 AND chave LIKE '%' || ? || '%')
              ORDER BY exato DESC, chave LIMIT ?"""
     cur = con.execute(sql, [dig, dig, dig, dig, dig, dig, limite + 1])
     nomes = [x[0] for x in cur.description]

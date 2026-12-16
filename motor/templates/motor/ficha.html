@@ -5,7 +5,7 @@
 <div style="padding:0 20px">
   <p><a href="{% url 'motor:busca' %}">← Nova busca</a></p>
   <h2 style="margin:0">Processo {{ numero }}</h2>
-  <p class="suave" style="margin-top:4px">Pasta{{ pastas|pluralize:",s" }}: {{ pastas|default:"não encontrada no ProJuris" }} · casos do painel em {{ foto }} (motor gerado em {{ gerado }})
+  <p class="suave" style="margin-top:4px">Pasta(s): {{ pastas|default:"não encontrada no ProJuris" }} · casos do painel em {{ foto }} (motor gerado em {{ gerado }})
     · bases: {% for nome, data in datas %}{{ nome }} {{ data }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
   {% for a in avisos %}<p class="aviso">{{ a }}</p>{% endfor %}
   {% if not pessoais %}<p class="aviso">Seu perfil não mostra nomes das partes nem dados de saúde.</p>{% endif %}

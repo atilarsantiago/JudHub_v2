@@ -38,7 +38,8 @@ def busca(request):
                 res, mais = consulta.buscar(con, termo)
             finally:
                 con.close()
-            ctx.update(resultados=[_linha_resultado(r) for r in res], mais=mais)
+            ctx.update(resultados=[_linha_resultado(r) for r in res], mais=mais,
+                       abre_ficha=request.user.has_perm("contas.ver_dados_pessoais"))
             # só os dígitos digitados (número ou pasta), nunca nome
             registrar(request, RegistroAuditoria.Evento.BUSCA, termo=consulta.so_digitos(termo), resultados=len(res),
                       rodada=pasta.name)
@@ -228,7 +229,7 @@ def ficha(request, chave):
             _tabela("PBL: processo", f["pbl"], PBL_PROC, pes, "Processo não encontrado na PBL."),
             _tabela("PBL: liminares", f["pbl_liminares"], PBL_LIM, pes),
             _tabela("PBL: bloqueios", f["pbl_bloqueios"], PBL_BLQ, pes),
-            _tabela("Planilha da Judicialização", f["planilha"], PLANILHA, pes, "Processo não está na planilha."),
+            _tabela("Planilha da Judicialização", f["planilha"], PLANILHA, pes, "Nenhuma linha da planilha com este número. O painel também liga pelo processo pai ou pelo número do bloqueio, por isso a situação na planilha pode aparecer acima."),
             _tabela("Planilha da Judicialização: acervo", f["acervo"], ACERVO, pes, "Processo não está no acervo."),
         ],
         "datas": sorted(datas.items()),
