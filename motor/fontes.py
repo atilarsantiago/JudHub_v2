@@ -213,14 +213,18 @@ class Publicacao:
     def concluir(self):
         """A conferência já está gravada: a publicação vale. Primeiro marca "concluída" (daqui em diante só se termina,
         nunca se desfaz), depois leva a reserva inteira para dados\\fontes\\removidos de uma vez e libera o motor."""
-        base = Path(settings.PASTA_DADOS) / "fontes" / "removidos"
-        nome, n = f"{ex.carimbo()}_{os.getpid()}", 1
-        while (base / nome).exists():  # duas publicações no mesmo segundo não se misturam
-            nome, n = f"{ex.carimbo()}_{os.getpid()}_{n}", n + 1
-        destino = ex.pasta_gravavel(base / nome)
+        destino = _destino_removidos()
         _gravar_json(arq_publicando(), {"fonte": self.fonte_pk, "nome": self.nome, "concluida": True,
                                         "destino": str(destino)})
         _terminar_conclusao(destino)
+
+
+def _destino_removidos():
+    base = Path(settings.PASTA_DADOS) / "fontes" / "removidos"
+    nome, n = f"{ex.carimbo()}_{os.getpid()}", 1
+    while (base / nome).exists():  # duas publicações no mesmo segundo não se misturam
+        nome, n = f"{ex.carimbo()}_{os.getpid()}_{n}", n + 1
+    return ex.pasta_gravavel(base / nome)
 
 
 def _terminar_conclusao(destino):
@@ -249,7 +253,7 @@ def desfazer():
     concluída nunca é desfeita: só termina de guardar a reserva."""
     pend = publicacao_pendente(estrita=True)
     if pend and pend.get("concluida"):
-        _terminar_conclusao(pend.get("destino") or Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo())
+        _terminar_conclusao(pend.get("destino") or _destino_removidos())
         return
     prontas = ex.pasta_gravavel(Path(settings.AREA_FONTES) / "prontas")
     reserva = _reserva()
@@ -279,7 +283,7 @@ def recuperar_publicacao():
     if pend is None:
         return []
     if pend.get("concluida"):  # já estava valendo (conferência gravada): só termina de guardar a reserva
-        _terminar_conclusao(pend.get("destino") or Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo())
+        _terminar_conclusao(pend.get("destino") or _destino_removidos())
         return []
     desfazer()
     f = Fonte.objects.filter(pk=pend.get("fonte")).first()
@@ -574,7 +578,7 @@ def espelhar(fonte, raiz, itens, faltando_antes=None):
     copiar = []
     for rel, tam, mt in itens:
         chave = f"{sistema}/{rel}"
-        if chave in ctrl["convertidos"]:
+        if chave.casefold() in convertidos:
             continue
         alvo = destino / rel
         # já copiado: o controle E o próprio arquivo da área têm o tamanho e a data da origem (copy2 guarda a data)

@@ -70,9 +70,9 @@ class Command(BaseCommand):
                 except Exception as e:  # o agendador não pode morrer por uma falha: registra (se der) e segue
                     msg, agora = f"{type(e).__name__}: {e}"[:500], time.monotonic()
                     if msg != self._ultima_falha[0] or agora - self._ultima_falha[1] >= 3600:
-                        self._ultima_falha = (msg, agora)
                         try:
                             registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome=QUEM, resultado="falhou", erro=msg)
+                            self._ultima_falha = (msg, agora)
                         except Exception:
                             self.stderr.write(f"{dt.datetime.now():%d/%m %H:%M} falha: {msg}")
                 else:
