@@ -63,10 +63,28 @@ Mostra a data de cada base usada na última rodada, quando ela foi gerada e os a
 
 ## Atualizar os dados
 
-1. Atualize antes as bases prontas em `C:\00_DADOS_JUDICIALIZACAO\prontas`, como hoje.
-2. Menu **Atualizar os dados**, botão **Atualizar agora**. O motor roda em segundo plano (3 a 5 minutos) e a página mostra "rodando", "terminou" ou "erro".
-3. Só roda uma atualização de cada vez. Enquanto roda, as telas continuam mostrando a rodada anterior; a nova só aparece quando termina inteira.
-4. Se as bases mudarem no meio, a rodada falha de propósito: espere a cópia terminar e clique de novo.
+**Automático (agendador).** O ícone **Abrir JudHub** liga também a atualização automática, que segue sozinha sem
+navegador. Ela confere cada fonte de dados no intervalo configurado (a planilha da Judicialização a cada 30 minutos). Quando
+uma fonte mudou, copia a versão nova para `C:\JudHub\dados`, converte com as mesmas regras da consolidação e roda o motor.
+Sem mudança, nada roda. As fontes só são lidas: nada é gravado nelas.
+
+**Na hora.** Menu **Atualizar os dados**, botão **Atualizar agora**: roda o motor com as bases que já estão no JudHub
+(3 a 5 minutos). Para buscar antes uma fonte, use **Conferir agora** em **Fontes de dados**.
+
+- Só roda uma coisa de cada vez: conferência das fontes ou rodada do motor. Enquanto roda, as telas mostram a rodada anterior;
+  a nova só aparece quando termina inteira.
+- Se as bases mudarem no meio, a rodada falha de propósito e roda de novo na próxima conferência.
+
+## Fontes de dados (Administrador)
+
+Menu **Fontes de dados**: de onde vem cada base e de quanto em quanto tempo é conferida.
+
+- **Formato planilha:** um arquivo .xlsx, ou a pasta onde ele fica (vale o mais recente que case com o padrão, ex.: `*.xlsx`).
+  Para a planilha no SharePoint, sincronize a pasta pelo OneDrive (botão "Sincronizar") e use o caminho dela no computador.
+- **Formato bases prontas:** uma pasta de bases já convertidas (as `prontas` da consolidação: ProJuris, PBL, deliberação).
+- Intervalo de 5 minutos a 7 dias; fonte inativa não é conferida. A tela mostra a última conferência, a última mudança, erros e
+  as últimas rodadas disparadas, e se a atualização automática está ligada.
+- Toda mudança de fonte fica no registro de auditoria. As cópias de planilha ficam 7 dias em `C:\JudHub\dados\fontes`.
 
 ## Registro de auditoria
 
@@ -79,4 +97,4 @@ Entradas, buscas, fichas, exportações e rodadas ficam registradas e não podem
 - A página não abre: use de novo o ícone **Abrir JudHub**.
 - Esqueceu a senha: fale com o Administrador, que redefine em **Usuários**.
 
-Uso interno · Átila Rodrigues Santiago · versão 0.4
+Uso interno · Átila Rodrigues Santiago · versão 0.5

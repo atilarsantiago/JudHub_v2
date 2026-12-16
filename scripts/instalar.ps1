@@ -72,7 +72,8 @@ if ((Test-Path $pgctl) -and (Test-Path "$pgdata\PG_VERSION")) {
     }
 }
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" migrate; Confere "preparar o banco"
+& "$app\.venv\Scripts\python.exe" "$app\manage.py" criar_fontes_padrao; Confere "criar as fontes de dados padrão"
 if (-not (Select-String -Path $config -Pattern '^JUDHUB_BANCO=postgres' -Quiet)) {
     Write-Host "Banco provisório (SQLite). Para usar o PostgreSQL, sem precisar de administrador:  powershell -ExecutionPolicy Bypass -File scripts\instalar_postgres.ps1"
 }
-Write-Host "Pronto. Crie o primeiro usuário:  .venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN `"Seu Nome`" --perfil Administrador"
+Write-Host "Pronto. Crie o primeiro usuário:  .venv\Scripts\python.exe manage.py criar_usuario --perfil Administrador -- SEU_LOGIN `"Seu Nome`""

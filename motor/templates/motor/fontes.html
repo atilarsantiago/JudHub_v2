@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block titulo %}Fontes de dados · JudHub{% endblock %}
+{% block conteudo %}
+<div class="cartao">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <h2 style="margin:0">Fontes de dados</h2>
+    <a class="botao" href="{% url 'motor:fonte_nova' %}">Nova fonte</a>
+  </div>
+  {% for m in messages %}<p class="{% if m.tags == 'error' %}erro{% else %}aviso{% endif %}">{{ m }}</p>{% endfor %}
+  <p>
+    {% if agendador %}Atualização automática <b>ligada</b>{% if agendador.ultimo_sinal %} (último sinal {{ agendador.ultimo_sinal|slice:"11:16" }}){% endif %}.
+    {% else %}<span class="erro">Atualização automática <b>desligada</b>: abra o JudHub pelo ícone "Abrir JudHub" (ele liga o agendador).</span>{% endif %}
+    {% if rodando %} · Agora: {{ rodando.usuario }} desde {{ rodando.desde|slice:"11:16" }}.{% endif %}
+  </p>
+  <div style="overflow-x:auto"><table class="tabela">
+    <thead><tr><th>Fonte</th><th>Tipo</th><th>Caminho</th><th>A cada</th><th>Última conferência</th><th>Última mudança</th><th>Situação</th><th></th></tr></thead>
+    <tbody>{% for f in fontes %}<tr>
+      <td>{{ f.nome }}{% if not f.ativa %} <span class="suave">(inativa)</span>{% endif %}</td>
+      <td>{{ f.get_tipo_display }}<br><span class="suave" style="font-size:12px">{{ f.get_formato_display }}</span></td>
+      <td style="word-break:break-all;font-size:12px">{{ f.caminho }}{% if f.formato == "planilha" and f.padrao %}<br><span class="suave">padrão: {{ f.padrao }}</span>{% endif %}</td>
+      <td>{{ f.intervalo_min }} min</td>
+      <td>{{ f.ultima_conferencia|date:"d/m H:i"|default:"—" }}</td>
+      <td>{{ f.ultima_mudanca|date:"d/m H:i"|default:"—" }}</td>
+      <td>{{ f.get_situacao_display }}{% if f.aguardando_rodada %}<br><span class="suave" style="font-size:12px">aguardando a rodada do motor</span>{% endif %}{% if f.erro %}<br><span class="erro" style="font-size:12px">{{ f.erro|truncatechars:200 }}</span>{% endif %}</td>
+      <td style="white-space:nowrap"><a href="{% url 'motor:fonte' f.pk %}">Alterar</a>
+        <form method="post" action="{% url 'motor:fonte' f.pk %}" style="display:inline">{% csrf_token %}<input type="hidden" name="acao" value="conferir"><button type="submit" style="padding:3px 8px;font-size:12px">Conferir agora</button></form></td>
+    </tr>{% empty %}<tr><td colspan="8">Nenhuma fonte configurada.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="suave" style="font-size:13px">As fontes só são lidas: o JudHub copia cada versão nova para C:\JudHub\dados, converte com as mesmas regras da consolidação e roda o motor (uma rodada de cada vez). Sem mudança, nada roda.</p>
+  <h3>Últimas mudanças, erros e rodadas</h3>
+  <div style="overflow-x:auto"><table class="tabela">
+    <thead><tr><th>Quando</th><th>Fonte</th><th>Resultado</th><th>Arquivo</th><th>Detalhe</th></tr></thead>
+    <tbody>{% for c in conferencias %}<tr>
+      <td>{{ c.quando|date:"d/m H:i" }}</td><td>{{ c.fonte_nome }}</td><td>{{ c.resultado }}</td><td>{{ c.arquivo }}</td>
+      <td style="font-size:12px">{% if c.detalhe.data_base %}base de {{ c.detalhe.data_base }} · {% endif %}{% if c.detalhe.linhas %}{{ c.detalhe.linhas }} linhas · {% endif %}{% if c.detalhe.copiados %}{{ c.detalhe.copiados }} arquivos copiados · {% endif %}{% if c.detalhe.fontes %}{{ c.detalhe.fontes|join:", " }} · {% endif %}{{ c.detalhe.motivo|default:"" }}{{ c.detalhe.erro|default:""|truncatechars:200 }}</td>
+    </tr>{% empty %}<tr><td colspan="5">Nada ainda.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block titulo %}Fonte de dados · JudHub{% endblock %}
+{% block conteudo %}
+<div class="cartao" style="max-width:640px;margin:24px auto">
+  <p><a href="{% url 'motor:fontes' %}">← Fontes de dados</a></p>
+  <h2 style="margin-top:0">{% if fonte %}{{ fonte.nome }}{% else %}Nova fonte{% endif %}</h2>
+  <form method="post">{% csrf_token %}
+    {% for f in form %}
+      {% if f.name == "ativa" %}<label><input type="checkbox" name="ativa" {% if f.value %}checked{% endif %}> Ativa (o agendador confere)</label>
+      {% else %}<label for="{{ f.id_for_label }}">{{ f.label|capfirst }}</label>{{ f }}{% if f.help_text %}<p class="suave" style="font-size:12px;margin:2px 0 8px">{{ f.help_text }}</p>{% endif %}{% endif %}
+      {% for e in f.errors %}<p class="erro">{{ e }}</p>{% endfor %}
+    {% endfor %}
+    {% for e in form.non_field_errors %}<p class="erro">{{ e }}</p>{% endfor %}
+    <p class="suave" style="font-size:13px">Planilha no SharePoint: sincronize a pasta pelo OneDrive (botão "Sincronizar") e use aqui o caminho da pasta no computador, com o padrão *.xlsx. A mudança vale na próxima conferência (até 1 minuto) e fica no registro de auditoria.</p>
+    <button type="submit" style="width:100%">Gravar</button>
+  </form>
+</div>
+{% endblock %}

@@ -130,3 +130,20 @@ link do menu). O script dela não faz nada sem a seção (`if (!$('b9')) return`
 Única mudança na cópia de `gerencial_template.html`: o texto de exemplo (placeholder) da caixa de consulta por processo trazia
 dois números de processo; números de processo não vão para o GitHub, então o exemplo virou "um número de processo por linha
 (com ou sem pontuação)". É só o texto cinza dentro da caixa vazia; nada do cálculo nem da tela muda.
+
+## Rotinas de conversão (motor/conversao), para as fontes de dados
+
+Cópias exatas da pasta `codigo` da consolidação, usadas pelo agendador para converter a planilha da Judicialização com as
+mesmas regras (layout V7 incluído). Rodam numa área de trabalho em `C:\JudHub\dados\consolidacao`, com a mesma estrutura da
+consolidação (`codigo`, `brutas`, `prontas`, `catalogo`), sem mudar nada nelas; a "casa" do usuário aponta para a pasta
+temporária do JudHub (o `~/conv_tmp` delas fica em `C:\JudHub\dados\tmp`). Copiadas em 16/12/2026.
+
+| Arquivo | md5 do original e da cópia |
+| --- | --- |
+| `conversao/converter.py` | `056693cd9e0ec7417b0c3d57dfc384ff` |
+| `conversao/atualizar.py` | `c99572f62b2306b7a6be9d16075ec887` |
+| `conversao/catalogo.py` | `af97db94fbf7d20daae6a3a428f990f6` |
+| `conversao/juntar_projuris.py` | `558a0195a3bdbe1964bd08406daa7a9c` |
+
+O md5 é conferido pelo teste `motor.tests_fontes.ConversaoCopiasTest`; o `ConversaoRealTest` converte a planilha V7 da
+consolidação e confere a esteira geral com a que a consolidação gerou.
