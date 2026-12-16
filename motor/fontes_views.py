@@ -54,6 +54,8 @@ def lista(request):
 @pode
 def editar(request, pk=None):
     fonte = get_object_or_404(Fonte, pk=pk) if pk else None
+    # antes de validar: a validação do formulário já escreve os valores novos na instância
+    antes = _situacao(fonte) if fonte else {}
     form = FonteForm(request.POST or None, instance=fonte)
     if request.method == "POST" and request.POST.get("acao") == "conferir" and fonte:
         fonte.proxima = timezone.now()  # o agendador confere na próxima passada (até 1 minuto)
@@ -62,9 +64,8 @@ def editar(request, pk=None):
         messages.success(request, f"{fonte.nome}: será conferida em até 1 minuto.")
         return redirect("motor:fontes")
     if request.method == "POST" and form.is_valid():
-        antes = _situacao(fonte) if fonte else {}
-        mudou_caminho = fonte is not None and (form.cleaned_data["caminho"] != fonte.caminho
-                                               or form.cleaned_data["padrao"] != fonte.padrao)
+        mudou_caminho = fonte is not None and (form.cleaned_data["caminho"] != antes["caminho"]
+                                               or form.cleaned_data["padrao"] != antes["padrao"])
         f = form.save(commit=False)
         if fonte is None or mudou_caminho:
             f.assinatura, f.proxima, f.situacao, f.erro = {}, timezone.now(), Fonte.Situacao.NOVA, ""

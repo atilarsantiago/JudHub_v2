@@ -86,7 +86,7 @@ class PlanilhaTest(TestCase):
             arq = t.origem / "p.xlsx"
             _tocar(arq, b"a")
             f = _fonte(caminho=str(arq))
-            estados = iter([{"tamanho": 1, "mtime_ns": 1}, {"tamanho": 2, "mtime_ns": 2}])
+            estados = iter([{"tamanho": 1, "mtime_ns": 1}, {"tamanho": 1, "mtime_ns": 1}, {"tamanho": 2, "mtime_ns": 2}])
             with mock.patch.object(fontes, "_estat", side_effect=lambda p: next(estados)):
                 c = fontes.conferir(f, esperar_s=0)
             self.assertEqual(c.resultado, "aguardando")
@@ -172,8 +172,9 @@ class LimpezaTest(TestCase):
             self.assertTrue(novo.is_dir() and unica.is_dir())  # a mais recente de cada fonte fica
 
 
+@mock.patch("motor.management.commands.agendador.close_old_connections")  # no teste a conexão é a da transação do teste
 class AgendadorTest(TestCase):
-    def test_confere_vencidas_e_roda_o_motor_uma_vez(self):
+    def test_confere_vencidas_e_roda_o_motor_uma_vez(self, _fechar):
         with _Pastas() as t:
             orig = t.origem / "pbl"
             _tocar(orig / "liminares" / "2026-12-15.parquet", b"x")
@@ -191,7 +192,7 @@ class AgendadorTest(TestCase):
                                                              usuario_nome="agendador").exists())
             self.assertTrue(Conferencia.objects.filter(resultado="rodada_iniciada").exists())
 
-    def test_nao_confere_nem_roda_durante_uma_rodada(self):
+    def test_nao_confere_nem_roda_durante_uma_rodada(self, _fechar):
         with _Pastas() as t:
             orig = t.origem / "pbl"
             _tocar(orig / "liminares" / "2026-12-15.parquet", b"x")
@@ -207,7 +208,7 @@ class AgendadorTest(TestCase):
             self.assertEqual(f.situacao, Fonte.Situacao.NOVA)
             self.assertFalse(Conferencia.objects.exists())
 
-    def test_um_agendador_por_maquina(self):
+    def test_um_agendador_por_maquina(self, _fechar):
         with _Pastas() as t:
             a = t.dados / "motor" / "agendador.json"
             a.parent.mkdir(parents=True)
@@ -258,6 +259,7 @@ class TelaFontesTest(TestCase):
             ev = RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.FONTE).latest("id")
             self.assertEqual(ev.detalhe["acao"], "alterou fonte de dados")
             self.assertEqual(ev.detalhe["depois"]["caminho"], str(novo))
+            self.assertEqual(ev.detalhe["antes"]["caminho"], str(t.origem))  # o antes é o valor antigo
             self.client.post(url, {"acao": "conferir"})
             self.assertEqual(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.FONTE).latest("id")
                              .detalhe["acao"], "pediu conferência agora")
