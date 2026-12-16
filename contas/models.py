@@ -22,6 +22,7 @@ class Perfil(models.Model):
             ("carregar_bases", "Carregar bases"),
             ("ver_auditoria", "Ver registros de auditoria"),
             ("administrar_usuarios", "Criar usuários e dar perfis"),
+            ("administrar_fontes", "Configurar as fontes de dados e o tempo de atualização"),
         ]
 
 

@@ -42,19 +42,21 @@ class Command(BaseCommand):
             pasta = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "motor" / f"{ex.carimbo()}_{os.getpid()}")
             saida = pasta / "dados.json"
             tmp = ex.criar_tmp("motor")
-            bases_antes = ex.retrato_das_bases(hist)
-            resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp)
+            prontas = ex.pasta_prontas()  # fixada no início: a rodada inteira lê das mesmas bases
+            detalhe["origem_das_bases"] = "área das fontes" if prontas != ex.prontas_da_consolidacao() else "consolidação"
+            bases_antes = ex.retrato_das_bases(hist, prontas)
+            resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp, prontas=prontas)
             # versão externa (sem casos identificados), em seguida e não ao mesmo tempo: a máquina tem pouca memória livre
-            _, seg_ext = ex.rodar(ex.SCRIPT_APP, pasta / "dados_externo.json", hist, tmp, externo=True)
-            if ex.retrato_das_bases(hist) != bases_antes:  # interna e externa têm que sair das mesmas bases
+            _, seg_ext = ex.rodar(ex.SCRIPT_APP, pasta / "dados_externo.json", hist, tmp, externo=True, prontas=prontas)
+            if ex.retrato_das_bases(hist, prontas) != bases_antes:  # interna e externa têm que sair das mesmas bases
                 raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             segundos = round(seg_int + seg_ext, 1)
             dados = json.loads(saida.read_text(encoding="utf-8"))
             tot = ex.totais(dados, hist)
             painel.gravar_paineis(pasta, tmp)
             # base de consulta da busca e da ficha (só leitura das bases; números do motor desta mesma rodada)
-            consulta.construir(ex.pasta_prontas(), saida, pasta / consulta.ARQUIVO, tmp / "duckdb")
-            if ex.retrato_das_bases(hist) != bases_antes:
+            consulta.construir(prontas, saida, pasta / consulta.ARQUIVO, tmp / "duckdb")
+            if ex.retrato_das_bases(hist, prontas) != bases_antes:
                 raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             detalhe.update(resultado="ok", duracao_s=segundos, bases=resumo.get("bases", {}), saida=str(saida), totais=tot)
             # resumo.json por último: é ele que marca a rodada como completa para as telas
