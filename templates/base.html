@@ -11,6 +11,11 @@
   header { display:flex; justify-content:space-between; align-items:center; padding:12px 20px; background:#fff; border-bottom:1px solid var(--linha); }
   header strong { font-size:18px; }
   main { max-width:960px; margin:24px auto; padding:0 16px; }
+  main.largo { max-width:none; margin:12px 0; }
+  nav.menu a { margin-right:14px; color:var(--destaque); text-decoration:none; }
+  nav.menu a:hover { text-decoration:underline; }
+  .suave { color:var(--suave); }
+  .aviso { background:#fff8e6; border:1px solid #f0d48a; border-radius:6px; padding:10px 14px; }
   .cartao { background:#fff; border:1px solid var(--linha); border-radius:8px; padding:20px; }
   button, .botao { background:var(--destaque); color:#fff; border:0; border-radius:6px; padding:9px 16px; font-size:15px; cursor:pointer; }
   input { width:100%; padding:9px; border:1px solid var(--linha); border-radius:6px; font-size:15px; margin:4px 0 12px; }
@@ -20,12 +25,13 @@
 </head>
 <body>
 <header>
-  <strong>JudHub</strong>
+  <div><strong style="margin-right:20px">JudHub</strong>
+  {% if user.is_authenticated %}<nav class="menu" style="display:inline"><a href="{% url 'inicio' %}">Início</a>{% if perms.contas.ver_paineis %}<a href="{% url 'motor:painel' %}">Painel gerencial</a>{% endif %}{% block menu_extra %}{% endblock %}</nav>{% endif %}</div>
   {% if user.is_authenticated %}
   <form method="post" action="{% url 'contas:sair' %}">{% csrf_token %}<span style="margin-right:12px;color:var(--suave)">{{ user.get_username }}</span><button type="submit">Sair</button></form>
   {% endif %}
 </header>
-<main>{% block conteudo %}{% endblock %}</main>
+<main{% block main_classe %}{% endblock %}>{% block conteudo %}{% endblock %}</main>
 <footer>Uso interno · Átila Rodrigues Santiago · versão 0.1</footer>
 </body>
 </html>

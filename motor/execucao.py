@@ -34,6 +34,17 @@ def pasta_prontas():
     return p
 
 
+def retrato_das_bases(historico=None):
+    """Nome, tamanho e data de cada arquivo das bases prontas (e do histórico do painel de auditoria): se mudar no meio de
+    uma rodada, a rodada falha."""
+    raiz = pasta_prontas()
+    r = sorted((str(p.relative_to(raiz)), p.stat().st_size, p.stat().st_mtime_ns) for p in raiz.rglob("*.parquet"))
+    if historico is not None:
+        h = Path(historico)
+        r.append(("historico", h.stat().st_size, h.stat().st_mtime_ns))
+    return r
+
+
 def script_original():
     p = pasta_bases() / "codigo" / "gerencial_dados.py"
     if not p.is_file():
@@ -77,10 +88,11 @@ def criar_tmp(nome):
     return tmp
 
 
-def rodar(script, saida_json, historico, tmp):
+def rodar(script, saida_json, historico, tmp, externo=False):
     """Roda um gerencial_dados.py; devolve (resumo impresso pelo motor, segundos). Levanta CommandError se falhar.
     Roda SEMPRE pelo invólucro determinista.py (1 núcleo do DuckDB, ordem fixa): o mesmo modo do teste de ouro, no
-    dia a dia e no teste. Não há opção para rodar de outro jeito: consistência dos números vem antes da velocidade."""
+    dia a dia e no teste. Não há opção para rodar de outro jeito: consistência dos números vem antes da velocidade.
+    externo=True: versão externa (o próprio motor tira casos, número de processo, pasta e textos livres)."""
     saida_json = pasta_gravavel(saida_json)
     tmp = pasta_gravavel(tmp)
     saida_json.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +109,8 @@ def rodar(script, saida_json, historico, tmp):
     })
     amb["PYTHONHASHSEED"] = "0"  # ordem fixa dos conjuntos do Python
     comando = [sys.executable, "-B", str(DETERMINISTA), str(script), str(saida_json), str(historico)]
+    if externo:  # versão externa do motor: sem número de processo, pasta ou dados de caso que identifiquem
+        comando.append("--externo")
     inicio = time.monotonic()
     try:
         r = subprocess.run(comando, cwd=tmp, env=amb,

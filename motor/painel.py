@@ -1,0 +1,152 @@
+"""Monta o Painel gerencial (HTML único) a partir de uma rodada do motor, do mesmo jeito que o gerencial.py original.
+
+- O modelo (templates/motor/gerencial_template.html) e o gerador de Excel (static/motor/gerencial_xlsx.js) são cópias
+  byte a byte do original (md5 em motor/ORIGEM.md). O modelo NÃO passa pelo motor de templates do Django: é lido como
+  texto e recebe os dados por troca de marcadores, como no original.
+- Versão interna: dados.json da rodada, com o gerador de Excel e os blocos internos (casos, busca, exportação).
+- Versão externa: como no original, em dois passos. (1) dados_externo.json (o motor tira número de processo, pasta e textos
+  livres) no modelo sem os blocos <!--INT--> e /*INT*/ e sem o gerador de Excel: é a base interativa, que AINDA TEM uma linha
+  por caso e por isso nunca é servida; fica como externo_interativo.html na pasta da rodada. (2) externo_estatico.py (cópia
+  exata do original) abre essa base num navegador sem tela (Playwright + Chromium) e grava só o que está desenhado com os
+  filtros padrão: totais, barras e gráficos, sem dados por caso e sem scripts. É essa versão SÓ COM TOTAIS (aprovada pelo
+  Atila em 12/12/2026) que o perfil Gestão vê e baixa.
+- O gzip dos dados sai com a hora zerada no cabeçalho (o original usa a hora atual): os dados embutidos são os mesmos, e o
+  arquivo fica igual de uma montagem para outra.
+"""
+import base64
+import gzip
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from django.conf import settings
+
+AQUI = Path(__file__).resolve().parent
+MODELO = AQUI / "templates" / "motor" / "gerencial_template.html"
+XLSX = AQUI / "static" / "motor" / "gerencial_xlsx.js"
+ESTATICO = AQUI / "externo_estatico.py"
+ARQ_INTERNO, ARQ_EXTERNO = "painel_interno.html", "painel_externo.html"
+ARQ_EXTERNO_INTERATIVO = "externo_interativo.html"  # tem linhas por caso: nunca é servido
+MARCA = "montagem.json"  # versão da montagem: rodadas montadas antes da versão só com totais não são servidas
+VERSAO_MONTAGEM = 2
+# o painel não cita pasta local nem rotina (regra do original, pedido de 13/12/2026)
+PROIBIDOS = ["00_DADOS", "brutas", "atualizar.py", "gerencial.py", "Downloads", "C:\\", "Users", "OneDrive", "disco C"]
+
+
+class PainelInvalido(Exception):
+    pass
+
+
+def montar_html(dados_json: bytes, externo: bool) -> str:
+    """Mesma montagem do gerencial.py original (dados gzip + base64 em __DADOS__, Excel em __XLSX__)."""
+    tpl = MODELO.read_text(encoding="utf-8")
+    xl = XLSX.read_text(encoding="utf-8")
+    b = base64.b64encode(gzip.compress(dados_json, 9, mtime=0)).decode()
+    if "__DADOS__" not in tpl or "__XLSX__" not in tpl:
+        raise PainelInvalido("modelo do painel sem os marcadores __DADOS__ e __XLSX__")
+    if externo:
+        tpl = re.sub(r"<!--INT-->.*?<!--/INT-->", "", tpl, flags=re.S)
+        tpl = re.sub(r"/\*INT\*/.*?/\*/INT\*/", "", tpl, flags=re.S)
+        if "painel de auditoria" in tpl:
+            raise PainelInvalido("versão externa ainda cita o painel de auditoria")
+    for proib in PROIBIDOS:
+        if proib in tpl:
+            raise PainelInvalido("o modelo do painel cita: " + proib)
+    return (tpl.replace("__XLSX__", xl if not externo else "async function xlsxBook(){}").replace("__DADOS__", b)
+            .replace("<!--INT-->", "").replace("<!--/INT-->", "").replace("/*INT*/", "").replace("/*/INT*/", ""))
+
+
+def gravar_paineis(pasta: Path, tmp: Path) -> None:
+    """Grava painel_interno.html e painel_externo.html (só com totais) na pasta da rodada."""
+    interno = montar_html((pasta / "dados.json").read_bytes(), externo=False)
+    _gravar(pasta / ARQ_INTERNO, interno)
+    interativo = pasta / ARQ_EXTERNO_INTERATIVO
+    _gravar(interativo, montar_html((pasta / "dados_externo.json").read_bytes(), externo=True))
+    gerar_estatico(interativo, pasta / ARQ_EXTERNO, tmp)
+    (pasta / MARCA).write_text(json.dumps({"versao_montagem": VERSAO_MONTAGEM}), encoding="utf-8")
+
+
+def _gravar(arq: Path, texto: str) -> None:
+    parcial = arq.with_name(arq.name + ".parcial")
+    parcial.write_text(texto, encoding="utf-8", newline="\n")  # fim de linha como no original (Linux)
+    os.replace(parcial, arq)
+
+
+def gerar_estatico(interativo: Path, saida: Path, tmp: Path) -> None:
+    """Roda o externo_estatico.py original (sem mudar nada nele) sobre a base interativa externa."""
+    parcial = saida.with_name(saida.name + ".parcial")
+    # o original abre 'file://' + ENTRADA: no Windows a entrada vai como /C:/... para formar file:///C:/...
+    entrada = "/" + interativo.resolve().as_posix().lstrip("/")
+    amb = {k: v for k, v in os.environ.items() if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE"))}
+    # temporários do navegador (perfil do Chromium) dentro de C:\JudHub\dados\tmp
+    amb.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "TEMP": str(tmp), "TMP": str(tmp), "TMPDIR": str(tmp)})
+    r = subprocess.run([sys.executable, "-B", str(ESTATICO), entrada, str(parcial)], cwd=tmp, env=amb, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=10 * 60)
+    if r.returncode != 0 or not parcial.is_file():
+        raise PainelInvalido(f"a versão externa só com totais não foi gerada (código {r.returncode})")
+    html = parcial.read_text(encoding="utf-8")
+    problema = problema_da_externa(html)
+    if problema:
+        parcial.unlink()
+        raise PainelInvalido(problema)
+    os.replace(parcial, saida)
+
+
+def problema_da_externa(html: str):
+    """None se o HTML é uma versão externa só com totais desenhada por inteiro; senão, o problema (texto)."""
+    if "<script" in html or 'id="dados"' in html:  # mesma trava do original: nada de scripts nem dados embutidos
+        return "a versão externa tem scripts ou dados embutidos"
+    # o original fotografa a página depois de 4 s: se os dados ainda não tinham sido desenhados, a data e os totais saem vazios
+    if not re.search(r"Situação em \d{2}/\d{2}/\d{4}", html):
+        return "a versão externa saiu sem a data da situação (página fotografada antes de carregar)"
+    if len(re.findall(r"R\$ \d", html)) < 10 or 'id="s1"' not in html or 'id="s6"' not in html:
+        return "a versão externa saiu sem os totais (página fotografada antes de carregar)"
+    return None
+
+
+def rodada_completa(pasta: Path) -> bool:
+    if not all((pasta / n).is_file() for n in ("resumo.json", ARQ_INTERNO, ARQ_EXTERNO, MARCA)):
+        return False
+    try:
+        json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))  # resumo legível
+        return json.loads((pasta / MARCA).read_text(encoding="utf-8")).get("versao_montagem") == VERSAO_MONTAGEM
+    except (OSError, ValueError):
+        return False
+
+
+NOME_RODADA = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_\d+")
+
+
+def ultima_rodada():
+    """Pasta da rodada completa mais recente em JUDHUB_PASTA_DADOS/motor (ou None). O nome começa pela data e hora."""
+    raiz = Path(settings.PASTA_DADOS) / "motor"
+    if not raiz.is_dir():
+        return None
+    pastas = sorted((p for p in raiz.iterdir() if p.is_dir() and NOME_RODADA.fullmatch(p.name)), key=lambda p: p.name, reverse=True)
+    return next((p for p in pastas if rodada_completa(p)), None)
+
+
+def rodada_pedida(nome):
+    """A rodada que a página mostrou (para o quadro e o download serem da mesma rodada); se não vale, a última."""
+    if nome and NOME_RODADA.fullmatch(nome):
+        p = Path(settings.PASTA_DADOS) / "motor" / nome
+        if p.is_dir() and rodada_completa(p):
+            return p
+    return ultima_rodada()
+
+
+def resumo(pasta: Path) -> dict:
+    return json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))
+
+
+def datas_bases(r: dict) -> list:
+    """Datas das bases principais da rodada (dd/mm/aaaa), para mostrar na tela."""
+    bases = r.get("resumo_do_motor", {}).get("bases", {})
+
+    def br(d):
+        return "/".join(reversed(d.split("-"))) if d else ""
+    return [("ProJuris", br(bases.get("projuris/andamentos"))), ("PBL", br(bases.get("pbl/liminares"))),
+            ("planilha da Judicialização", br(bases.get("planilha")))]

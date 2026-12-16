@@ -1,0 +1,71 @@
+"""Telas do motor: Painel gerencial (versão interna ou externa, conforme o perfil) e download do HTML."""
+from django.contrib.auth.decorators import permission_required
+from django.core.exceptions import PermissionDenied
+from django.http import FileResponse
+from django.shortcuts import render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.clickjacking import xframe_options_sameorigin
+
+from auditoria.models import RegistroAuditoria, registrar
+
+from . import painel
+
+
+def _versao(user):
+    """Quem pode ver dados pessoais vê a versão interna; os demais (Gestão), a externa SÓ COM TOTAIS (sem dados por caso)."""
+    return "interna" if user.has_perm("contas.ver_dados_pessoais") else "externa"
+
+
+def _arquivo(pasta, versao):
+    """Arquivo da versão; a externa é conferida na hora de servir (nunca vai com scripts ou dados por caso)."""
+    arq = pasta / (painel.ARQ_INTERNO if versao == "interna" else painel.ARQ_EXTERNO)
+    if versao == "externa" and painel.problema_da_externa(arq.read_text(encoding="utf-8")):
+        raise PermissionDenied("A versão externa desta rodada não passou na conferência. Peça uma nova atualização dos dados.")
+    return arq
+
+
+@never_cache
+@permission_required("contas.ver_paineis", raise_exception=True)
+def painel_pagina(request):
+    pasta = painel.ultima_rodada()
+    contexto = {"versao": _versao(request.user), "rodada": None}
+    if pasta is not None:
+        r = painel.resumo(pasta)
+        contexto.update(rodada=pasta.name, datas_bases=painel.datas_bases(r),
+                        gerado=r.get("resumo_do_motor", {}).get("gerado", ""))
+    return render(request, "motor/painel.html", contexto)
+
+
+@never_cache
+@xframe_options_sameorigin
+@permission_required("contas.ver_paineis", raise_exception=True)
+def painel_conteudo(request):
+    """O HTML do painel em si (aberto dentro da página do JudHub). Sem rodada pronta, a página explica o que fazer."""
+    pasta = painel.rodada_pedida(request.GET.get("rodada"))
+    if pasta is None:
+        return render(request, "motor/sem_rodada.html", status=404)
+    resposta = FileResponse(open(_arquivo(pasta, _versao(request.user)), "rb"), content_type="text/html; charset=utf-8")
+    # isolado também quando aberto direto no navegador (fora do quadro): sem acesso à sessão do JudHub
+    resposta["Content-Security-Policy"] = "sandbox allow-scripts allow-downloads allow-popups"
+    return resposta
+
+
+@never_cache
+@permission_required("contas.ver_paineis", raise_exception=True)
+@permission_required("contas.exportar", raise_exception=True)
+def painel_baixar(request):
+    """Baixa o mesmo arquivo da versão que a pessoa vê. Fica registrado como exportação."""
+    pasta = painel.rodada_pedida(request.GET.get("rodada"))
+    if pasta is None:
+        return render(request, "motor/sem_rodada.html", status=404)
+    versao = _versao(request.user)
+    if versao == "interna" and not request.user.has_perm("contas.exportar_com_nomes"):
+        # a versão interna tem textos livres que podem ter nome de pessoa: só com a permissão de exportar com nomes
+        raise PermissionDenied("Seu perfil não pode exportar o painel com casos identificados.")
+    arq = _arquivo(pasta, versao)
+    data = painel.resumo(pasta).get("resumo_do_motor", {}).get("bases", {}).get("projuris/andamentos", "")
+    nome = f"Painel gerencial da Judicialização{' - versão externa só com totais' if versao == 'externa' else ''}" \
+           f"{' - ' + data if data else ''}.html"
+    resposta = FileResponse(open(arq, "rb"), as_attachment=True, filename=nome, content_type="text/html; charset=utf-8")
+    registrar(request, RegistroAuditoria.Evento.EXPORTACAO, relatorio="painel gerencial", versao=versao, rodada=pasta.name)
+    return resposta

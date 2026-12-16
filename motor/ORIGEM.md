@@ -11,9 +11,14 @@ Copiados em 15/12/2026.
 | `regras.py` | `d6030c83deb0f115977753a3e1fa9b00` | `d6030c83deb0f115977753a3e1fa9b00` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
 | `gerencial_dados.py` | `bd41eb681e167e2b32d7c3a6dbf938c3` | `635ec82f81fbddbfdcfd44cb143799ef` | 4 mudanças de encaixe (abaixo) |
+| `gerencial_template.html` | `bf563cff1acb3fd2e4c9ff35d7cd3896` | `bf563cff1acb3fd2e4c9ff35d7cd3896` | cópia exata, em `motor/templates/motor/` |
+| `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
+| `externo_estatico.py` | `8c0603d0b71e03a4f150e2c7cb662374` | `8c0603d0b71e03a4f150e2c7cb662374` | cópia exata, em `motor/` |
 
-`gerencial_dados.py` só importa, além das bibliotecas (duckdb, pandas, numpy), `areas` e `regras`. Os outros arquivos da
-pasta `codigo` (montagem do HTML, conversão das bases, versão externa) não fazem parte do motor de dados.
+`gerencial_dados.py` só importa, além das bibliotecas (duckdb, pandas, numpy), `areas` e `regras`. O modelo do painel
+(`gerencial_template.html`) e o gerador de Excel (`gerencial_xlsx.js`), copiados em 15/12/2026 (à noite), são usados por
+`motor/painel.py`, que monta o HTML do mesmo jeito que o `gerencial.py` original (veja abaixo). Os outros arquivos da pasta
+`codigo` (conversão das bases, versão externa só com totais) não fazem parte do JudHub.
 `motor/nucleo/__init__.py` é novo e vazio.
 
 O md5 da cópia é conferido pelo teste `motor.tests.CopiasTest`. Se um arquivo mudar sem atualizar esta tabela, o teste falha.
@@ -68,3 +73,34 @@ geração.
 antes da velocidade). Com vários núcleos, além da ordem, valores escolhidos por `any_value` e somas com casas decimais podem
 variar levemente entre rodadas. Com 1 núcleo, duas rodadas sobre as mesmas bases dão o mesmo JSON, e esse JSON é o mesmo que o
 teste de ouro conferiu com o original. Não há opção, na tela ou na linha de comando, para rodar de outro jeito.
+
+## Montagem do painel (motor/painel.py)
+
+Igual ao `gerencial.py` original, sem mudar o modelo:
+- os dados da rodada (`dados.json`) vão comprimidos (gzip) e em base64 no marcador `__DADOS__`; o gerador de Excel vai no
+  marcador `__XLSX__`;
+- versão externa, em dois passos como no original: (1) o motor roda com `--externo` (gera `dados_externo.json`, sem número de
+  processo, pasta ou textos livres) e o modelo perde os blocos marcados `<!--INT-->...<!--/INT-->` e `/*INT*/.../*/INT*/`
+  (casos, busca, exportação de casos), sem o gerador de Excel. Essa base interativa (`externo_interativo.html`) ainda tem uma
+  linha por caso e NUNCA é servida; (2) `externo_estatico.py` (cópia exata do original) abre a base num navegador sem tela
+  (Playwright + Chromium) e grava só o que está desenhado com os filtros padrão: totais, barras e gráficos, sem dados por caso
+  e sem scripts. Essa é a versão SÓ COM TOTAIS aprovada pelo Atila em 12/12/2026, a única que o perfil Gestão vê e baixa;
+- diferença única da montagem: o gzip dos dados sai com a hora zerada no cabeçalho (o original usa a hora atual). Os dados
+  embutidos são os mesmos; só o arquivo fica igual de uma montagem para outra;
+- as mesmas travas do original: o modelo não pode citar pasta local nem rotina, e a versão externa não cita o painel de
+  auditoria.
+
+O `rodar_motor` grava as duas versões a cada rodada (interna e externa, uma depois da outra) e falha se as bases prontas mudarem
+no meio. Quem tem a permissão de ver dados pessoais (Administrador e Analista) vê a interna; Gestão vê a externa só com totais. O botão "Baixar HTML" entrega o mesmo arquivo da versão
+que a pessoa vê e fica no registro de auditoria como exportação.
+
+Travas da versão externa na hora de servir: o arquivo é conferido a cada pedido (sem scripts, sem dados embutidos, com a data da
+situação e os totais desenhados); se falhar, a Gestão recebe "acesso negado" e não o arquivo. Uma rodada só conta se tiver a
+marca `montagem.json` desta montagem. O navegador sem tela grava seus temporários em `C:\JudHub\dados\tmp`. O painel roda isolado
+(`sandbox` no quadro e no cabeçalho da resposta), sem acesso à sessão do JudHub, também se aberto direto no navegador.
+No Windows, o `externo_estatico.py` grava a versão só com totais com fim de linha CRLF (o original roda no Linux, com LF);
+sem efeito no que aparece.
+
+Limite conhecido: quem vê a versão interna (Administrador e Analista) recebe o HTML completo, com o botão de Excel de casos do
+próprio painel. Salvar a página ou baixar o Excel por dentro do painel não passa pelo registro de auditoria; só o botão "Baixar
+HTML" do JudHub registra. Hoje esses perfis têm também as permissões de exportar, então ninguém ganha acesso a mais.

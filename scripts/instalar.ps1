@@ -27,6 +27,8 @@ if (-not (Test-Path "$app\.venv")) {
 }
 & "$app\.venv\Scripts\python.exe" -m pip install --upgrade pip | Out-Null
 & "$app\.venv\Scripts\python.exe" -m pip install -r "$app\requirements.txt"; Confere "instalar bibliotecas"
+# navegador sem tela que gera a versão externa do painel só com totais (como no original)
+& "$app\.venv\Scripts\python.exe" -m playwright install chromium; Confere "instalar o navegador da versão externa"
 
 # Ganchos que barram dados e senhas em cada commit e em cada envio (antes de qualquer outra coisa)
 & "$app\.venv\Scripts\python.exe" "$app\scripts\ligar_ganchos.py"; Confere "ligar os ganchos do git (commit e push)"
