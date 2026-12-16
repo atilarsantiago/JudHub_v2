@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import busca_views, fontes_views, views
+from . import acompanhamento_views, busca_views, fontes_views, views
 
 app_name = "motor"
 
@@ -9,6 +9,8 @@ urlpatterns = [
     path("painel/conteudo/", views.painel_conteudo, name="painel_conteudo"),
     path("painel/baixar/", views.painel_baixar, name="painel_baixar"),
     path("atualizar/", views.atualizar, name="atualizar"),
+    path("acompanhamento/", acompanhamento_views.acompanhamento, name="acompanhamento"),
+    path("acompanhamento/baixar/", acompanhamento_views.acompanhamento_baixar, name="acompanhamento_baixar"),
     path("busca/", busca_views.busca, name="busca"),
     path("ficha/<str:chave>/", busca_views.ficha, name="ficha"),
     path("fontes/", fontes_views.lista, name="fontes"),

@@ -1,0 +1,28 @@
+<style>
+  :root { --tinta:#1f2933; --suave:#5f6b7a; --linha:#d9dee5; --destaque:#0b5cad; --fundo:#f7f8fa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--tinta); background:var(--fundo); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:12px 20px; background:#fff; border-bottom:1px solid var(--linha); }
+  header strong { font-size:18px; }
+  main { max-width:960px; margin:24px auto; padding:0 16px; }
+  main.largo { max-width:none; margin:12px 0; }
+  nav.menu a { margin-right:14px; color:var(--destaque); text-decoration:none; }
+  nav.menu a:hover { text-decoration:underline; }
+  .suave { color:var(--suave); }
+  table.tabela { border-collapse:collapse; width:100%; font-size:13px; }
+  table.tabela th, table.tabela td { border-bottom:1px solid var(--linha); padding:6px 8px; text-align:left; vertical-align:top; }
+  table.tabela th { background:var(--fundo); font-weight:600; }
+  dl.campos { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px 16px; margin:0; }
+  dl.campos dt { color:var(--suave); font-size:12px; } dl.campos dd { margin:0; font-size:14px; }
+  .aviso { background:#fff8e6; border:1px solid #f0d48a; border-radius:6px; padding:10px 14px; }
+  .cartao { background:#fff; border:1px solid var(--linha); border-radius:8px; padding:20px; }
+  button, .botao { background:var(--destaque); color:#fff; border:0; border-radius:6px; padding:9px 16px; font-size:15px; cursor:pointer; }
+  input { width:100%; padding:9px; border:1px solid var(--linha); border-radius:6px; font-size:15px; margin:4px 0 12px; }
+  .erro { color:#b42318; }
+  .etiqueta { display:inline-block; background:#eef2f7; color:var(--suave); border-radius:10px; padding:1px 8px; font-size:11px; font-weight:400; }
+  .cartoes { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:10px; }
+  .cartoes div { background:#fff; border:1px solid var(--linha); border-radius:8px; padding:10px 12px; }
+  .cartoes b { display:block; font-size:22px; }
+  td.n, th.n { text-align:right; }
+  footer { text-align:center; color:var(--suave); font-size:12px; padding:24px 8px; }
+</style>

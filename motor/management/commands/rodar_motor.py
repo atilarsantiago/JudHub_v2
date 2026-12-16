@@ -16,7 +16,8 @@ from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import atualizacao, consulta, fontes, painel
+from motor import acompanhamento, atualizacao, consulta, fontes, painel
+from motor.models import AcompanhamentoRodada
 
 
 class Command(BaseCommand):
@@ -58,6 +59,14 @@ class Command(BaseCommand):
             painel.gravar_paineis(pasta, tmp)
             # base de consulta da busca e da ficha (só leitura das bases; números do motor desta mesma rodada)
             consulta.construir(prontas, saida, pasta / consulta.ARQUIVO, tmp / "duckdb")
+            # acompanhamento da Judicialização: retrato por processo, mudanças desde a rodada anterior e conferência com
+            # o painel. Se falhar, a rodada vale do mesmo jeito (a tela de acompanhamento mostra que esta rodada não tem)
+            acomp = None
+            try:
+                acomp = acompanhamento.construir(prontas, saida, pasta, anterior=acompanhamento.anterior_com_acompanhamento(pasta.parent, pasta))
+                detalhe["acompanhamento"] = {"conferencia_ok": acomp["conferencia"]["ok"], "anterior": acomp["anterior"]}
+            except Exception as e:
+                detalhe["acompanhamento_erro"] = ex.descrever_falha(e)
             if ex.retrato_das_bases(hist, prontas) != bases_antes:
                 raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             detalhe.update(resultado="ok", duracao_s=segundos, bases=resumo.get("bases", {}), saida=str(saida), totais=tot)
@@ -69,6 +78,14 @@ class Command(BaseCommand):
                                            "concluida_em": dt.datetime.now().isoformat(timespec="seconds"),
                                            "duracao_s": segundos}, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(parcial, pasta / "resumo.json")
+            if acomp is not None:
+                try:
+                    AcompanhamentoRodada.objects.update_or_create(rodada=pasta.name, defaults={
+                        "concluida_em": timezone.now(), "data_planilha": acomp["datas"].get("esteira_geral", ""),
+                        "totais": acomp["totais"], "mudancas": acomp["mudancas"],
+                        "conferencia_ok": acomp["conferencia"]["ok"]})
+                except Exception as e:
+                    self.stderr.write(f"aviso: não consegui gravar o histórico do acompanhamento: {e}")
             # rodada completa: as fontes que mudaram até o início dela não aguardam mais (falha não chega aqui)
             # só vale se a rodada leu as bases do JudHub (lendo as da consolidação, a mudança da fonte não entrou)
             try:

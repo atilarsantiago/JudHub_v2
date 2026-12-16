@@ -38,6 +38,8 @@ Os demais usuários são criados pelo Administrador em **Usuários** (menu do al
 | --- | --- | --- | --- |
 | Painel gerencial | versão interna (com casos) | versão interna (com casos) | só a versão com totais |
 | Baixar o painel em HTML | sim | sim | sim (versão com totais) |
+| Acompanhamento da Judicialização | completo (pessoas e processos) | completo (pessoas e processos) | só totais, sem nomes nem números de processo |
+| Baixar o acompanhamento em HTML | completo | completo | só totais |
 | Busca de processos e ficha | sim, com nomes | sim, com nomes | não |
 | Atualizar os dados | sim | sim | não |
 | Usuários e registro de auditoria | sim | não | não |
@@ -47,7 +49,39 @@ A ficha do processo só abre para quem pode ver dados pessoais: mesmo as categor
 
 ## Página inicial
 
-Mostra a data de cada base usada na última rodada, quando ela foi gerada e os atalhos do seu perfil.
+Mostra a data de cada base usada na última rodada, quando ela foi gerada e os atalhos do seu perfil. Para quem vê os
+painéis, mostra também os números principais da Judicialização no período escolhido (processos, concluídos, em aberto,
+sem distribuição), as mudanças desde a rodada anterior e quando cada fonte mudou pela última vez.
+
+## Filtro de período
+
+Na tela **Acompanhamento** escolha **Desde 2022** (padrão) ou um ano. A escolha fica guardada enquanto você estiver
+conectado e vale para a página inicial e para o acompanhamento. O período conta pela data da liminar do processo na
+planilha:
+
+- **Desde 2022** inclui os processos sem data da liminar (por exemplo, os que só estão no Kanban ou no Acervo) e deixa de
+  fora os com data anterior a 2022 (provável erro de digitação). A tela diz quantos são.
+- Um ano mostra só os processos com data da liminar naquele ano.
+
+O que não segue o filtro tem a etiqueta **não segue o filtro de período**: o painel gerencial (que tem os próprios
+recortes por ano, desde 2022), a busca de processos, a situação das fontes e o histórico das rodadas.
+
+## Acompanhamento da Judicialização
+
+Menu **Acompanhamento**. Montado a cada rodada do motor, com um registro por processo e a mesma regra do painel
+(setor da linha mais recente; concluído se alguma linha diz Jurídico/Concluído). A tela confere sozinha os totais por
+setor com o painel gerencial da mesma rodada e avisa se não baterem.
+
+- Cartões: processos, concluídos, em aberto, distribuídos, sem distribuição, sem responsável, cadastrados no ProJuris.
+- Por esteira (aba da planilha) e em aberto por setor, com o input mais antigo e as pendências mais comuns.
+- Pessoas: responsáveis pelo monitoramento e pela distribuição e analistas de qualidade (só com a permissão de ver nomes
+  da equipe; a Gestão não vê).
+- Onde a planilha, o ProJuris e a PBL não concordam (com a lista de processos para quem pode ver dados de processos).
+- Etapas do Kanban, o que mudou desde a rodada anterior (entrou, saiu, concluiu, reabriu, mudou de setor, foi
+  distribuído, trocou de responsável, cadastrado no ProJuris) e o histórico das rodadas.
+- **Baixar HTML** grava o que você está vendo num arquivo que abre sem o JudHub e fica no registro de auditoria. Nomes e
+  números de processo só vão no arquivo de quem também pode exportar com nomes; o rodapé do arquivo diz o que ficou de
+  fora.
 
 ## Painel gerencial
 
@@ -110,4 +144,4 @@ Entradas, buscas, fichas, exportações e rodadas ficam registradas e não podem
 - A página não abre: use de novo o ícone **Abrir JudHub**.
 - Esqueceu a senha: fale com o Administrador, que redefine em **Usuários**.
 
-Uso interno · Átila Rodrigues Santiago · versão 0.5
+Uso interno · Átila Rodrigues Santiago · versão 0.6

@@ -23,6 +23,7 @@ class Perfil(models.Model):
             ("ver_auditoria", "Ver registros de auditoria"),
             ("administrar_usuarios", "Criar usuários e dar perfis"),
             ("administrar_fontes", "Configurar as fontes de dados e o tempo de atualização"),
+            ("ver_equipe", "Ver nomes da equipe no acompanhamento (responsáveis e analistas)"),
         ]
 
 
