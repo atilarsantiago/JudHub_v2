@@ -157,8 +157,11 @@ def _planilha(c, prontas, ult):
         if not arq:
             continue
         tem = _colunas(c, arq)
+        # mesma ligação do motor: chave_processo; se vazia, o número da liminar ou o processo principal
+        reserva = [x for x in ("numero_do_processo_liminar", "processo_principal") if x in tem]
+        alt = f"coalesce({', '.join(f'NULLIF(TRIM(CAST({x} AS VARCHAR)), {chr(39)}{chr(39)})' for x in reserva)}, '')" if reserva else "''"
         cols = [f"{_q(t.replace('esteira_', '').replace('aba_', ''))} AS aba",
-                "regexp_replace(coalesce(chave_processo, ''), '[^0-9]', '', 'g') AS chave"]
+                f"regexp_replace(coalesce(NULLIF(TRIM(CAST(chave_processo AS VARCHAR)), ''), {alt}), '[^0-9]', '', 'g') AS chave"]
         for col in PLANILHA_COLS[2:]:
             orig = col if nova else ANTIGA.get(col, col)
             cols.append(f"CAST({orig} AS VARCHAR) AS {col}" if orig in tem else f"CAST(NULL AS VARCHAR) AS {col}")

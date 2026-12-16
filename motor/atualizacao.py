@@ -68,6 +68,7 @@ def _abandonada(t, idade_s):
 def ler_trava():
     """A trava em vigor (dict) ou None. Só lê: quem apaga trava abandonada é _criar, com exclusão mútua."""
     a = arq_trava()
+    idade = 0.0
     try:
         idade = time.time() - a.stat().st_mtime
         t = json.loads(a.read_text(encoding="utf-8"))

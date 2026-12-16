@@ -81,21 +81,54 @@ def _fmt(v, tipo=""):
     return str(v)
 
 
+# O que aparece para quem NÃO tem ver_dados_pessoais: lista fechada de campos de categoria, data e valor. Qualquer outro campo
+# (nomes, saúde, juízo, pendências, observações, setor, motivos, objeto digitado...) só com a permissão. Campo novo fica
+# escondido até entrar aqui.
+SEM_DADOS_PESSOAIS = {
+    # ProJuris
+    "pasta", "natureza", "status", "fase_atual", "situacao", "uf_foro", "municipio_foro", "area", "tipo_de_acao", "assunto",
+    "polo_da_acao", "data_de_cadastro", "data_recebimento_liminar", "status_da_liminar", "tipo_de_liminar", "valor_da_causa",
+    "valor_da_multa", "periodicidade_da_multa", "escritorio", "data_encerramento_no_projuris",
+    "quando", "evento", "realizado", "garantia", "tipo_de_bloqueio", "bloqueio_classificacao", "valor_da_garantia", "liberada",
+    "valor_liberado", "data_liberacao",
+    # motor (mesmos campos do painel)
+    "liminar_n", "coorte", "tipo", "obj", "dec", "idade", "desf", "jint", "jpar", "dcump", "jreq", "pet", "bloq", "reit",
+    "pstatus", "pcom", "area1", "dev", "parado", "pult", "prazo", "lsit", "laba", "etapa", "falta",
+    # PBL
+    "numeroliminar", "datarecebimentoliminar", "prazocumprimentohoras", "prazofinalparacumprimento", "statusoperacional",
+    "atualmentecom", "ultimaetapaconcluida", "tiposolicitacao", "liminarencerrada", "numerobloqueio", "databloqueio",
+    "valorbloqueioassistencial", "valorbloqueionaoassistencial", "bloqueioencerrado", "uf", "statusinatividade",
+    # planilha
+    "aba", "data_do_input", "bloq_ou_liminar", "data_da_liminar", "tipo_de_classificacao", "data_fatal",
+    "data_da_conclusao_envio_para_jc", "valor_do_bloqueio", "categoria", "classificacao", "etapa_esteira", "fila_kanban",
+}
+assert not (SEM_DADOS_PESSOAIS & consulta.PESSOAIS)
+# campos digitados que deveriam ser só número (pasta, número da liminar): sem a permissão, só aparecem se forem só número
+SO_NUMERO = {"pasta", "numeroliminar", "numerobloqueio"}
+
+
+def _mostra(k, pessoais):
+    return pessoais or k in SEM_DADOS_PESSOAIS
+
+
 def _valor(lin, k, tipo, pessoais):
     v = _fmt(lin.get(k), tipo)
-    if not pessoais and k == "uf" and len(v) > 2:  # estado digitado como texto livre na planilha
-        return ""
+    if not pessoais:
+        if k == "uf" and len(v) > 2:  # estado digitado como texto livre na planilha
+            return ""
+        if k in SO_NUMERO and not re.fullmatch(r"[\d.\-/ ]*", v):
+            return ""
     return v
 
 
 def _tabela(titulo, linhas, colunas, pessoais, vazio="Nada encontrado nesta fonte."):
-    cols = [(k, rot, tipo) for k, rot, tipo in colunas if pessoais or k not in consulta.PESSOAIS]
+    cols = [(k, rot, tipo) for k, rot, tipo in colunas if _mostra(k, pessoais)]
     return {"titulo": titulo, "colunas": [c[1] for c in cols], "vazio": vazio,
             "linhas": [[_valor(lin, k, tipo, pessoais) for k, _, tipo in cols] for lin in linhas]}
 
 
 def _campos(lin, colunas, pessoais):
-    return [(rot, _valor(lin, k, tipo, pessoais)) for k, rot, tipo in colunas if pessoais or k not in consulta.PESSOAIS]
+    return [(rot, _valor(lin, k, tipo, pessoais)) for k, rot, tipo in colunas if _mostra(k, pessoais)]
 
 
 PROCESSO = [("numero", "Número", ""), ("pasta", "Pasta", ""), ("natureza", "Natureza", ""), ("status", "Posição", ""),
@@ -118,7 +151,7 @@ MOTOR = [("pasta", "Pasta", ""), ("liminar_n", "Liminar da pasta", ""), ("coorte
          ("pstatus", "Status na PBL", ""), ("pcom", "Com quem está (PBL)", ""), ("area", "Área (PBL)", ""),
          ("area1", "Enviado à 1ª área", "data"), ("dev", "Área devolveu em", "data"), ("parado", "Dias parado (PBL)", "num"),
          ("pult", "Última movimentação (PBL)", "data"), ("prazo", "Prazo do juiz (horas)", "num"),
-         ("pfim", "Prazo final (data fatal)", "data"), ("pmot", "Motivo do encerramento (PBL)", ""),
+("pmot", "Motivo do encerramento (PBL)", ""),
          ("lsit", "Situação na planilha", ""), ("laba", "Aba da planilha", ""), ("setor", "Setor (planilha)", ""),
          ("pend", "Pendência (planilha)", ""), ("etapa", "Etapa", ""), ("falta", "O que falta", "")]
 ANDAMENTOS = [("pasta", "Pasta", ""), ("quando", "Data", "data"), ("evento", "Evento", ""), ("realizado", "Realizado", ""),

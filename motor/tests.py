@@ -516,7 +516,9 @@ class BuscaRealTest(TestCase):
             t = time.monotonic()
             r = self.client.get(reverse("motor:busca") + "?q=" + termo)
             self.assertLess(time.monotonic() - t, 2.0)
-            self.assertContains(r, reverse("motor:ficha", args=[self.chave]) if termo == self.chave else "<table")
+            esperado = reverse("motor:ficha", args=[self.chave]) if termo == self.chave else "<table"
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(esperado in r.content.decode(), "a busca não achou")  # sem imprimir a página
 
     def test_ficha_e_dados_pessoais(self):
         from django.contrib.auth.models import Permission
@@ -535,8 +537,13 @@ class BuscaRealTest(TestCase):
         self.assertFalse(self.autor in html, "o nome do autor aparece para quem não pode ver")  # sem imprimir o nome
         from motor import busca_views as bv
         rotulos = {rot for spec in (bv.PROCESSO, bv.MOTOR, bv.ANDAMENTOS, bv.GARANTIAS, bv.LIBERACOES, bv.PBL_LIM, bv.PBL_BLQ,
-                                    bv.PBL_PROC, bv.PLANILHA, bv.ACERVO) for k, rot, _ in spec if k in consulta.PESSOAIS}
-        for rot in rotulos:  # nenhum campo de nome, saúde ou texto livre aparece
+                                    bv.PBL_PROC, bv.PLANILHA, bv.ACERVO) for k, rot, _ in spec
+                   if k not in bv.SEM_DADOS_PESSOAIS}
+        todos = [rot for spec in (bv.PROCESSO, bv.MOTOR, bv.ANDAMENTOS, bv.GARANTIAS, bv.LIBERACOES, bv.PBL_LIM, bv.PBL_BLQ,
+                                  bv.PBL_PROC, bv.PLANILHA, bv.ACERVO) for _, rot, _ in spec]
+        rotulos = {r for r in rotulos if todos.count(r) == 1}  # rótulo repetido em campo liberado não serve de prova
+        self.assertGreater(len(rotulos), 10)
+        for rot in rotulos:  # só a lista fechada de campos aparece sem a permissão
             self.assertFalse(f"<dt>{rot}</dt>" in html, rot)
             self.assertFalse(f"<th>{rot}</th>" in html, rot)
         self.assertIn("não mostra nomes", html)
