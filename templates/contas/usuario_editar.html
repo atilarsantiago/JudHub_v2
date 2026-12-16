@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block titulo %}Usuário {{ alvo.username }} · JudHub{% endblock %}
+{% block conteudo %}
+<div class="cartao" style="max-width:560px;margin:24px auto">
+  <p><a href="{% url 'contas:usuarios' %}">← Usuários</a></p>
+  <h2 style="margin-top:0">{{ alvo.username }}</h2>
+  <p>{{ alvo.get_full_name }} · {{ perfil|default:"sem perfil" }} · {% if alvo.is_active %}ativo{% else %}desativado{% endif %}{% if provisoria %} · senha provisória{% endif %}</p>
+  {% for m in messages %}<p class="{% if m.tags == 'error' %}erro{% else %}aviso{% endif %}">{{ m }}</p>{% endfor %}
+
+  <h3>Perfil</h3>
+  <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="perfil">
+    <select name="perfil" style="width:100%;padding:9px;margin:4px 0 12px">{% for p in perfis %}<option value="{{ p }}"{% if p == perfil %} selected{% endif %}>{{ p }}</option>{% endfor %}</select>
+    <button type="submit">Trocar o perfil</button>
+  </form>
+
+  <h3>Situação</h3>
+  <form method="post">{% csrf_token %}
+    {% if alvo.is_active %}<input type="hidden" name="acao" value="desativar"><button type="submit"{% if eu %} disabled title="Você não pode desativar a si mesmo"{% endif %}>Desativar</button>
+    {% else %}<input type="hidden" name="acao" value="ativar"><button type="submit">Ativar</button>{% endif %}
+  </form>
+
+  <h3>Redefinir a senha</h3>
+  <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="senha">
+    {% for f in senha_form %}
+      <label for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}
+      {% for e in f.errors %}<p class="erro">{{ e }}</p>{% endfor %}
+    {% endfor %}
+    {% for e in senha_form.non_field_errors %}<p class="erro">{{ e }}</p>{% endfor %}
+    <button type="submit">Redefinir a senha</button>
+  </form>
+  <p class="suave" style="font-size:13px">A nova senha é provisória: passe-a pessoalmente. Ela não aparece nem fica registrada.</p>
+</div>
+{% endblock %}

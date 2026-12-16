@@ -4,19 +4,32 @@ Uso interno, só nesta máquina. Instalação: `docs/INSTALAR.md`.
 
 ## Abrir e fechar
 
-1. Abrir: `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\iniciar.ps1`. Ele liga o banco (PostgreSQL), se estiver desligado, e a aplicação.
-2. No navegador: http://127.0.0.1:8000 e entrar com seu usuário e senha.
-3. Fechar: Ctrl+C na janela do PowerShell. O banco continua ligado até desligar o computador; não atrapalha.
+1. Abrir: dois cliques no ícone **Abrir JudHub** da área de trabalho. Ele liga o banco (PostgreSQL) e a aplicação, se estiverem desligados, e abre o navegador em http://127.0.0.1:8000. Sem o ícone: `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\iniciar.ps1`.
+2. Entrar com seu usuário e senha.
+3. Fechar: fechar a janela minimizada do JudHub na barra de tarefas (ou Ctrl+C nela). O banco continua ligado até desligar o computador; não atrapalha.
 
-## Primeiro usuário (uma vez)
+## Primeiro administrador (uma vez)
 
-Cada pessoa cria a própria senha. Na pasta `C:\JudHub\app`:
+O primeiro usuário não tem quem o crie pela tela. Use o ícone **JudHub - criar meu usuário** da área de trabalho: ele pede login e nome e depois a senha duas vezes, sem mostrar. O perfil é Administrador. Sem o ícone, na pasta `C:\JudHub\app`:
 
 ```
-.venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN "Seu Nome" --perfil Administrador
+.venv\Scripts\python.exe manage.py criar_usuario --perfil Administrador -- SEU_LOGIN "Seu Nome"
 ```
 
-O comando pede a senha duas vezes, sem mostrar. Os outros usuários podem ser criados do mesmo jeito (`--perfil "Analista da Judicialização"` ou `--perfil Gestão`) ou pela tela de Administração.
+## Usuários (Administrador)
+
+Os demais usuários são criados pelo Administrador em **Usuários** (menu do alto ou página inicial). Não há cadastro pela internet nem envio de senha por e-mail.
+
+- **Criar usuário:** login (sem espaços), nome, perfil e uma senha provisória de no mínimo 8 caracteres. Passe a senha pessoalmente.
+- **Alterar:** trocar o perfil, desativar ou ativar e redefinir a senha (nova senha provisória).
+- Usuário não é apagado, só desativado: o registro de auditoria continua mostrando o que ele fez.
+- O Administrador não pode desativar a si mesmo nem tirar o perfil Administrador do último Administrador ativo.
+- A senha nunca aparece na tela nem no registro de auditoria; a mudança (criou, ativou, trocou o perfil, redefiniu a senha) fica registrada.
+
+## Minha senha
+
+- **Trocar minha senha:** link no alto da página, para todo usuário. Pede a senha atual e a nova duas vezes. Quem está com senha provisória vê um aviso na página inicial sugerindo a troca; não é obrigatório.
+- **Esqueci minha senha:** link na tela de entrada. A senha só é trocada pelo Administrador, pessoalmente; a página mostra o contato dele. O contato fica no arquivo de configuração da máquina (`JUDHUB_CONTATO_SENHA` em `C:\JudHub\dados\.env`), fora do código.
 
 ## O que cada perfil vê
 
@@ -26,7 +39,8 @@ O comando pede a senha duas vezes, sem mostrar. Os outros usuários podem ser cr
 | Baixar o painel em HTML | sim | sim | sim (versão com totais) |
 | Busca de processos e ficha | sim, com nomes | sim, com nomes | não |
 | Atualizar os dados | sim | sim | não |
-| Registro de auditoria e usuários | sim | não | não |
+| Usuários e registro de auditoria | sim | não | não |
+| Trocar minha senha | sim | sim | sim |
 
 A ficha do processo só abre para quem pode ver dados pessoais: mesmo as categorias (objeto, área, tipo de solicitação) podem revelar a condição de saúde. Um usuário criado só com a busca vê o número, a pasta e as fontes, mas não abre a ficha.
 
@@ -61,6 +75,7 @@ Entradas, buscas, fichas, exportações e rodadas ficam registradas e não podem
 
 - "Ainda não há painel": rode **Atualizar os dados**.
 - A atualização deu erro: o detalhe fica em `C:\JudHub\dados\motor\execucoes\` (arquivo com a data e hora).
-- A página não abre: confira se a janela do `iniciar.ps1` está aberta.
+- A página não abre: use de novo o ícone **Abrir JudHub**.
+- Esqueceu a senha: fale com o Administrador, que redefine em **Usuários**.
 
-Uso interno · Átila Rodrigues Santiago · versão 0.3
+Uso interno · Átila Rodrigues Santiago · versão 0.4

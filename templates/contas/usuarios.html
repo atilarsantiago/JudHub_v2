@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block titulo %}Usuários · JudHub{% endblock %}
+{% block conteudo %}
+<div class="cartao">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h2 style="margin:0">Usuários</h2>
+    <a class="botao" href="{% url 'contas:usuario_novo' %}">Criar usuário</a>
+  </div>
+  {% for m in messages %}<p class="{% if m.tags == 'error' %}erro{% else %}aviso{% endif %}">{{ m }}</p>{% endfor %}
+  <div style="overflow-x:auto;margin-top:12px"><table class="tabela">
+    <thead><tr><th>Login</th><th>Nome</th><th>Perfil</th><th>Situação</th><th>Último acesso</th><th></th></tr></thead>
+    <tbody>{% for l in linhas %}<tr>
+      <td>{{ l.u.username }}</td><td>{{ l.u.get_full_name }}</td><td>{{ l.perfil|default:"sem perfil" }}</td>
+      <td>{% if l.u.is_active %}ativo{% else %}desativado{% endif %}{% if l.provisoria %} · senha provisória{% endif %}</td>
+      <td>{{ l.u.last_login|date:"d/m/Y H:i"|default:"nunca" }}</td>
+      <td><a href="{% url 'contas:usuario' l.u.pk %}">Alterar</a></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="suave" style="font-size:13px">Usuário não é apagado, só desativado: o registro de auditoria continua mostrando o que ele fez. Toda mudança fica no registro (sem a senha).</p>
+</div>
+{% endblock %}

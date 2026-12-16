@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block titulo %}Trocar minha senha · JudHub{% endblock %}
+{% block conteudo %}
+<div class="cartao" style="max-width:420px;margin:24px auto">
+  <h2 style="margin-top:0">Trocar minha senha</h2>
+  <form method="post">{% csrf_token %}
+    {% for f in form %}
+      <label for="{{ f.id_for_label }}">{{ f.label }}</label>
+      {{ f }}
+      {% for e in f.errors %}<p class="erro">{{ e }}</p>{% endfor %}
+    {% endfor %}
+    {% for e in form.non_field_errors %}<p class="erro">{{ e }}</p>{% endfor %}
+    <p class="suave">Mínimo de 8 caracteres. A senha é só sua: não a compartilhe.</p>
+    <button type="submit" style="width:100%">Trocar a senha</button>
+  </form>
+</div>
+{% endblock %}

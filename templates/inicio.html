@@ -2,6 +2,7 @@
 {% block conteudo %}
 <div class="cartao">
   <h2 style="margin-top:0">Olá, {{ user.first_name|default:user.get_username }}</h2>
+  {% if senha_provisoria %}<p class="aviso">Você está com uma senha provisória dada pelo administrador. Se quiser, <a href="{% url 'contas:trocar_senha' %}">troque por uma senha sua</a>.</p>{% endif %}
   <p>Perfil: {% for p in perfis %}{{ p }}{% if not forloop.last %}, {% endif %}{% empty %}nenhum perfil atribuído{% endfor %}</p>
   {% if dados.rodada %}
     <p>Dados atualizados em {{ dados.concluida|date:"d/m/Y H:i"|default:dados.gerado }}. Data das bases: {% for nome, data in dados.datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
@@ -12,6 +13,7 @@
     {% if perms.contas.ver_paineis %}<a class="botao" href="{% url 'motor:painel' %}">Painel gerencial</a>{% endif %}
     {% if perms.contas.buscar_processos %}<a class="botao" href="{% url 'motor:busca' %}">Busca de processos</a>{% endif %}
     {% if perms.contas.carregar_bases %}<a class="botao" href="{% url 'motor:atualizar' %}">Atualizar os dados</a>{% endif %}
+    {% if perms.contas.administrar_usuarios %}<a class="botao" href="{% url 'contas:usuarios' %}">Usuários</a>{% endif %}
     {% if user.is_staff and perms.contas.administrar_usuarios or user.is_staff and perms.contas.ver_auditoria %}<a class="botao" href="{% url 'admin:index' %}">Administração</a>{% endif %}
   </p>
 </div>
