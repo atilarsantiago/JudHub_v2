@@ -11,7 +11,7 @@ from . import painel
 
 
 def _versao(user):
-    """Quem pode ver dados pessoais vê a versão interna; os demais (Gestão), a externa, sem casos identificados."""
+    """Quem pode ver dados pessoais vê a versão interna; os demais (Gestão), a externa SÓ COM TOTAIS (sem dados por caso)."""
     return "interna" if user.has_perm("contas.ver_dados_pessoais") else "externa"
 
 
@@ -36,7 +36,7 @@ def painel_pagina(request):
 @permission_required("contas.ver_paineis", raise_exception=True)
 def painel_conteudo(request):
     """O HTML do painel em si (aberto dentro da página do JudHub). Sem rodada pronta, a página explica o que fazer."""
-    pasta = painel.ultima_rodada()
+    pasta = painel.rodada_pedida(request.GET.get("rodada"))
     if pasta is None:
         return render(request, "motor/sem_rodada.html", status=404)
     return FileResponse(open(_arquivo(pasta, _versao(request.user)), "rb"), content_type="text/html; charset=utf-8")
@@ -47,13 +47,13 @@ def painel_conteudo(request):
 @permission_required("contas.exportar", raise_exception=True)
 def painel_baixar(request):
     """Baixa o mesmo arquivo da versão que a pessoa vê. Fica registrado como exportação."""
-    pasta = painel.ultima_rodada()
+    pasta = painel.rodada_pedida(request.GET.get("rodada"))
     if pasta is None:
         return render(request, "motor/sem_rodada.html", status=404)
     versao = _versao(request.user)
     arq = _arquivo(pasta, versao)
     data = painel.resumo(pasta).get("resumo_do_motor", {}).get("bases", {}).get("projuris/andamentos", "")
-    nome = f"Painel gerencial da Judicialização{' - versão externa' if versao == 'externa' else ''}" \
+    nome = f"Painel gerencial da Judicialização{' - versão externa só com totais' if versao == 'externa' else ''}" \
            f"{' - ' + data if data else ''}.html"
     resposta = FileResponse(open(arq, "rb"), as_attachment=True, filename=nome, content_type="text/html; charset=utf-8")
     registrar(request, RegistroAuditoria.Evento.EXPORTACAO, relatorio="painel gerencial", versao=versao, rodada=pasta.name)

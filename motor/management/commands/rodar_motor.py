@@ -37,21 +37,28 @@ class Command(BaseCommand):
             pasta = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "motor" / f"{ex.carimbo()}_{os.getpid()}")
             saida = pasta / "dados.json"
             tmp = ex.criar_tmp("motor")
+            bases_antes = ex.retrato_das_bases()
             resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp)
             # versão externa (sem casos identificados), em seguida e não ao mesmo tempo: a máquina tem pouca memória livre
             _, seg_ext = ex.rodar(ex.SCRIPT_APP, pasta / "dados_externo.json", hist, tmp, externo=True)
+            if ex.retrato_das_bases() != bases_antes:  # interna e externa têm que sair das mesmas bases
+                raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             segundos = round(seg_int + seg_ext, 1)
             dados = json.loads(saida.read_text(encoding="utf-8"))
             tot = ex.totais(dados, hist)
-            painel.gravar_paineis(pasta)
+            painel.gravar_paineis(pasta, tmp)
             detalhe.update(resultado="ok", duracao_s=segundos, bases=resumo.get("bases", {}), saida=str(saida), totais=tot)
             # resumo.json por último: é ele que marca a rodada como completa para as telas
-            (pasta / "resumo.json").write_text(json.dumps({"resumo_do_motor": resumo, "totais": tot, "historico": detalhe["historico"],
-                                                          "concluida_em": dt.datetime.now().isoformat(timespec="seconds"),
-                                                          "duracao_s": segundos}, ensure_ascii=False, indent=1),
-                                              encoding="utf-8")
+            # o registro vem antes: rodada que não ficou registrada não é servida
             registrar(None, RegistroAuditoria.Evento.RODADA_MOTOR, usuario_nome=quem, **detalhe)
+            parcial = pasta / "resumo.json.parcial"
+            parcial.write_text(json.dumps({"resumo_do_motor": resumo, "totais": tot, "historico": detalhe["historico"],
+                                           "concluida_em": dt.datetime.now().isoformat(timespec="seconds"),
+                                           "duracao_s": segundos}, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(parcial, pasta / "resumo.json")
         except BaseException as e:  # toda falha (inclusive Ctrl+C) vai para o registro
+            if detalhe.get("resultado") == "ok":  # falhou depois do registro de sucesso: o registro fica, a falha é anotada
+                detalhe["registro_anterior"] = "ok"
             detalhe.update(resultado="falhou", erro=ex.descrever_falha(e),
                            duracao_s=round((dt.datetime.now() - inicio).total_seconds(), 1))
             registrar(None, RegistroAuditoria.Evento.RODADA_MOTOR, usuario_nome=quem, **detalhe)

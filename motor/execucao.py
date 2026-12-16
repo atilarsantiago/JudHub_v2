@@ -34,6 +34,12 @@ def pasta_prontas():
     return p
 
 
+def retrato_das_bases():
+    """Nome, tamanho e data de cada arquivo das bases prontas: se mudar no meio de uma rodada, a rodada falha."""
+    raiz = pasta_prontas()
+    return sorted((str(p.relative_to(raiz)), p.stat().st_size, p.stat().st_mtime_ns) for p in raiz.rglob("*.parquet"))
+
+
 def script_original():
     p = pasta_bases() / "codigo" / "gerencial_dados.py"
     if not p.is_file():

@@ -5,3 +5,4 @@
 motor/nucleo/*.py -text
 motor/templates/motor/gerencial_template.html -text
 motor/static/motor/gerencial_xlsx.js -text
+motor/externo_estatico.py -text

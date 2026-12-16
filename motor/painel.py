@@ -4,13 +4,22 @@
   byte a byte do original (md5 em motor/ORIGEM.md). O modelo NÃO passa pelo motor de templates do Django: é lido como
   texto e recebe os dados por troca de marcadores, como no original.
 - Versão interna: dados.json da rodada, com o gerador de Excel e os blocos internos (casos, busca, exportação).
-- Versão externa: dados_externo.json (o motor já tira casos identificados) e o modelo sem os blocos <!--INT--> e /*INT*/,
-  sem o gerador de Excel.
+- Versão externa: como no original, em dois passos. (1) dados_externo.json (o motor tira número de processo, pasta e textos
+  livres) no modelo sem os blocos <!--INT--> e /*INT*/ e sem o gerador de Excel: é a base interativa, que AINDA TEM uma linha
+  por caso e por isso nunca é servida; fica como externo_interativo.html na pasta da rodada. (2) externo_estatico.py (cópia
+  exata do original) abre essa base num navegador sem tela (Playwright + Chromium) e grava só o que está desenhado com os
+  filtros padrão: totais, barras e gráficos, sem dados por caso e sem scripts. É essa versão SÓ COM TOTAIS (aprovada pelo
+  Atila em 12/12/2026) que o perfil Gestão vê e baixa.
+- O gzip dos dados sai com a hora zerada no cabeçalho (o original usa a hora atual): os dados embutidos são os mesmos, e o
+  arquivo fica igual de uma montagem para outra.
 """
 import base64
 import gzip
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 from django.conf import settings
@@ -18,7 +27,9 @@ from django.conf import settings
 AQUI = Path(__file__).resolve().parent
 MODELO = AQUI / "templates" / "motor" / "gerencial_template.html"
 XLSX = AQUI / "static" / "motor" / "gerencial_xlsx.js"
+ESTATICO = AQUI / "externo_estatico.py"
 ARQ_INTERNO, ARQ_EXTERNO = "painel_interno.html", "painel_externo.html"
+ARQ_EXTERNO_INTERATIVO = "externo_interativo.html"  # tem linhas por caso: nunca é servido
 # o painel não cita pasta local nem rotina (regra do original, pedido de 13/12/2026)
 PROIBIDOS = ["00_DADOS", "brutas", "atualizar.py", "gerencial.py", "Downloads", "C:\\", "Users", "OneDrive", "disco C"]
 
@@ -46,16 +57,44 @@ def montar_html(dados_json: bytes, externo: bool) -> str:
             .replace("<!--INT-->", "").replace("<!--/INT-->", "").replace("/*INT*/", "").replace("/*/INT*/", ""))
 
 
-def gravar_paineis(pasta: Path) -> None:
-    """Grava painel_interno.html e painel_externo.html na pasta da rodada."""
+def gravar_paineis(pasta: Path, tmp: Path) -> None:
+    """Grava painel_interno.html e painel_externo.html (só com totais) na pasta da rodada."""
     interno = montar_html((pasta / "dados.json").read_bytes(), externo=False)
-    externo = montar_html((pasta / "dados_externo.json").read_bytes(), externo=True)
-    (pasta / ARQ_INTERNO).write_text(interno, encoding="utf-8")
-    (pasta / ARQ_EXTERNO).write_text(externo, encoding="utf-8")
+    _gravar(pasta / ARQ_INTERNO, interno)
+    interativo = pasta / ARQ_EXTERNO_INTERATIVO
+    _gravar(interativo, montar_html((pasta / "dados_externo.json").read_bytes(), externo=True))
+    gerar_estatico(interativo, pasta / ARQ_EXTERNO, tmp)
+
+
+def _gravar(arq: Path, texto: str) -> None:
+    parcial = arq.with_name(arq.name + ".parcial")
+    parcial.write_text(texto, encoding="utf-8")
+    os.replace(parcial, arq)
+
+
+def gerar_estatico(interativo: Path, saida: Path, tmp: Path) -> None:
+    """Roda o externo_estatico.py original (sem mudar nada nele) sobre a base interativa externa."""
+    parcial = saida.with_name(saida.name + ".parcial")
+    # o original abre 'file://' + ENTRADA: no Windows a entrada vai como /C:/... para formar file:///C:/...
+    entrada = "/" + interativo.resolve().as_posix().lstrip("/")
+    amb = {k: v for k, v in os.environ.items() if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE"))}
+    amb.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"})
+    r = subprocess.run([sys.executable, "-B", str(ESTATICO), entrada, str(parcial)], cwd=tmp, env=amb, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=10 * 60)
+    if r.returncode != 0 or not parcial.is_file():
+        raise PainelInvalido(f"a versão externa só com totais não foi gerada (código {r.returncode})")
+    html = parcial.read_text(encoding="utf-8")
+    if "<script" in html or 'id="dados"' in html:  # mesma trava do original: nada de scripts nem dados embutidos
+        parcial.unlink()
+        raise PainelInvalido("a versão externa ainda tem scripts ou dados embutidos")
+    os.replace(parcial, saida)
 
 
 def rodada_completa(pasta: Path) -> bool:
     return all((pasta / n).is_file() for n in ("resumo.json", ARQ_INTERNO, ARQ_EXTERNO))
+
+
+NOME_RODADA = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_\d+")
 
 
 def ultima_rodada():
@@ -63,8 +102,17 @@ def ultima_rodada():
     raiz = Path(settings.PASTA_DADOS) / "motor"
     if not raiz.is_dir():
         return None
-    pastas = sorted((p for p in raiz.iterdir() if p.is_dir() and p.name[:4].isdigit()), key=lambda p: p.name, reverse=True)
+    pastas = sorted((p for p in raiz.iterdir() if p.is_dir() and NOME_RODADA.fullmatch(p.name)), key=lambda p: p.name, reverse=True)
     return next((p for p in pastas if rodada_completa(p)), None)
+
+
+def rodada_pedida(nome):
+    """A rodada que a página mostrou (para o quadro e o download serem da mesma rodada); se não vale, a última."""
+    if nome and NOME_RODADA.fullmatch(nome):
+        p = Path(settings.PASTA_DADOS) / "motor" / nome
+        if p.is_dir() and rodada_completa(p):
+            return p
+    return ultima_rodada()
 
 
 def resumo(pasta: Path) -> dict:

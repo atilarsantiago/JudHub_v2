@@ -187,8 +187,11 @@ def _rodada_de_teste(raiz, nome="2026-12-16_090000_1", completa=True):
     pasta = Path(raiz) / "motor" / nome
     pasta.mkdir(parents=True)
     (pasta / "dados.json").write_text(_json.dumps({"meta": {"versao": "interna"}, "EXT": False}), encoding="utf-8")
-    (pasta / "dados_externo.json").write_text(_json.dumps({"meta": {"versao": "externa"}, "EXT": True}), encoding="utf-8")
-    painel.gravar_paineis(pasta)
+    (pasta / painel.ARQ_INTERNO).write_text(painel.montar_html(b'{"meta": {"versao": "interna"}}', externo=False), encoding="utf-8")
+    # versão externa só com totais: aqui um HTML fixo sem scripts (a geração de verdade precisa de navegador; veja EstaticoTest)
+    (pasta / painel.ARQ_EXTERNO).write_text("<!DOCTYPE html><html><body><p>versao externa so com totais</p></body></html>",
+                                            encoding="utf-8")
+    (pasta / painel.ARQ_EXTERNO_INTERATIVO).write_text(painel.montar_html(b'{"x": 1}', externo=True), encoding="utf-8")
     if completa:
         (pasta / "resumo.json").write_text(_json.dumps({"resumo_do_motor": {"gerado": "16/12/2026 09:00", "bases": {
             "projuris/andamentos": "2026-12-15", "pbl/liminares": "2026-12-11", "planilha": "2026-12-15"}}}), encoding="utf-8")
@@ -198,7 +201,8 @@ def _rodada_de_teste(raiz, nome="2026-12-16_090000_1", completa=True):
 class PainelCopiasTest(TestCase):
     def test_modelo_e_excel_sao_copias_exatas(self):
         texto = ORIGEM.read_text(encoding="utf-8")
-        for nome, arq in (("gerencial_template.html", painel.MODELO), ("gerencial_xlsx.js", painel.XLSX)):
+        for nome, arq in (("gerencial_template.html", painel.MODELO), ("gerencial_xlsx.js", painel.XLSX),
+                          ("externo_estatico.py", painel.ESTATICO)):
             m = re.search(rf"\| `{re.escape(nome)}` \| `([0-9a-f]{{32}})` \| `([0-9a-f]{{32}})` \|", texto)
             self.assertIsNotNone(m, f"{nome} sem linha no ORIGEM.md")
             self.assertEqual(m.group(1), m.group(2), f"{nome} deveria ser cópia exata")
@@ -277,8 +281,8 @@ class PainelTelaTest(TestCase):
     def test_gestao_ve_so_a_externa(self):
         self._entrar(GESTAO)
         html, _ = self._conteudo(reverse("motor:painel_conteudo"))
-        self.assertEqual(_dados_do_html(html)["meta"]["versao"], "externa")
-        self.assertNotIn('id="s7"', html)
+        self.assertIn("so com totais", html)
+        self.assertNotIn("<script", html)
         pagina = self.client.get(reverse("motor:painel")).content.decode("utf-8")
         self.assertIn("Versão externa", pagina)
         self.assertIn("15/12/2026", pagina)  # data das bases visível
@@ -289,10 +293,13 @@ class PainelTelaTest(TestCase):
             self._entrar(perfil)
             html, r = self._conteudo(reverse("motor:painel_baixar"))
             self.assertIn("attachment", r["Content-Disposition"])
-            self.assertEqual(_dados_do_html(html)["meta"]["versao"], versao)
-            reg = RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.EXPORTACAO).first()
+            if versao == "externa":
+                self.assertIn("so com totais", html)
+                self.assertNotIn("<script", html)
+            else:
+                self.assertEqual(_dados_do_html(html)["meta"]["versao"], "interna")
+            reg = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.EXPORTACAO, usuario_nome=f"u_{perfil}"[:30])
             self.assertEqual(reg.detalhe["versao"], versao)
-            self.assertEqual(reg.usuario_nome, f"u_{perfil}"[:30])
 
     def test_sem_permissao_de_exportar_nao_baixa(self):
         u = _usuario("so_painel", None)
@@ -309,9 +316,42 @@ class PainelTelaTest(TestCase):
         self.assertEqual(r["X-Frame-Options"], "SAMEORIGIN")
         self.assertIn("no-store", r["Cache-Control"])
 
+    def test_interativo_externo_nunca_e_servido(self):
+        """A base interativa externa ainda tem uma linha por caso: nenhum perfil recebe esse arquivo."""
+        for perfil in (GESTAO, ANALISTA, ADMINISTRADOR):
+            self._entrar(perfil)
+            for nome in ("painel_conteudo", "painel_baixar"):
+                html, _ = self._conteudo(reverse(f"motor:{nome}") + "?rodada=" + self.pasta.name)
+                self.assertNotIn('"x": 1', html)
+                self.assertNotIn('{"x"', html)
+
+    def test_rodada_pedida_invalida_cai_na_ultima(self):
+        self._entrar(ANALISTA)
+        for pedido in ("../../segredo", "2026-12-16_090000_9", "x"):
+            html, _ = self._conteudo(reverse("motor:painel_conteudo") + "?rodada=" + pedido)
+            self.assertEqual(_dados_do_html(html)["meta"]["versao"], "interna")
+
     def test_sem_rodada(self):
         import shutil
         shutil.rmtree(self.pasta)
         self._entrar(ANALISTA)
         self.assertEqual(self.client.get(reverse("motor:painel_conteudo")).status_code, 404)
         self.assertIn("Ainda não há rodada", self.client.get(reverse("motor:painel")).content.decode("utf-8"))
+
+
+RODADA_REAL = painel.ultima_rodada() if Path(settings.PASTA_DADOS).is_dir() else None
+
+
+@unittest.skipUnless(RODADA_REAL is not None and (RODADA_REAL / painel.ARQ_EXTERNO_INTERATIVO).is_file(),
+                     "sem rodada real do motor nesta máquina (no GitHub não há)")
+class EstaticoTest(TestCase):
+    def test_externa_so_com_totais_sem_scripts_nem_dados(self):
+        """Gera de novo a versão externa só com totais a partir da base interativa da última rodada real."""
+        with _pasta_teste() as t:
+            saida = Path(t) / "externo.html"
+            painel.gerar_estatico(RODADA_REAL / painel.ARQ_EXTERNO_INTERATIVO, saida, Path(t))
+            html = saida.read_text(encoding="utf-8")
+            self.assertNotIn("<script", html)
+            self.assertNotIn('id="dados"', html)
+            self.assertIn("Versão para leitura externa, só com totais", html)
+            self.assertIsNone(re.search(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}", html))  # nenhum número de processo
