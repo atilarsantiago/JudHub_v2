@@ -73,9 +73,11 @@ class Command(BaseCommand):
             registrar(None, RegistroAuditoria.Evento.RODADA_MOTOR, usuario_nome=quem, **detalhe)
             raise
         finally:
-            if trava is not None:
-                atualizacao.soltar(trava)
-            if tmp is not None:
-                ex.apagar_tmp(tmp)
+            try:
+                if tmp is not None:
+                    ex.apagar_tmp(tmp)
+            finally:
+                if trava is not None:
+                    atualizacao.soltar(trava)
         self.stdout.write(self.style.SUCCESS(f"Motor rodou em {segundos} s. Saída: {saida}"))
         self.stdout.write(json.dumps(tot, ensure_ascii=False, indent=1))

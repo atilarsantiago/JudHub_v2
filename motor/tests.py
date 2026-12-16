@@ -533,7 +533,12 @@ class BuscaRealTest(TestCase):
         self.client.force_login(so_busca)
         html = self.client.get(reverse("motor:ficha", args=[self.chave])).content.decode("utf-8")
         self.assertNotIn(self.autor, html)
-        self.assertNotIn("Diagnóstico", html)
+        from motor import busca_views as bv
+        rotulos = {rot for spec in (bv.PROCESSO, bv.MOTOR, bv.ANDAMENTOS, bv.GARANTIAS, bv.LIBERACOES, bv.PBL_LIM, bv.PBL_BLQ,
+                                    bv.PBL_PROC, bv.PLANILHA, bv.ACERVO) for k, rot, _ in spec if k in consulta.PESSOAIS}
+        for rot in rotulos:  # nenhum campo de nome, saúde ou texto livre aparece
+            self.assertNotIn(f"<dt>{rot}</dt>", html, rot)
+            self.assertNotIn(f"<th>{rot}</th>", html, rot)
         self.assertIn("não mostra nomes", html)
 
 
@@ -567,6 +572,26 @@ class AtualizacaoTest(TestCase):
         self.assertEqual(atualizacao.ler_trava()["pid"], os.getpid())
         atualizacao.soltar(cod)
 
+    def test_trava_velha_vale_como_abandonada(self):
+        """Número de processo reaproveitado pelo Windows: a trava mais velha que a validade não prende para sempre."""
+        import time as _time
+        cod = atualizacao.assumir("a")  # dono vivo (este processo)
+        velho = _time.time() - atualizacao.VALIDADE_S - 60
+        os.utime(atualizacao.arq_trava(), (velho, velho))
+        self.assertIsNone(atualizacao.ler_trava())
+        cod2 = atualizacao.assumir("b")
+        self.assertNotEqual(cod, cod2)
+        atualizacao.soltar(cod2)
+
+    def test_linha_de_comando_recusa_com_rodada_em_andamento(self):
+        cod = atualizacao.assumir("tela")
+        try:
+            with self.assertRaises(CommandError):
+                call_command("rodar_motor", usuario="outro", stdout=io.StringIO())
+            self.assertIsNotNone(atualizacao.ler_trava())  # a trava de quem está rodando continua
+        finally:
+            atualizacao.soltar(cod)
+
     def test_tela_inicia_uma_vez_e_so_quem_carrega_bases(self):
         from unittest import mock
         self.client.force_login(_usuario("a_gestao", GESTAO))
@@ -578,7 +603,7 @@ class AtualizacaoTest(TestCase):
             self.assertEqual(self.client.post(reverse("motor:atualizar")).status_code, 302)
             self.assertEqual(popen.call_count, 1)
             comando, amb = popen.call_args.args[0], popen.call_args.kwargs["env"]
-            self.assertEqual(comando[2:5], ["rodar_motor", "--usuario", "a_analista"])
+            self.assertEqual(comando[2:4], ["rodar_motor", "--usuario=a_analista"])
             self.assertEqual(amb["JUDHUB_TRAVA"], atualizacao.ler_trava()["codigo"])
             r = self.client.post(reverse("motor:atualizar"))
             self.assertContains(r, "Já há uma atualização")

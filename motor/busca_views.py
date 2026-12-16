@@ -66,6 +66,9 @@ def _fmt(v, tipo=""):
         return v.strftime("%d/%m/%Y")
     if tipo == "data" and isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", v):
         return f"{v[8:10]}/{v[5:7]}/{v[:4]}"
+    if tipo == "data" and isinstance(v, (str, int, float)) and re.fullmatch(r"\d{5}(\.\d+)?", str(v)):
+        # número de série do Excel (algumas abas da planilha vêm assim)
+        return (dt.date(1899, 12, 30) + dt.timedelta(days=int(float(v)))).strftime("%d/%m/%Y")
     if tipo == "reais":
         try:
             n = float(v)
@@ -111,7 +114,7 @@ MOTOR = [("pasta", "Pasta", ""), ("liminar_n", "Liminar da pasta", ""), ("coorte
          ("lsit", "Situação na planilha", ""), ("laba", "Aba da planilha", ""), ("setor", "Setor (planilha)", ""),
          ("pend", "Pendência (planilha)", ""), ("etapa", "Etapa", ""), ("falta", "O que falta", "")]
 ANDAMENTOS = [("pasta", "Pasta", ""), ("quando", "Data", "data"), ("evento", "Evento", ""), ("realizado", "Realizado", ""),
-              ("fase", "Fase", ""), ("situacao", "Situação", "")]
+              ("fase", "Fase do andamento", ""), ("situacao", "Situação", "")]
 GARANTIAS = [("pasta", "Pasta", ""), ("quando", "Lançamento", "data"), ("garantia", "Garantia", ""),
              ("tipo_de_bloqueio", "Tipo de bloqueio", ""), ("bloqueio_classificacao", "Classificação", ""),
              ("status", "Status", ""), ("valor_da_garantia", "Valor", "reais"), ("liberada", "Liberada", ""),
@@ -134,7 +137,7 @@ PBL_PROC = [("pasta", "Pasta no ProJuris", ""), ("uf", "Estado", ""), ("statusin
 PLANILHA = [("aba", "Aba", ""), ("data_do_input", "Entrada", "data"), ("bloq_ou_liminar", "Liminar ou bloqueio", ""),
             ("data_da_liminar", "Data da liminar", "data"), ("tipo_de_classificacao", "Classificação", ""), ("uf", "Estado", ""),
             ("objeto", "Objeto", ""), ("esteira_a_tratar", "Esteira", ""), ("setor_area_responsavel", "Setor", ""),
-            ("tipo_de_pendencia", "Pendência", ""), ("status_do_processo", "Status", ""), ("data_fatal", "Data fatal", "data"),
+            ("tipo_de_pendencia", "Pendência", ""), ("status_do_processo", "Status do processo (planilha)", ""), ("data_fatal", "Data fatal", "data"),
             ("data_da_conclusao_envio_para_jc", "Conclusão", "data"), ("valor_do_bloqueio", "Valor do bloqueio", "reais"),
             ("parte_adversa", "Parte adversa", "")]
 ACERVO = [("categoria", "Categoria", ""), ("classificacao", "Classificação", ""), ("etapa_esteira", "Etapa da esteira", ""),

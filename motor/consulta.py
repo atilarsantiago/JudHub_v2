@@ -17,8 +17,12 @@ from pathlib import Path
 ARQUIVO = "consulta.duckdb"
 ANDAMENTOS_POR_PASTA = 20
 
-# colunas que só aparecem para quem tem ver_dados_pessoais (as telas conferem pelo nome)
-PESSOAIS = {"autor", "reu", "adverso_principal", "diagnostico", "medicamento_procedimento", "parte_adversa"}
+# colunas que só aparecem para quem tem ver_dados_pessoais (as telas conferem pelo nome): nomes, dados de saúde e TODO
+# texto livre digitado nas bases (pendências, observações, eventos digitados, fase dos andamentos, outro desfecho), que pode
+# trazer nome da parte ou diagnóstico
+PESSOAIS = {"autor", "reu", "adverso_principal", "diagnostico", "medicamento_procedimento", "parte_adversa",
+            "pend", "tipo_de_pendencia", "status_do_processo", "ultimo_evento", "proximo_evento", "fase", "jout",
+            "motivo_encerramento", "motivoliminarencerrada", "motivobloqueioencerrado", "motivo_da_liberacao"}
 
 
 def _ult(prontas, tabela):
@@ -89,6 +93,9 @@ def construir(prontas, dados_json, destino, tmp_duckdb):
                 FROM {_q(li)} WHERE pasta IS NOT NULL ORDER BY pasta, quando""")
 
         pp, pl, pb = ult("pbl/processos"), ult("pbl/liminares"), ult("pbl/bloqueios")
+        if not pp:  # sem a base da PBL: tabela vazia (o índice e a ficha continuam funcionando)
+            c.execute("CREATE TABLE pbl_processos (id VARCHAR, chave VARCHAR, pasta VARCHAR, uf VARCHAR, "
+                      "statusinatividade VARCHAR, parte_adversa VARCHAR)")
         if pp:
             c.execute(f"""CREATE TABLE pbl_processos AS SELECT CAST(id AS VARCHAR) AS id,
                 regexp_replace(coalesce(chave_processo, ''), '[^0-9]', '', 'g') AS chave, CAST(pastaprojuris AS VARCHAR) AS pasta,
@@ -112,7 +119,7 @@ def construir(prontas, dados_json, destino, tmp_duckdb):
                    bool_or(f = 'projuris') AS projuris, bool_or(f = 'pbl') AS pbl, bool_or(f = 'planilha') AS planilha,
                    bool_or(f = 'motor') AS motor
             FROM (SELECT chave, numero, pasta, 'projuris' f FROM processos
-                  UNION ALL SELECT chave, NULL, pasta, 'pbl' FROM pbl_processos
+                  UNION ALL SELECT chave, NULL, NULL, 'pbl' FROM pbl_processos  -- pasta da PBL não é conferida: fica de fora
                   UNION ALL SELECT chave, NULL, NULL, 'planilha' FROM planilha
                   UNION ALL SELECT cnj, NULL, pasta, 'motor' FROM motor_liminares)
             WHERE chave <> '' GROUP BY chave ORDER BY chave""")
@@ -181,7 +188,7 @@ def _motor(c, dados_json):
     dic = d["dic"]
     fotos = sorted(d["C"].keys())
     foto = fotos[-1] if fotos else ""
-    lbyp = {str(r[0]): r for r in d["L"]}
+    lbyp = {str(r[0]): r for r in d.get("LX", []) + d["L"]}  # L por último: vale a liminar de 2024 em diante
     linhas = []
     for r in d["C"].get(foto, []):
         x = {}
