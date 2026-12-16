@@ -44,7 +44,7 @@ if (-not (Test-Path "$pg\bin\pg_ctl.exe")) {
     if (-not $Zip) {
         $Zip = Join-Path $tmp "postgresql-$VERSAO-windows-x64-binaries.zip"
         if (-not (Test-Path $Zip)) {
-            Write-Host "Baixando o PostgreSQL $VERSAO (cerca de 370 MB) do site oficial..."
+            Write-Host "Baixando o PostgreSQL $VERSAO (cerca de 370 MB) do site oficial; pode levar alguns minutos, sem barra de progresso..."
             # baixa em .parcial e só renomeia no fim: download interrompido não fica parecendo pacote pronto
             & curl.exe -sSfL -o "$Zip.parcial" "https://get.enterprisedb.com/postgresql/postgresql-$VERSAO-windows-x64-binaries.zip"; Confere "baixar o PostgreSQL"
             Move-Item -Force "$Zip.parcial" $Zip
@@ -97,12 +97,13 @@ try {
     Confere "consultar o PostgreSQL"
     $linhas = @(Get-Content -Encoding UTF8 $config)
     $temSenha = [bool]($linhas | Where-Object { $_ -match '^JUDHUB_BANCO_SENHA=.+' })
-    if ($existe -eq "1" -and -not $temSenha) { Falha "o usuário judhub já existe no PostgreSQL, mas a senha não está no arquivo de configuração" }
-    if ($existe -ne "1") {
+    if ($existe -ne "1" -or -not $temSenha) {
         $senha = Gera-Senha
         # a senha vai pela entrada do psql (não aparece na linha de comando)
         # log_min_error_statement=panic: se o comando falhar, ele (com a senha) não vai para o registro do PostgreSQL
-        "SET log_min_error_statement = panic; CREATE ROLE judhub LOGIN PASSWORD '$senha';" | & "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -q -v ON_ERROR_STOP=1 | Out-Null
+        # usuário que já existe sem a senha no arquivo (tentativa interrompida): ganha senha nova
+        $cmd = if ($existe -eq "1") { "ALTER ROLE judhub LOGIN PASSWORD '$senha';" } else { "CREATE ROLE judhub LOGIN PASSWORD '$senha';" }
+        "SET log_min_error_statement = panic; $cmd" | & "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -q -v ON_ERROR_STOP=1 | Out-Null
         Confere "criar o usuário judhub"
         # JUDHUB_BANCO só passa para postgres no fim, depois que os dados do banco provisório chegarem
         $valores = @{ "JUDHUB_BANCO_NOME" = "judhub"; "JUDHUB_BANCO_USUARIO" = "judhub";
@@ -134,8 +135,12 @@ if (Test-Path $sqlite) {
     if (Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue) {
         Falha "a aplicação está aberta (porta 8000). Feche a janela do iniciar.ps1 e rode de novo"
     }
-    $tabelas = & $py -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute(""SELECT count(*) FROM sqlite_master WHERE name='auth_user'"").fetchone()[0])" $sqlite
-    if ("$tabelas".Trim() -eq "1") {
+    # só aspas simples dentro do -c: o PowerShell 5.1 corta aspas duplas internas ao chamar programas
+    $tabelas = & $py -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT count(*) FROM sqlite_master WHERE name=?', ('auth_user',)).fetchone()[0])" $sqlite
+    Confere "ler o banco provisório"
+    if (Test-Path $copia) {
+        Write-Host "Já existe a cópia do banco provisório de uma tentativa anterior: ela é que será carregada."
+    } elseif ("$tabelas".Trim() -eq "1") {
         $env:PYTHONUTF8 = "1"; $env:JUDHUB_BANCO = "sqlite"
         try {
             & $py "$app\manage.py" dumpdata auth.user auditoria --natural-foreign --natural-primary -o "$copia.parcial"
@@ -155,8 +160,9 @@ $env:JUDHUB_BANCO = "postgres"; $env:PYTHONUTF8 = "1"
 try {
     & $py "$app\manage.py" migrate; Confere "preparar o banco"
     if (Test-Path $copia) {
-        $ocupado = & $py "$app\manage.py" shell -c "from django.contrib.auth.models import User; from auditoria.models import RegistroAuditoria as R; print(int(User.objects.exists() or R.objects.exists()))"
-        if ("$ocupado".Trim() -ne "0") {
+        $ocupado = & $py "$app\manage.py" shell --no-imports -v 0 -c "from django.contrib.auth.models import User; from auditoria.models import RegistroAuditoria as R; print(int(User.objects.exists() or R.objects.exists()))"
+        Confere "consultar o PostgreSQL"
+        if ("$(@($ocupado)[-1])".Trim() -ne "0") {
             Falha "o PostgreSQL já tem usuários ou registros; a cópia do banco provisório ficou em $copia para conferir à mão"
         }
         & $py "$app\manage.py" loaddata $copia; Confere "passar usuários e registro de auditoria para o PostgreSQL"
