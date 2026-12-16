@@ -2,6 +2,7 @@
 {% block conteudo %}
 <div class="cartao">
   <h2 style="margin-top:0">Olá, {{ user.first_name|default:user.get_username }}</h2>
+  {% for m in messages %}<p class="aviso">{{ m }}</p>{% endfor %}
   {% if senha_provisoria %}<p class="aviso">Você está com uma senha provisória dada pelo administrador. Se quiser, <a href="{% url 'contas:trocar_senha' %}">troque por uma senha sua</a>.</p>{% endif %}
   <p>Perfil: {% for p in perfis %}{{ p }}{% if not forloop.last %}, {% endif %}{% empty %}nenhum perfil atribuído{% endfor %}</p>
   {% if dados.rodada %}

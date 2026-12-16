@@ -166,11 +166,14 @@ class CorrecoesDaAuditoriaTest(TestCase):
         self.client.force_login(adm)
         r = self.client.get("/administracao/")
         self.assertContains(r, "Registros de auditoria")
+        # a administração do Django só consulta; a senha é redefinida na tela "Usuários", com registro
         r = self.client.post(f"/administracao/auth/user/{alvo.pk}/password/",
                              {"password1": NOVA, "password2": NOVA, "usable_password": "true"})
+        self.assertEqual(r.status_code, 403)
+        r = self.client.post(reverse("contas:usuario", args=[alvo.pk]), {"acao": "senha", "senha": NOVA, "senha2": NOVA})
         self.assertEqual(r.status_code, 302)
         self.assertTrue(RegistroAuditoria.objects.filter(evento="usuario_perfil",
-                                                         detalhe__acao="trocou a senha").exists())
+                                                         detalhe__acao="redefiniu a senha (provisória)").exists())
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -203,7 +206,9 @@ class UsuariosTelaTest(TestCase):
         r = self.client.get(reverse("contas:usuarios"))
         self.assertContains(r, "u_admin")
         self.assertContains(self.client.get(reverse("contas:usuario_novo")), "Senha provisória")
-        self.assertContains(self.client.get(reverse("contas:usuario", args=[self.admin.pk])), "Redefinir a senha")
+        outro = _usuario("u_visto", GESTAO)
+        self.assertContains(self.client.get(reverse("contas:usuario", args=[outro.pk])), "Redefinir a senha")
+        self.assertContains(self.client.get(reverse("contas:usuario", args=[self.admin.pk])), "Trocar minha senha")
         self.assertContains(self.client.get(reverse("contas:trocar_senha")), "Trocar a senha")
         self.assertContains(self.client.get(reverse("inicio")), reverse("contas:usuarios"))
 
@@ -225,7 +230,7 @@ class UsuariosTelaTest(TestCase):
         self.client.force_login(u)
         r = self.client.get(reverse("inicio"))
         self.assertContains(r, "senha provisória")
-        self.assertEqual(self.client.get(reverse("motor:painel")).status_code in (200, 302), True)
+        self.assertNotEqual(self.client.get(reverse("motor:painel")).status_code, 302)  # não é levado à troca
 
     def test_recusa_login_repetido_senhas_diferentes_e_senha_fraca(self):
         _usuario("ciclano", GESTAO)
@@ -283,6 +288,18 @@ class UsuariosTelaTest(TestCase):
         outro.refresh_from_db()
         self.assertTrue(outro.is_active)
         self.assertEqual(self._eventos()[-1].detalhe["acao"], "desativou")  # a recusa não gera registro
+        # quem mexe não é o próprio nem Administrador (permissão dada direto): o último Administrador ativo fica
+        from django.contrib.auth.models import Permission
+        operador = _usuario("u_operador", GESTAO)
+        operador.user_permissions.add(Permission.objects.get(codename="administrar_usuarios"))
+        self.client.force_login(operador)
+        url_outro = reverse("contas:usuario", args=[outro.pk])
+        self.client.post(url_outro, {"acao": "desativar"})
+        self.client.post(url_outro, {"acao": "perfil", "perfil": GESTAO})
+        outro.refresh_from_db()
+        self.assertTrue(outro.is_active)
+        self.assertEqual(list(outro.groups.values_list("name", flat=True)), [ADMINISTRADOR])
+        self.assertEqual(self._eventos()[-1].detalhe["acao"], "desativou")
 
     def test_trocar_minha_senha_para_todo_usuario(self):
         u = _usuario("comum", GESTAO)
@@ -314,3 +331,62 @@ class EsqueciSenhaTest(TestCase):
         with mock.patch.dict("os.environ", {"JUDHUB_CONTATO_SENHA": contato}):
             r = self.client.get(reverse("contas:esqueci_senha"))
         self.assertContains(r, f"mailto:{contato}")
+
+
+class UsuariosTravasTest(TestCase):
+    def setUp(self):
+        self.admin = _usuario("t_admin", ADMINISTRADOR)
+        self.admin.is_staff = True
+        self.admin.save()
+        self.client.force_login(self.admin)
+
+    def test_conta_tecnica_e_propria_senha_nao_mudam_pela_tela(self):
+        tecnico = User.objects.create_superuser("t_tecnico", password=SENHA)
+        url = reverse("contas:usuario", args=[tecnico.pk])
+        for dados in ({"acao": "senha", "senha": SENHA_NOVA, "senha2": SENHA_NOVA}, {"acao": "desativar"},
+                      {"acao": "perfil", "perfil": GESTAO}):
+            self.client.post(url, dados)
+        tecnico.refresh_from_db()
+        self.assertTrue(tecnico.check_password(SENHA) and tecnico.is_active and tecnico.is_superuser)
+        self.client.post(reverse("contas:usuario", args=[self.admin.pk]),
+                         {"acao": "senha", "senha": SENHA_NOVA, "senha2": SENHA_NOVA})
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.check_password(SENHA))
+        self.assertFalse(SenhaProvisoria.objects.filter(usuario=self.admin).exists())
+
+    def test_nome_longo_nao_quebra(self):
+        r = self.client.post(reverse("contas:usuario_novo"), {"login": "longo", "nome": "A" * 151, "perfil": GESTAO,
+                                                              "senha": SENHA_NOVA, "senha2": SENHA_NOVA})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(User.objects.filter(username="longo").exists())
+
+    def test_administracao_do_django_so_consulta_usuarios(self):
+        alvo = _usuario("t_alvo", GESTAO)
+        self.assertEqual(self.client.get(reverse("admin:auth_user_changelist")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("admin:auth_user_add")).status_code, 403)
+        self.client.post(reverse("admin:auth_user_change", args=[alvo.pk]),
+                         {"username": "t_alvo", "is_active": "", "is_staff": "on"})
+        self.client.post(reverse("admin:auth_user_password_change", args=[alvo.pk]),
+                         {"password1": SENHA_NOVA, "password2": SENHA_NOVA})
+        alvo.refresh_from_db()
+        self.assertTrue(alvo.is_active and not alvo.is_staff and alvo.check_password(SENHA))
+
+    @override_settings(CONTAS_MAX_TENTATIVAS=3, CONTAS_MINUTOS_BLOQUEIO=15)
+    def test_trocar_senha_bloqueia_apos_erros(self):
+        nova = "Minha-" + secrets.token_urlsafe(12)
+        for _ in range(3):
+            self.client.post(reverse("contas:trocar_senha"), {"old_password": ERRADA, "new_password1": nova,
+                                                              "new_password2": nova})
+        r = self.client.post(reverse("contas:trocar_senha"), {"old_password": SENHA, "new_password1": nova,
+                                                              "new_password2": nova})
+        self.assertContains(r, "Muitas senhas erradas")
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.check_password(SENHA))
+        self.assertTrue(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.BLOQUEIO,
+                                                         usuario_nome="t_admin").exists())
+
+    def test_mensagem_de_senha_trocada_aparece_no_inicio(self):
+        nova = "Minha-" + secrets.token_urlsafe(12)
+        r = self.client.post(reverse("contas:trocar_senha"), {"old_password": SENHA, "new_password1": nova,
+                                                              "new_password2": nova}, follow=True)
+        self.assertContains(r, "Senha trocada.")

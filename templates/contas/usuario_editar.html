@@ -7,6 +7,7 @@
   <p>{{ alvo.get_full_name }} · {{ perfil|default:"sem perfil" }} · {% if alvo.is_active %}ativo{% else %}desativado{% endif %}{% if provisoria %} · senha provisória{% endif %}</p>
   {% for m in messages %}<p class="{% if m.tags == 'error' %}erro{% else %}aviso{% endif %}">{{ m }}</p>{% endfor %}
 
+  {% if alvo.is_superuser %}<p class="aviso">Conta técnica do sistema: não é alterada por esta tela.</p>{% else %}
   <h3>Perfil</h3>
   <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="perfil">
     <select name="perfil" style="width:100%;padding:9px;margin:4px 0 12px">{% for p in perfis %}<option value="{{ p }}"{% if p == perfil %} selected{% endif %}>{{ p }}</option>{% endfor %}</select>
@@ -19,6 +20,7 @@
     {% else %}<input type="hidden" name="acao" value="ativar"><button type="submit">Ativar</button>{% endif %}
   </form>
 
+  {% if eu %}<h3>Senha</h3><p>Para a sua própria senha, use <a href="{% url 'contas:trocar_senha' %}">Trocar minha senha</a>.</p>{% else %}
   <h3>Redefinir a senha</h3>
   <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="senha">
     {% for f in senha_form %}
@@ -29,5 +31,6 @@
     <button type="submit">Redefinir a senha</button>
   </form>
   <p class="suave" style="font-size:13px">A nova senha é provisória: passe-a pessoalmente. Ela não aparece nem fica registrada.</p>
+  {% endif %}{% endif %}
 </div>
 {% endblock %}

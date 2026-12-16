@@ -13,14 +13,17 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 
 from auditoria.models import RegistroAuditoria, registrar
 
-from .models import SenhaProvisoria
+from .models import SenhaProvisoria, TentativasLogin
 from .perfis import ADMINISTRADOR, PERMISSOES_POR_PERFIL
 
 PERFIS = list(PERMISSOES_POR_PERFIL)
 pode_administrar = permission_required("contas.administrar_usuarios", raise_exception=True)
+# senhas digitadas nunca aparecem num relatório de erro
+esconde_senhas = sensitive_post_parameters("senha", "senha2", "old_password", "new_password1", "new_password2")
 
 
 def _perfil(u):
@@ -63,7 +66,7 @@ class SenhaDupla(forms.Form):
 
 class NovoUsuario(SenhaDupla):
     login = forms.CharField(label="Login", max_length=150)
-    nome = forms.CharField(label="Nome completo", max_length=300)
+    nome = forms.CharField(label="Nome completo", max_length=150)  # cabe no nome e no sobrenome do usuário
     perfil = forms.ChoiceField(label="Perfil", choices=[(p, p) for p in PERFIS])
     field_order = ["login", "nome", "perfil", "senha", "senha2"]
 
@@ -87,6 +90,7 @@ def lista(request):
 
 
 @never_cache
+@esconde_senhas
 @pode_administrar
 def novo(request):
     form = NovoUsuario(request.POST or None)
@@ -106,17 +110,18 @@ def novo(request):
 
 
 @never_cache
+@esconde_senhas
 @pode_administrar
 def editar(request, pk):
     u = get_object_or_404(User, pk=pk)
     senha_form = SenhaDupla()
     if request.method == "POST":
         acao = request.POST.get("acao")
-        antes = _situacao(u)
         with transaction.atomic():
             # trava os administradores ativos: duas mudanças ao mesmo tempo não tiram o último
             list(User.objects.select_for_update().filter(groups__name=ADMINISTRADOR, is_active=True))
             u = User.objects.select_for_update().get(pk=pk)
+            antes = _situacao(u)  # lido já com a trava
             erro, feito = _acao(request, u, acao)
             if not erro and feito:
                 registrar(request, RegistroAuditoria.Evento.USUARIO_PERFIL, alvo=u.username, acao=feito,
@@ -137,6 +142,8 @@ def editar(request, pk):
 def _acao(request, u, acao):
     """Devolve (erro, descrição do que foi feito). O erro pode ser um texto ou o formulário de senha com erros."""
     eu = u.pk == request.user.pk
+    if u.is_superuser:
+        return "Conta técnica do sistema: não é alterada por esta tela.", None
     admin_ativo = u.is_active and u.groups.filter(name=ADMINISTRADOR).exists()
     ultimo_admin = admin_ativo and _admins_ativos().exclude(pk=u.pk).count() == 0
     if acao == "desativar":
@@ -161,6 +168,8 @@ def _acao(request, u, acao):
         _aplicar_perfil(u, perfil)
         return None, f"trocou o perfil para {perfil}"
     if acao == "senha":
+        if eu:
+            return 'Para a sua própria senha, use "Trocar minha senha" (no alto da página).', None
         f = SenhaDupla(request.POST)
         f.usuario = u
         if not f.is_valid():
@@ -177,9 +186,22 @@ class TrocarSenhaForm(PasswordChangeForm):
 
 
 @never_cache
+@esconde_senhas
 def trocar_senha(request):
     form = TrocarSenhaForm(request.user, request.POST or None)
-    if request.method == "POST" and form.is_valid():
+    if request.method == "POST":
+        # a senha atual errada conta como tentativa de login: o mesmo bloqueio temporário vale aqui
+        tentativas = TentativasLogin.de(request.user.get_username())
+        if tentativas.bloqueado():
+            form.is_valid()
+            form.errors.clear()
+            form.add_error(None, "Muitas senhas erradas seguidas. Tente de novo em alguns minutos.")
+            return render(request, "contas/trocar_senha.html", {"form": form})
+        if not form.is_valid():
+            if "old_password" in form.errors and tentativas.registrar_falha():
+                registrar(request, RegistroAuditoria.Evento.BLOQUEIO, usuario_nome=request.user.get_username())
+            return render(request, "contas/trocar_senha.html", {"form": form})
+        TentativasLogin.limpar(request.user.get_username())
         form.save()
         update_session_auth_hash(request, form.user)  # continua logado
         SenhaProvisoria.objects.filter(usuario=request.user).delete()
