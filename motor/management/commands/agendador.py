@@ -66,10 +66,16 @@ class Command(BaseCommand):
                 close_old_connections()
                 try:
                     self.passada(esperar_s=0 if op["sem_espera"] else fontes.ESPERA_ESTAVEL_S)
-                except Exception as e:  # o agendador não pode morrer por uma falha: registra e segue
-                    registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome=QUEM, resultado="falhou",
-                              erro=f"{type(e).__name__}: {e}"[:500])
-                self._sinal()
+                except Exception as e:  # o agendador não pode morrer por uma falha: registra (se der) e segue
+                    try:
+                        registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome=QUEM, resultado="falhou",
+                                  erro=f"{type(e).__name__}: {e}"[:500])
+                    except Exception:
+                        self.stderr.write(f"{dt.datetime.now():%d/%m %H:%M} falha: {type(e).__name__}: {e}"[:500])
+                try:
+                    self._sinal()
+                except OSError:
+                    pass  # arquivo sendo lido pela tela neste instante: o sinal vai na próxima passada
                 if op["uma_vez"]:
                     return
                 time.sleep(PASSO_S)
@@ -84,31 +90,15 @@ class Command(BaseCommand):
                 return
             self._trava_presa = None
         agora = timezone.now()
-        livre = atualizacao.ler_trava() is None
-        forcar = self._retomar_publicacao() if livre else None
         vencidas = [f for f in Fonte.objects.filter(ativa=True) if f.vencida(agora)]
-        if forcar is not None and forcar.pk not in {f.pk for f in vencidas}:
-            vencidas.insert(0, forcar)
-        if vencidas and livre:
-            self._conferir(vencidas, esperar_s, forcar)
+        if (vencidas or fontes.publicacao_pendente() is not None) and atualizacao.ler_trava() is None:
+            self._conferir(vencidas, esperar_s)
         if self._rodada_devida(agora) and atualizacao.ler_trava() is None:
             self._rodar_motor()
         if agora.minute < 2:  # uma vez por hora, mais ou menos
             fontes.limpar_copias_antigas()
-
-    def _retomar_publicacao(self):
-        """Publicação que parou no meio (agendador morto durante a cópia): a fonte é conferida de novo, do zero."""
-        pend = fontes.publicacao_pendente()
-        if pend is None:
-            return None
-        f = Fonte.objects.filter(pk=pend.get("fonte")).first()
-        if f is None:  # marca ilegível ou de fonte que não existe mais: todas as fontes conferem de novo do zero
-            Fonte.objects.update(assinatura={}, proxima=timezone.now())
-            fontes.arq_publicando().unlink(missing_ok=True)
-            return None
-        f.assinatura = {}
-        f.save(update_fields=["assinatura"])
-        return f
+            if atualizacao.ler_trava() is None:  # nunca durante uma rodada
+                fontes.limpar_rodadas_antigas()
 
     def _rodada_devida(self, agora):
         """Há fonte aguardando e nenhuma rodada começou depois da última mudança, ou a última começou e falhou há mais de
@@ -116,13 +106,15 @@ class Command(BaseCommand):
         esperando = Fonte.objects.filter(aguardando_rodada=True)
         if not esperando.exists():
             return False
+        if not fontes.area_pronta()[0]:
+            return False  # a área não tem todos os sistemas: o motor leria a consolidação (a tela de fontes avisa)
         mudanca = max((f.ultima_mudanca for f in esperando if f.ultima_mudanca), default=None)
         ultima = Conferencia.objects.filter(resultado="rodada_iniciada").order_by("-quando").first()
         if ultima is None or mudanca is None or ultima.quando < mudanca:
             return True
         return ultima.quando < agora - dt.timedelta(minutes=NOVA_TENTATIVA_MIN)
 
-    def _conferir(self, vencidas, esperar_s, forcar=None):
+    def _conferir(self, vencidas, esperar_s):
         """Confere com a trava do motor: nenhuma rodada começa no meio de uma conversão (e vice-versa)."""
         codigo = secrets.token_hex(8)
         try:
@@ -131,12 +123,15 @@ class Command(BaseCommand):
         except atualizacao.JaRodando:
             return  # começou uma rodada agora: confere na próxima passada
         try:
-            for f in vencidas:
+            # publicação que parou no meio: desfaz (a área volta ao conjunto anterior) e confere essas fontes primeiro
+            refazer = fontes.recuperar_publicacao()
+            ids = {f.pk for f in refazer}
+            for f in refazer + [f for f in vencidas if f.pk not in ids]:
                 try:
                     f.refresh_from_db()  # o administrador pode ter mudado a fonte durante a conferência anterior
                 except Fonte.DoesNotExist:
                     continue
-                if not f.ativa and (forcar is None or f.pk != forcar.pk):
+                if not f.ativa and f.pk not in ids:
                     continue
                 conf = fontes.conferir(f, esperar_s)
                 self.stdout.write(f"{timezone.localtime(conf.quando):%d/%m %H:%M} {f.nome}: {conf.resultado}")
@@ -167,7 +162,11 @@ class Command(BaseCommand):
             try:
                 fd = os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except FileExistsError:
-                if agendador_vivo():
+                try:
+                    recente = time.time() - a.stat().st_mtime < 30 and not a.read_text(encoding="utf-8").strip()
+                except OSError:
+                    recente = True
+                if recente or agendador_vivo():  # recém-criado por outro agendador (ainda sem conteúdo) conta como vivo
                     raise CommandError("Já há um agendador rodando nesta máquina.")
                 try:
                     a.unlink()  # sobra de um agendador que não existe mais
@@ -187,7 +186,7 @@ class Command(BaseCommand):
         except (OSError, ValueError):
             d = {"pid": os.getpid()}
         if d.get("pid") != os.getpid():
-            return
+            raise CommandError("Outro agendador assumiu nesta máquina; este sai.")
         d["ultimo_sinal"] = dt.datetime.now().isoformat(timespec="seconds")
         parcial = a.with_name(a.name + ".parcial")
         parcial.write_text(json.dumps(d), encoding="utf-8")

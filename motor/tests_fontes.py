@@ -171,6 +171,7 @@ class PlanilhaTest(TestCase):
 
 
 class ProntasTest(TestCase):
+    @mock.patch.object(fontes, "CONFIRMA_REMOCAO_S", 0)
     def test_espelha_novos_nao_apaga_e_nao_passa_por_cima_do_convertido(self):
         with _Pastas() as t:
             orig = t.origem / "projuris"
@@ -233,10 +234,13 @@ class ProntasTest(TestCase):
             f = Fonte.objects.get(nome="pbl")
             f.aguardando_rodada = False
             f.save()
-            # o agendador morreu depois de copiar e antes de gravar a conferência
+            # o agendador morreu no meio da cópia (um arquivo novo já copiado, outro substituído pela metade do conjunto)
+            area = t.dados / "consolidacao" / "prontas"
             _tocar(t.origem / "pbl" / "t" / "2026-12-16.parquet", b"y", time.time() - 3600)
-            fontes._iniciar_publicacao(f)
-            fontes.espelhar(f, t.origem / "pbl", fontes.listar_prontas(f)[1])
+            pub = fontes.Publicacao(f)
+            pub.substituir(t.origem / "pbl" / "t" / "2026-12-16.parquet", "pbl/t/2026-12-16.parquet")
+            _tocar(t.dados / "novo_conteudo", b"z")
+            pub.substituir(t.dados / "novo_conteudo", "projuris/t/2026-12-15.parquet")
             from django.core.management.base import CommandError
             with self.assertRaises(CommandError):
                 ex.pasta_prontas()  # conjunto possivelmente incompleto: o motor não roda
@@ -244,9 +248,89 @@ class ProntasTest(TestCase):
                     mock.patch("motor.management.commands.agendador.close_old_connections"):
                 call_command("agendador", "--uma-vez", "--sem-espera", stdout=open(os.devnull, "w"))
             f.refresh_from_db()
-            self.assertTrue(f.aguardando_rodada)  # a mudança não se perdeu
+            self.assertTrue(f.aguardando_rodada)  # a mudança não se perdeu: desfeita e conferida de novo
             self.assertIsNone(fontes.publicacao_pendente())
-            self.assertEqual(ex.pasta_prontas(), t.dados / "consolidacao" / "prontas")
+            self.assertEqual(ex.pasta_prontas(), area)
+            self.assertEqual((area / "projuris" / "t" / "2026-12-15.parquet").read_bytes(), b"x")  # voltou o anterior
+            self.assertEqual((area / "pbl" / "t" / "2026-12-16.parquet").read_bytes(), b"y")  # e o novo entrou inteiro
+            self.assertFalse((t.dados / "consolidacao" / "reserva").exists())
+
+    def test_falha_no_meio_da_copia_volta_ao_conjunto_anterior(self):
+        with _Pastas() as t:
+            orig = t.origem / "projuris"
+            _tocar(orig / "a" / "2026-12-10.parquet", b"a1", time.time() - 3600)
+            _tocar(orig / "b" / "2026-12-10.parquet", b"b1", time.time() - 3600)
+            f = _fonte(nome="ProJuris", tipo=Fonte.Tipo.PROJURIS, formato=Fonte.Formato.PRONTAS, caminho=str(orig))
+            fontes.conferir(f, esperar_s=0)
+            area = t.dados / "consolidacao" / "prontas"
+            controle = (area / "controle.json").read_bytes()
+            _tocar(orig / "a" / "2026-12-10.parquet", b"a2 nova", time.time() - 1800)
+            _tocar(orig / "c" / "2026-12-16.parquet", b"c1", time.time() - 1800)
+            copia = shutil.copy2
+            chamadas = []
+
+            def falha_na_segunda(o, d, *a, **k):
+                chamadas.append(o)
+                if len(chamadas) == 2:
+                    raise OSError("OneDrive: arquivo indisponível")
+                return copia(o, d, *a, **k)
+            with mock.patch.object(fontes.shutil, "copy2", side_effect=falha_na_segunda):
+                c = fontes.conferir(f, esperar_s=0)
+            self.assertEqual(c.resultado, "erro")
+            self.assertEqual((area / "projuris" / "a" / "2026-12-10.parquet").read_bytes(), b"a1")
+            self.assertFalse((area / "projuris" / "c").exists() and any((area / "projuris" / "c").iterdir()))
+            self.assertEqual((area / "controle.json").read_bytes(), controle)
+            self.assertIsNone(fontes.publicacao_pendente())
+            self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "atualizada")  # na próxima, entra inteiro
+            self.assertEqual((area / "projuris" / "a" / "2026-12-10.parquet").read_bytes(), b"a2 nova")
+
+    def test_listagem_parcial_da_origem_nao_tira_bases(self):
+        with _Pastas() as t:
+            orig = t.origem / "pbl"
+            for d in ("2026-12-10", "2026-12-15"):
+                _tocar(orig / "liminares" / f"{d}.parquet", b"x", time.time() - 3600)
+            _tocar(orig / "bloqueios" / "2026-12-15.parquet", b"x", time.time() - 3600)
+            f = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig))
+            fontes.conferir(f, esperar_s=0)
+            area = t.dados / "consolidacao" / "prontas" / "pbl"
+            (orig / "liminares" / "2026-12-10.parquet").unlink()
+            (orig / "bloqueios" / "2026-12-15.parquet").unlink()
+            c = fontes.conferir(f, esperar_s=0)  # sumiu agora: espera confirmar
+            self.assertEqual(c.detalhe.get("a_confirmar"), 2)
+            self.assertTrue((area / "liminares" / "2026-12-10.parquet").is_file())
+            with mock.patch.object(fontes, "CONFIRMA_REMOCAO_S", 0):
+                c = fontes.conferir(f, esperar_s=0)
+            self.assertEqual(c.detalhe["removidos"], 1)
+            self.assertFalse((area / "liminares" / "2026-12-10.parquet").exists())
+            self.assertTrue((area / "bloqueios" / "2026-12-15.parquet").is_file())  # a última base da tabela fica
+            self.assertIn("pbl/bloqueios", c.detalhe["tabelas_mantidas"])
+
+    @mock.patch.object(fontes, "CONFIRMA_REMOCAO_S", 0)
+    def test_sumir_muita_coisa_de_uma_vez_e_erro(self):
+        with _Pastas() as t:
+            orig = t.origem / "pbl"
+            for i in range(30):
+                _tocar(orig / "t" / f"2026-11-{i % 28 + 1:02d}_{i}.parquet", b"x", time.time() - 3600)
+            f = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig))
+            fontes.conferir(f, esperar_s=0)
+            for p in sorted((orig / "t").iterdir())[:25]:
+                p.unlink()
+            c = fontes.conferir(f, esperar_s=0)
+            self.assertEqual(c.resultado, "erro")
+            self.assertEqual(len(list((t.dados / "consolidacao" / "prontas" / "pbl" / "t").iterdir())), 30)
+
+    def test_controle_ilegivel_e_erro_e_nao_passa_por_cima_do_convertido(self):
+        with _Pastas() as t:
+            _tocar(t.origem / "p.xlsx", b"v1", time.time() - 3600)
+            fp = _fonte(caminho=str(t.origem))
+            with mock.patch.object(fontes, "converter_planilha", side_effect=_conversao("kanban", conteudo=b"convertido")):
+                data = fontes.conferir(fp, esperar_s=0).detalhe["data_base"]
+            (t.dados / "consolidacao" / "prontas" / "controle.json").write_text("{quebrado", encoding="utf-8")
+            pl = t.origem / "consolidacao_planilha"
+            _tocar(pl / "kanban" / f"{data}.parquet", b"da consolidacao", time.time() - 7200)
+            f = _fonte(nome="Planilha prontas", formato=Fonte.Formato.PRONTAS, caminho=str(pl))
+            self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "erro")
+            self.assertEqual(_publicada("kanban", data).read_bytes(), b"convertido")
 
     def test_motor_so_le_a_area_com_todos_os_sistemas(self):
         with _Pastas() as t:
@@ -290,6 +374,10 @@ class AgendadorTest(TestCase):
             f = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig), intervalo_min=60)
             nulo = open(os.devnull, "w")
             with mock.patch.object(atualizacao, "iniciar") as iniciar:
+                call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
+                iniciar.assert_not_called()  # a área ainda não tem todos os sistemas: o motor leria a consolidação
+            with mock.patch.object(atualizacao, "iniciar") as iniciar, \
+                    mock.patch.object(fontes, "area_pronta", return_value=(True, [])):
                 call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
                 iniciar.assert_called_once_with("agendador")
                 f.refresh_from_db()
@@ -418,6 +506,62 @@ class RegrasTest(TestCase):
         self.assertFalse(FonteForm(d).is_valid())
         self.assertTrue(FonteForm({**d, "formato": "prontas"}).is_valid())
         self.assertTrue(FonteForm({k: v for k, v in d.items() if k != "ativa"}).is_valid())
+
+
+class TelaFontesMaisTest(TestCase):
+    def test_trocar_o_tipo_confere_do_zero_e_nao_apaga_o_que_o_agendador_gravou(self):
+        with _Pastas() as t:
+            f = _fonte(nome="X", tipo="projuris", formato="prontas", caminho=str(t.origem), assinatura={"lista": "x"},
+                       aguardando_rodada=True, proxima=timezone.now() + dt.timedelta(hours=1))
+            self.client.force_login(_usuario("u_adm", ADMINISTRADOR))
+            d = {"nome": "X", "tipo": "pbl", "formato": "prontas", "caminho": str(t.origem), "padrao": "*.xlsx",
+                 "intervalo_min": 60, "ativa": "on"}
+            self.client.post(reverse("motor:fonte", args=[f.pk]), d)
+            f.refresh_from_db()
+            self.assertEqual((f.tipo, f.assinatura), ("pbl", {}))
+            self.assertTrue(f.aguardando_rodada)  # o que o agendador marcou fica
+            self.assertLessEqual(f.proxima, timezone.now())
+
+    def test_conferir_agora_pedido_durante_a_conferencia_vale(self):
+        with _Pastas() as t:
+            _tocar(t.origem / "pbl" / "t" / "2026-12-15.parquet", b"x", time.time() - 3600)
+            f = _fonte(nome="PBL", tipo="pbl", formato="prontas", caminho=str(t.origem / "pbl"), intervalo_min=60,
+                       proxima=timezone.now() - dt.timedelta(minutes=1))
+            espelhar = fontes.espelhar
+            pedido = timezone.now()
+
+            def com_pedido(*a, **k):
+                Fonte.objects.filter(pk=f.pk).update(proxima=pedido)  # alguém clicou "Conferir agora"
+                return espelhar(*a, **k)
+            with mock.patch.object(fontes, "espelhar", side_effect=com_pedido):
+                fontes.conferir(f, esperar_s=0)
+            f.refresh_from_db()
+            self.assertEqual(f.proxima, pedido)
+
+
+class RodadasAntigasTest(TestCase):
+    def test_ficam_as_recentes_e_uma_por_dia(self):
+        with _Pastas() as t:
+            from motor import painel
+            raiz = t.dados / "motor"
+            agora = dt.datetime(2026, 12, 20, 12, 0)
+            nomes = [f"2026-12-20_{h:02d}0000_1" for h in range(1, 10)] + ["2026-12-19_230000_1", "2026-12-19_100000_1",
+                                                                           "2026-11-01_100000_1"]
+            for n in nomes:
+                (raiz / n).mkdir(parents=True)
+            incompleta = raiz / "2026-12-20_110000_9"
+            incompleta.mkdir()
+            os.utime(incompleta, (agora.timestamp(), agora.timestamp()))  # começou há pouco
+            with mock.patch.object(painel, "rodada_completa", side_effect=lambda p: p.name != incompleta.name):
+                apagadas = fontes.limpar_rodadas_antigas(agora)
+            ficaram = sorted(p.name for p in raiz.iterdir())
+            self.assertIn(incompleta.name, ficaram)  # pode estar rodando
+            self.assertEqual([n for n in ficaram if n.startswith("2026-12-20_0")],
+                             [f"2026-12-20_{h:02d}0000_1" for h in range(4, 10)])  # as 6 mais recentes
+            self.assertIn("2026-12-19_230000_1", ficaram)  # a última do dia
+            self.assertNotIn("2026-12-19_100000_1", ficaram)
+            self.assertNotIn("2026-11-01_100000_1", ficaram)  # mais de 14 dias
+            self.assertEqual(apagadas, 3 + 1 + 1)
 
 
 class FontesPadraoTest(TestCase):

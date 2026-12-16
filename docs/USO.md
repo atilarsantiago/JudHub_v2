@@ -91,7 +91,13 @@ Menu **Fontes de dados**: de onde vem cada base e de quanto em quanto tempo é c
   ela é refeita na próxima passada e o motor espera.
 - Uma fonte só deixa de "aguardar a rodada do motor" quando uma rodada termina bem. Se a rodada falhar, o agendador tenta
   de novo depois de 1 hora (ou use **Atualizar agora**).
-- Base que sai de uma pasta de bases prontas também sai do JudHub (fica guardada 7 dias em `C:\JudHub\dados\fontes\removidos`).
+- Base que sai de uma pasta de bases prontas também sai do JudHub (fica guardada 7 dias em `C:\JudHub\dados\fontes\removidos`),
+  mas só se continuar sumida por 5 minutos; a última base de cada tabela nunca sai, e se sumir muita coisa de uma vez a
+  conferência dá erro e nada muda (pasta do OneDrive sincronizando pela metade, por exemplo).
+- Se faltar algum sistema nas bases do JudHub (ProJuris, PBL, planilha, deliberação), a tela de fontes avisa: o motor
+  continua com as bases da consolidação e não roda sozinho até completar.
+- Rodadas antigas do motor (cerca de 200 MB cada) saem sozinhas: ficam as 6 mais recentes e a última de cada dia dos
+  últimos 14 dias.
 
 ## Registro de auditoria
 

@@ -70,8 +70,10 @@ class Command(BaseCommand):
                                            "duracao_s": segundos}, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(parcial, pasta / "resumo.json")
             # rodada completa: as fontes que mudaram até o início dela não aguardam mais (falha não chega aqui)
+            # só vale se a rodada leu as bases do JudHub (lendo as da consolidação, a mudança da fonte não entrou)
             try:
-                fontes.rodada_concluida(inicio_tz)
+                if detalhe["origem_das_bases"] == "área das fontes":
+                    fontes.rodada_concluida(inicio_tz)
             except Exception as e:  # não desfaz a rodada; no pior caso o agendador roda de novo
                 self.stderr.write(f"aviso: não consegui marcar as fontes como atualizadas: {e}")
         except BaseException as e:  # toda falha (inclusive Ctrl+C) vai para o registro

@@ -38,6 +38,9 @@ ROTINAS = ("converter.py", "atualizar.py", "catalogo.py", "juntar_projuris.py")
 DIAS_GUARDAR = 7
 ESPERA_ESTAVEL_S = 5
 LIMITE_CONVERSAO_S = 20 * 60
+SISTEMAS_DO_MOTOR = ("projuris", "pbl", "planilha_judicializacao", "deliberacao")
+CONFIRMA_REMOCAO_S = 5 * 60  # base que sumiu da origem só sai da área se continuar sumida depois disso
+LIMITE_REMOCAO_ARQ, LIMITE_REMOCAO_FRACAO = 20, 0.2  # sumiu mais que isso de uma vez: erro, nada sai
 QUIETO_PRONTAS_S = 10 * 60  # pasta de bases prontas: só copia se nada mudou nos últimos 10 minutos
 SISTEMA_DO_TIPO = {Fonte.Tipo.PLANILHA: "planilha_judicializacao", Fonte.Tipo.PROJURIS: "projuris", Fonte.Tipo.PBL: "pbl",
                    Fonte.Tipo.DELIBERACAO: "deliberacao", Fonte.Tipo.PULSO: "pulso"}
@@ -114,12 +117,20 @@ def _agendar(fonte, agora):
 
 
 # ---- publicação na área (o motor nunca lê um conjunto pela metade) -----------------------------------------------------
-# Enquanto o JudHub copia bases para consolidacao\prontas, fica lá o publicando.json. O motor se recusa a rodar enquanto ele
-# existir (execucao.pasta_prontas). Ele só sai depois que a conferência terminou e ficou gravada; se o agendador parar no
-# meio (máquina desligada, processo morto), na próxima passada a fonte é conferida de novo do zero.
+# Toda gravação nas bases que o motor lê (consolidacao\prontas) passa por uma Publicacao:
+# - publicando.json fica lá do começo ao fim (o motor não roda enquanto ele existir: execucao.pasta_prontas);
+# - antes de substituir ou retirar um arquivo, ele vai para consolidacao\reserva; arquivo novo fica anotado em
+#   reserva\novos.json ANTES de ser criado;
+# - deu certo e a conferência ficou gravada: o que estava na reserva vai para dados\fontes\removidos (7 dias) e a marca sai;
+# - deu errado (erro, arquivo mudando) ou o agendador parou no meio: desfazer() apaga os novos e devolve a reserva, e a área
+#   volta exatamente ao conjunto anterior, que estava inteiro. A fonte é conferida de novo do zero.
 
 def arq_publicando():
     return Path(settings.AREA_FONTES) / "prontas" / "publicando.json"
+
+
+def _reserva():
+    return ex.pasta_gravavel(Path(settings.AREA_FONTES) / "reserva")
 
 
 def publicacao_pendente():
@@ -137,48 +148,123 @@ def _gravar_json(p, dados):
     os.replace(parcial, p)
 
 
-def _iniciar_publicacao(fonte):
-    a = preparar_area()
-    _gravar_json(ex.pasta_gravavel(a / "prontas" / "publicando.json"),
-                 {"fonte": fonte.pk, "nome": fonte.nome, "desde": dt.datetime.now().isoformat(timespec="seconds")})
+class Publicacao:
+    def __init__(self, fonte):
+        if arq_publicando().exists():
+            raise RuntimeError("há uma publicação anterior pendente (o agendador desfaz e confere de novo)")
+        a = preparar_area()
+        self.prontas = ex.pasta_gravavel(a / "prontas")
+        self.reserva = _reserva()
+        shutil.rmtree(self.reserva, ignore_errors=True)
+        self.reserva.mkdir(parents=True)
+        self.novos, self.guardados = [], set()
+        _gravar_json(self.reserva / "novos.json", self.novos)
+        _gravar_json(self.prontas / "publicando.json",
+                     {"fonte": fonte.pk, "nome": fonte.nome, "desde": dt.datetime.now().isoformat(timespec="seconds")})
 
+    def _preparar(self, rel, mover):
+        """Guarda a versão atual de prontas\\rel (uma vez por publicação) ou anota que o arquivo é novo."""
+        alvo = self.prontas / rel
+        if rel in self.guardados:
+            return alvo
+        self.guardados.add(rel)
+        if alvo.exists():
+            r = self.reserva / rel
+            r.parent.mkdir(parents=True, exist_ok=True)
+            if mover:
+                shutil.move(str(alvo), str(r))
+            else:
+                shutil.copy2(alvo, r)
+        else:
+            self.novos.append(rel)
+            _gravar_json(self.reserva / "novos.json", self.novos)
+        return alvo
 
-def concluir_publicacao(fonte):
-    p = publicacao_pendente()
-    if p is not None and p.get("fonte") == fonte.pk:
+    def substituir(self, origem, rel):
+        alvo = self._preparar(rel, mover=True)
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        parcial = alvo.with_name(alvo.name + ".parcial")
+        shutil.copy2(origem, parcial)  # copy2 guarda a data da origem
+        os.replace(parcial, alvo)
+
+    def retirar(self, rel):
+        self._preparar(rel, mover=True)
+
+    def gravar_json(self, rel, dados):
+        _gravar_json(self._preparar(rel, mover=False), dados)
+
+    def remover_marca(self, rel):
+        alvo = self._preparar(rel, mover=False)
+        alvo.unlink(missing_ok=True)
+
+    def concluir(self):
+        """A conferência já está gravada: guarda o que saiu (dados\\fontes\\removidos) e libera o motor."""
+        guardar = [p for p in self.reserva.rglob("*") if p.is_file() and p.name != "novos.json"]
+        if guardar:
+            destino = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo())
+            for p in guardar:
+                d = destino / p.relative_to(self.reserva)
+                d.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(p), str(d))
+        shutil.rmtree(self.reserva, ignore_errors=True)
         arq_publicando().unlink(missing_ok=True)
 
 
-def _arq_controle():
-    return ex.pasta_gravavel(area() / "prontas" / "controle.json")
+def desfazer():
+    """Volta a área ao conjunto anterior à publicação interrompida (idempotente) e tira a marca."""
+    prontas = ex.pasta_gravavel(Path(settings.AREA_FONTES) / "prontas")
+    reserva = _reserva()
+    try:
+        novos = json.loads((reserva / "novos.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        novos = []
+    for rel in novos:
+        (prontas / rel).unlink(missing_ok=True)
+    if reserva.is_dir():
+        for p in sorted(reserva.rglob("*")):
+            if p.is_file() and p.name != "novos.json":
+                alvo = prontas / p.relative_to(reserva)
+                alvo.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(p, alvo)
+        shutil.rmtree(reserva, ignore_errors=True)
+    if prontas.is_dir():
+        for p in prontas.rglob("*.parcial"):
+            p.unlink(missing_ok=True)
+    arq_publicando().unlink(missing_ok=True)
+
+
+def recuperar_publicacao():
+    """Publicação que parou no meio (agendador morto, máquina desligada): desfaz e devolve as fontes a conferir de novo,
+    do zero. Chamar com a trava do motor."""
+    pend = publicacao_pendente()
+    if pend is None:
+        return []
+    desfazer()
+    f = Fonte.objects.filter(pk=pend.get("fonte")).first()
+    if f is None:  # marca ilegível ou de fonte que não existe mais: todas conferem de novo
+        Fonte.objects.update(assinatura={})
+        return list(Fonte.objects.filter(ativa=True))
+    f.assinatura = {}
+    f.save(update_fields=["assinatura"])
+    return [f]
 
 
 def _ler_controle():
     """O que está na área e de onde veio: 'convertidos' (gerados pela conversão do JudHub: a cópia de bases prontas não
-    passa por cima) e 'espelhados' (copiados de uma pasta de bases prontas, com tamanho e data da origem)."""
+    passa por cima) e 'espelhados' (copiados de uma pasta de bases prontas, com tamanho e data da origem).
+    Arquivo ilegível é erro (não vale como vazio: senão a cópia passaria por cima do que o JudHub converteu)."""
+    p = Path(settings.AREA_FONTES) / "prontas" / "controle.json"
     try:
-        c = json.loads(_arq_controle().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        c = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         c = {}
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"não consegui ler o controle das bases do JudHub ({p.name}): {e}")
     return {"convertidos": set(c.get("convertidos", [])), "espelhados": dict(c.get("espelhados", {}))}
 
 
-def _gravar_controle(c):
-    _gravar_json(_arq_controle(), {"convertidos": sorted(c["convertidos"]), "espelhados": c["espelhados"]})
-
-
-def _copiar(origem, alvo):
-    alvo.parent.mkdir(parents=True, exist_ok=True)
-    parcial = alvo.with_name(alvo.name + ".parcial")
-    shutil.copy2(origem, parcial)
-    os.replace(parcial, alvo)
-
-
-def _arquivar(arq, rel):
-    """Base que saiu da origem: vai para dados\\fontes\\removidos (guardada DIAS_GUARDAR dias), não é apagada."""
-    destino = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo() / rel)
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(arq), str(destino))
+def _gravar_controle(pub, c):
+    pub.gravar_json("controle.json", {"convertidos": sorted(c["convertidos"]), "espelhados": c["espelhados"]})
 
 
 CAMPOS_DO_AGENDADOR = ["situacao", "erro", "assinatura", "ultima_conferencia", "ultima_mudanca", "proxima",
@@ -188,6 +274,8 @@ CAMPOS_DO_AGENDADOR = ["situacao", "erro", "assinatura", "ultima_conferencia", "
 def conferir(fonte, esperar_s=ESPERA_ESTAVEL_S):
     """Confere uma fonte. Devolve a Conferencia registrada. Chamar com a trava do motor (o agendador faz isso)."""
     agora = timezone.now()
+    proxima_antes = fonte.proxima
+    fonte._publicacao = None
     try:
         if fonte.formato == Fonte.Formato.PLANILHA:
             conf = _conferir_planilha(fonte, esperar_s)
@@ -199,16 +287,26 @@ def conferir(fonte, esperar_s=ESPERA_ESTAVEL_S):
     except Exception as e:  # o erro fica na fonte e no registro; o agendador segue com as outras
         fonte.situacao, fonte.erro = Fonte.Situacao.ERRO, f"{type(e).__name__}: {e}"[:2000]
         conf = _registrar(fonte, "erro", erro=fonte.erro)
+    pub = fonte._publicacao
+    if pub is not None and conf.resultado not in ("atualizada", "sem_mudanca"):
+        desfazer()  # publicação que não terminou bem: a área volta ao conjunto anterior, inteiro
+        fonte.aguardando_rodada = Fonte.objects.filter(pk=fonte.pk).values_list("aguardando_rodada", flat=True).first() or False
+        pub = None
     _agendar(fonte, agora)
     if conf.resultado == "aguardando":  # tenta de novo logo (o arquivo estava mudando)
         fonte.proxima = agora + dt.timedelta(minutes=1)
-    # o administrador pode ter trocado o caminho durante a conferência: então o que foi conferido não vale para o novo
-    atual = Fonte.objects.filter(pk=fonte.pk).values("caminho", "padrao").first()
-    if atual and (atual["caminho"], atual["padrao"]) != (fonte.caminho, fonte.padrao):
-        fonte.assinatura, fonte.proxima = {}, timezone.now()
+    atual = Fonte.objects.filter(pk=fonte.pk).values("caminho", "padrao", "tipo", "formato", "proxima").first()
+    if atual:
+        # o administrador trocou de onde vem a fonte durante a conferência: o que foi conferido não vale para a nova
+        if (atual["caminho"], atual["padrao"], atual["tipo"], atual["formato"]) != (fonte.caminho, fonte.padrao,
+                                                                                   fonte.tipo, fonte.formato):
+            fonte.assinatura, fonte.proxima = {}, timezone.now()
+        elif atual["proxima"] != proxima_antes and atual["proxima"] is not None:
+            fonte.proxima = min(fonte.proxima, atual["proxima"])  # pediram "Conferir agora" durante a conferência
     # só os campos do agendador: o que o administrador mudou nesse meio tempo (nome, intervalo, ativa...) fica
     fonte.save(update_fields=CAMPOS_DO_AGENDADOR)
-    concluir_publicacao(fonte)
+    if pub is not None:
+        pub.concluir()  # só depois de gravada a conferência: se parar antes, o agendador desfaz e confere de novo
     return conf
 
 
@@ -314,7 +412,7 @@ def converter_planilha(fonte, copia, data_base):
     finally:
         ex.apagar_tmp(tmp)
     saida = saida or ""
-    if proc.returncode != 0 or "ERRO" in saida:
+    if proc.returncode != 0 or re.search(r"(?m)^\s*ERRO\b", saida):
         arq = _guardar_erro(saida + "\n--- erros ---\n" + (erros or ""))
         raise RuntimeError(f"a conversão falhou (código {proc.returncode}); detalhes em {arq}")
     tabelas = [{"tabela": m.group(2), "linhas": int(m.group(4).replace(".", ""))} for m in LINHA_OK.finditer(saida)
@@ -328,20 +426,19 @@ def converter_planilha(fonte, copia, data_base):
 
 
 def publicar_conversao(fonte, preparo):
-    """Leva para as bases que o motor lê tudo o que a conversão gerou, com a marca de publicação durante a cópia."""
+    """Leva para as bases que o motor lê tudo o que a conversão gerou (com a reserva para desfazer)."""
     sistema = SISTEMA_DO_TIPO[fonte.tipo]
     origem = preparo / "prontas" / sistema
-    destino = ex.pasta_gravavel(area() / "prontas" / sistema)
-    _iniciar_publicacao(fonte)
     ctrl = _ler_controle()
+    pub = fonte._publicacao = Publicacao(fonte)
     for arq in sorted(origem.rglob("*.parquet")):
         rel = arq.relative_to(origem).as_posix()
-        _copiar(arq, destino / rel)
         chave = f"{sistema}/{rel}"
+        pub.substituir(arq, chave)
         ctrl["convertidos"].add(chave)
         ctrl["espelhados"].pop(chave, None)
-    _gravar_controle(ctrl)
-    marcar_area_pronta()
+    _gravar_controle(pub, ctrl)
+    marcar_area_pronta(pub)
 
 
 def _guardar_erro(texto):
@@ -359,7 +456,8 @@ def _conferir_prontas(fonte, esperar_s):
     raiz, itens = listar_prontas(fonte)
     ant = fonte.assinatura or {}
     resumo = hashlib.sha256(json.dumps(itens).encode()).hexdigest()
-    if ant.get("lista") == resumo and ant.get("caminho") == str(raiz):
+    # com arquivos sumidos ainda a confirmar, confere mesmo sem mudança na lista
+    if ant.get("lista") == resumo and ant.get("caminho") == str(raiz) and not ant.get("faltando"):
         fonte.situacao, fonte.erro = Fonte.Situacao.SEM_MUDANCA, ""
         return _registrar(fonte, "sem_mudanca", raiz.name)
     if esperar_s:
@@ -372,64 +470,103 @@ def _conferir_prontas(fonte, esperar_s):
         if listar_prontas(fonte)[1] != itens:
             fonte.situacao, fonte.erro = Fonte.Situacao.AGUARDANDO, ""
             return _registrar(fonte, "aguardando", raiz.name, motivo="bases prontas mudando (conversão em andamento?)")
-    _iniciar_publicacao(fonte)
-    copiados, removidos = espelhar(fonte, raiz, itens)
-    fonte.assinatura = {"caminho": str(raiz), "lista": resumo, "arquivos": len(itens)}
+    copiados, removidos, faltando, mantidas = espelhar(fonte, raiz, itens, ant.get("faltando") or {})
+    fonte.assinatura = {"caminho": str(raiz), "lista": resumo, "arquivos": len(itens), "faltando": faltando}
+    extra = {"a_confirmar": len(faltando)} if faltando else {}
+    if mantidas:
+        extra["tabelas_mantidas"] = mantidas[:20]
     # sem assinatura anterior (primeira vez, ou conferência que parou no meio): conta como mudança, para o motor rodar
     if copiados or removidos or not ant.get("lista"):
         fonte.situacao, fonte.erro = Fonte.Situacao.ATUALIZADA, ""
         fonte.ultima_mudanca = timezone.now()
         fonte.aguardando_rodada = True
         return _registrar(fonte, "atualizada", raiz.name, arquivos=len(itens), copiados=len(copiados),
-                          removidos=len(removidos), tabelas=sorted({c.split("/")[0] for c in copiados + removidos})[:50])
+                          removidos=len(removidos), tabelas=sorted({c.split("/")[0] for c in copiados + removidos})[:50],
+                          **extra)
     fonte.situacao, fonte.erro = Fonte.Situacao.SEM_MUDANCA, ""
-    return _registrar(fonte, "sem_mudanca", raiz.name, motivo="arquivos já copiados")
+    return _registrar(fonte, "sem_mudanca", raiz.name, motivo="arquivos já copiados", **extra)
 
 
-def espelhar(fonte, raiz, itens):
-    """Deixa a área do sistema igual à pasta de origem: copia os .parquet novos ou alterados e arquiva os que saíram da
-    origem. O que a conversão do próprio JudHub gerou fica (vale o convertido agora). Devolve (copiados, removidos)."""
-    a = preparar_area()
+def espelhar(fonte, raiz, itens, faltando_antes=None):
+    """Deixa a área do sistema igual à pasta de origem: copia os .parquet novos ou alterados e retira os que saíram da
+    origem. O que a conversão do próprio JudHub gerou fica (vale o convertido agora). Proteções contra listagem parcial
+    (OneDrive sincronizando, pasta sendo movida): arquivo sumido só sai se continuar sumido depois de CONFIRMA_REMOCAO_S;
+    a última base de uma tabela nunca sai; e se sumir muita coisa de uma vez, é erro e nada muda.
+    Devolve (copiados, removidos, faltando a confirmar {chave: desde}, tabelas mantidas)."""
     sistema = SISTEMA_DO_TIPO[fonte.tipo]
-    destino = ex.pasta_gravavel(a / "prontas" / sistema)
+    destino = preparar_area() / "prontas" / sistema
     ctrl = _ler_controle()
-    copiados, removidos = [], []
-    presentes = set()
+    agora = time.time()
+    presentes = {f"{sistema}/{rel}" for rel, _, _ in itens}
+    na_area = sorted(f"{sistema}/{a.relative_to(destino).as_posix()}" for a in destino.rglob("*.parquet")) \
+        if destino.is_dir() else []
+    sumidos = [c for c in na_area if c not in presentes and c not in ctrl["convertidos"]]
+    faltando, confirmados = {}, []
+    for c in sumidos:
+        desde = float((faltando_antes or {}).get(c, agora))
+        if agora - desde >= CONFIRMA_REMOCAO_S:
+            confirmados.append(c)
+        else:
+            faltando[c] = desde
+    limite = max(LIMITE_REMOCAO_ARQ, int(len(na_area) * LIMITE_REMOCAO_FRACAO))
+    if len(confirmados) > limite:
+        raise RuntimeError(f"sumiram {len(confirmados)} bases da origem de uma vez (de {len(na_area)}); por segurança "
+                           "nada foi removido. Confira a pasta da fonte.")
+    # a última base de cada tabela fica, mesmo que tenha sumido da origem
+    por_tabela = {}
+    for c in na_area:
+        por_tabela.setdefault(c.rsplit("/", 1)[0], []).append(c)
+    remover, mantidas = [], []
+    for c in confirmados:
+        tab = c.rsplit("/", 1)[0]
+        resta = [x for x in por_tabela[tab] if x not in remover and x != c]
+        if resta:
+            remover.append(c)
+        else:
+            mantidas.append(tab)
+    copiar = []
     for rel, tam, mt in itens:
         chave = f"{sistema}/{rel}"
-        presentes.add(chave)
         if chave in ctrl["convertidos"]:
             continue
-        alvo = destino / rel
-        if alvo.is_file() and ctrl["espelhados"].get(chave) == [tam, mt]:
+        if (destino / rel).is_file() and ctrl["espelhados"].get(chave) == [tam, mt]:
             continue
-        _copiar(raiz / rel, alvo)  # copy2 guarda a data da origem
+        copiar.append((rel, tam, mt))
+    if not copiar and not remover:
+        return [], [], faltando, mantidas
+    pub = fonte._publicacao = Publicacao(fonte)
+    copiados, removidos = [], []
+    for rel, tam, mt in copiar:
+        chave = f"{sistema}/{rel}"
+        pub.substituir(raiz / rel, chave)
         ctrl["espelhados"][chave] = [tam, mt]
         copiados.append(rel)
-    if destino.is_dir():
-        for arq in sorted(destino.rglob("*.parquet")):
-            rel = arq.relative_to(destino).as_posix()
-            chave = f"{sistema}/{rel}"
-            if chave not in presentes and chave not in ctrl["convertidos"]:
-                _arquivar(arq, chave)
-                ctrl["espelhados"].pop(chave, None)
-                removidos.append(rel)
-    _gravar_controle(ctrl)
-    marcar_area_pronta()
-    return copiados, removidos
+    for chave in remover:
+        pub.retirar(chave)
+        ctrl["espelhados"].pop(chave, None)
+        removidos.append(chave.split("/", 1)[1])
+    _gravar_controle(pub, ctrl)
+    marcar_area_pronta(pub)
+    return copiados, removidos, faltando, mantidas
 
 
-def marcar_area_pronta():
+def marcar_area_pronta(pub):
     """O motor passa a ler a área das fontes só quando ela tem as bases de todos os sistemas que o motor usa."""
     pr = area() / "prontas"
-    faltam = [s for s in ("projuris", "pbl", "planilha_judicializacao", "deliberacao") if not any((pr / s).rglob("*.parquet"))]
-    marca = pr / "pronta.json"
+    faltam = [s for s in SISTEMAS_DO_MOTOR if not any((pr / s).rglob("*.parquet"))]
     if faltam:
-        if marca.exists():
-            marca.unlink()
+        if (pr / "pronta.json").exists():
+            pub.remover_marca("pronta.json")
         return False
-    _gravar_json(marca, {"desde": dt.datetime.now().isoformat(timespec="seconds")})
+    pub.gravar_json("pronta.json", {"desde": dt.datetime.now().isoformat(timespec="seconds")})
     return True
+
+
+def area_pronta():
+    """(pronta, sistemas que faltam) da área das fontes, para as telas e o agendador."""
+    pr = Path(settings.AREA_FONTES) / "prontas"
+    faltam = [s for s in SISTEMAS_DO_MOTOR if not any((pr / s).rglob("*.parquet"))] if pr.is_dir() else list(SISTEMAS_DO_MOTOR)
+    return (pr / "pronta.json").is_file() and not faltam, faltam
 
 
 # ---- depois da rodada do motor -------------------------------------------------------------------------------------------
@@ -462,10 +599,47 @@ def limpar_copias_antigas(agora=None):
             if v.is_dir() and dt.datetime.fromtimestamp(v.stat().st_mtime) < limite:
                 shutil.rmtree(ex.pasta_gravavel(v), ignore_errors=True)
                 apagadas += 1
+        tmp = Path(settings.PASTA_DADOS) / "tmp"
+        for t in sorted(tmp.glob("conversao_*")) if tmp.is_dir() else []:  # sobra de conversão interrompida
+            if t.is_dir() and dt.datetime.fromtimestamp(t.stat().st_mtime) < (agora or dt.datetime.now()) - dt.timedelta(days=1):
+                shutil.rmtree(ex.pasta_gravavel(t), ignore_errors=True)
+                apagadas += 1
         for e in sorted((raiz / "erros").glob("*.txt")) if (raiz / "erros").is_dir() else []:
             if dt.datetime.fromtimestamp(e.stat().st_mtime) < limite:
                 ex.pasta_gravavel(e).unlink(missing_ok=True)
                 apagadas += 1
+    return apagadas
+
+
+RODADAS_RECENTES, DIAS_RODADAS = 6, 14
+
+
+def limpar_rodadas_antigas(agora=None):
+    """Com o agendador, o motor pode rodar várias vezes por dia (cada rodada ~200 MB em dados\\motor). Ficam: as
+    RODADAS_RECENTES rodadas completas mais recentes e a última de cada dia dos últimos DIAS_RODADAS dias (o histórico do
+    acompanhamento fica no banco). Rodada incompleta só sai depois de 1 dia (pode estar rodando). Só em dados\\motor."""
+    from . import painel
+    agora = agora or dt.datetime.now()
+    raiz = Path(settings.PASTA_DADOS) / "motor"
+    if not raiz.is_dir():
+        return 0
+    pastas = sorted((p for p in raiz.iterdir() if p.is_dir() and painel.NOME_RODADA.fullmatch(p.name)),
+                    key=lambda p: p.name, reverse=True)
+    completas = [p for p in pastas if painel.rodada_completa(p)]
+    ficam = set(completas[:RODADAS_RECENTES])
+    dias = {}
+    for p in completas:  # do mais recente para o mais antigo: a primeira de cada dia é a última daquele dia
+        dias.setdefault(p.name[:10], p)
+    limite_dia = (agora - dt.timedelta(days=DIAS_RODADAS)).strftime("%Y-%m-%d")
+    ficam |= {p for d, p in dias.items() if d >= limite_dia}
+    apagadas = 0
+    for p in pastas:
+        if p in ficam:
+            continue
+        if p not in completas and dt.datetime.fromtimestamp(p.stat().st_mtime) > agora - dt.timedelta(days=1):
+            continue
+        shutil.rmtree(ex.pasta_gravavel(p), ignore_errors=True)
+        apagadas += 1
     return apagadas
 
 

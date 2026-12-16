@@ -59,6 +59,7 @@ def lista(request):
     return render(request, "motor/fontes.html", {
         "fontes": Fonte.objects.all(), "agora": agora, "agendador": agendador_vivo(), "rodando": atualizacao.ler_trava(),
         "conferencias": Conferencia.objects.exclude(resultado="sem_mudanca")[:30],
+        "area": fontes.area_pronta(), "publicando": fontes.publicacao_pendente(),
     })
 
 
@@ -76,12 +77,18 @@ def editar(request, pk=None):
         messages.success(request, f"{fonte.nome}: será conferida em até 1 minuto.")
         return redirect("motor:fontes")
     if request.method == "POST" and form.is_valid():
-        mudou_caminho = fonte is not None and (form.cleaned_data["caminho"] != antes["caminho"]
-                                               or form.cleaned_data["padrao"] != antes["padrao"])
+        # mudou de onde vem (caminho, padrão, tipo ou formato): confere do zero, já
+        mudou_origem = fonte is not None and any(str(form.cleaned_data[c]) != antes[c]
+                                                 for c in ("caminho", "padrao", "tipo", "formato"))
         f = form.save(commit=False)
-        if fonte is None or mudou_caminho:
+        campos = list(CAMPOS)
+        if fonte is None or mudou_origem:
             f.assinatura, f.proxima, f.situacao, f.erro = {}, timezone.now(), Fonte.Situacao.NOVA, ""
-        f.save()
+            campos += ["assinatura", "proxima", "situacao", "erro"]
+        if fonte is None:
+            f.save()
+        else:
+            f.save(update_fields=campos)  # não passa por cima do que o agendador grava (aguardando, assinatura...)
         registrar(request, RegistroAuditoria.Evento.FONTE, alvo=f"fonte {f.nome}",
                   acao="alterou fonte de dados" if fonte else "criou fonte de dados", antes=antes, depois=_situacao(f))
         messages.success(request, f"Fonte {f.nome} gravada.")
