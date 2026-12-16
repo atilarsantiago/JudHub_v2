@@ -19,8 +19,9 @@ ANDAMENTOS_POR_PASTA = 20
 
 # colunas que só aparecem para quem tem ver_dados_pessoais (as telas conferem pelo nome): nomes, dados de saúde e TODO
 # texto livre digitado nas bases (pendências, observações, eventos digitados, fase dos andamentos, outro desfecho), que pode
-# trazer nome da parte ou diagnóstico
-PESSOAIS = {"autor", "reu", "adverso_principal", "diagnostico", "medicamento_procedimento", "parte_adversa",
+# trazer nome da parte ou diagnóstico (o número e o juízo digitados no ProJuris às vezes trazem o nome da parte: a tela
+# mostra o número montado pelos dígitos)
+PESSOAIS = {"numero", "juizo_atual", "objeto", "esteira_a_tratar", "autor", "reu", "adverso_principal", "diagnostico", "medicamento_procedimento", "parte_adversa",
             "pend", "tipo_de_pendencia", "status_do_processo", "ultimo_evento", "proximo_evento", "fase", "jout",
             "motivo_encerramento", "motivoliminarencerrada", "motivobloqueioencerrado", "motivo_da_liberacao"}
 
@@ -265,14 +266,26 @@ def ficha(con, chave):
     if not idx:
         return None
     pro = _dicts(con.execute("SELECT * FROM processos WHERE chave = ? ORDER BY pasta", [chave]))
-    pastas = sorted({p["pasta"] for p in pro if p["pasta"]} |
-                    {r[0] for r in con.execute("SELECT DISTINCT pasta FROM motor_liminares WHERE cnj = ? AND pasta IS NOT NULL", [chave]).fetchall()})
+    do_projuris = {p["pasta"] for p in pro if p["pasta"]}
+    do_motor = {r[0] for r in con.execute("SELECT DISTINCT pasta FROM motor_liminares WHERE cnj = ? AND pasta IS NOT NULL",
+                                          [chave]).fetchall()}
+    # pasta do painel que o ProJuris liga a OUTRO número: vale o ProJuris, e os andamentos/garantias dela ficam de fora
+    outras = sorted(m for m in do_motor - do_projuris if con.execute(
+        "SELECT count(*) FROM processos WHERE pasta = ? AND chave <> ?", [m, chave]).fetchone()[0])
+    pastas = sorted((do_projuris | do_motor) - set(outras))
+    avisos = []
+    if outras:
+        avisos.append("O painel liga a este número a(s) pasta(s) " + ", ".join(outras) + ", que no ProJuris são de outro "
+                      "número; andamentos e garantias dessas pastas não aparecem aqui.")
+    if do_motor and not pro:
+        avisos.append("Número não encontrado no ProJuris: a ficha mostra só o que está no painel e nas outras fontes.")
     pbl = _dicts(con.execute("SELECT * FROM pbl_processos WHERE chave = ?", [chave])) if _tem(con, "pbl_processos") else []
     ids = [p["id"] for p in pbl]
     r = {
         "indice": idx[0],
         "processos": pro,
         "pastas": pastas,
+        "avisos": avisos,
         "motor": _dicts(con.execute("SELECT * FROM motor_liminares WHERE cnj = ? ORDER BY pasta, liminar_n", [chave])),
         "motor_meta": _dicts(con.execute("SELECT * FROM motor_meta"))[0],
         "andamentos": _por_pasta(con, "andamentos", pastas, "pasta, quando DESC"),

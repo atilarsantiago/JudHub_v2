@@ -19,6 +19,7 @@ from pathlib import Path
 from django.conf import settings
 
 ESPERA_INICIO_S = 120  # trava sem processo ainda (a tela acabou de criar): vale por até 2 minutos
+ILEGIVEL_S = 30
 VALIDADE_S = 3 * 60 * 60  # nenhuma rodada passa de 3 horas (o motor é interrompido em 30 minutos por versão)
 
 
@@ -73,6 +74,8 @@ def ler_trava():
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
+        if idade > ILEGIVEL_S:  # vazia ou corrompida há mais de meio minuto: ninguém está gravando, é sobra
+            return None
         return {"usuario": "?", "desde": "", "ilegivel": True}  # sendo gravada agora: conta como em vigor
     return None if _abandonada(t, idade) else t
 
@@ -94,12 +97,15 @@ def _limpar_abandonada():
     try:
         try:
             idade = time.time() - a.stat().st_mtime
-            t = json.loads(a.read_text(encoding="utf-8"))
+        except OSError:
+            return
+        try:
+            abandonada = _abandonada(json.loads(a.read_text(encoding="utf-8")), idade)
         except FileNotFoundError:
             return
         except (OSError, ValueError):
-            return
-        if _abandonada(t, idade):
+            abandonada = idade > ILEGIVEL_S
+        if abandonada:
             try:
                 a.unlink()
             except OSError:

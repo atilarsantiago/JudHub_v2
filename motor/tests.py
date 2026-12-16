@@ -526,19 +526,19 @@ class BuscaRealTest(TestCase):
         html = r.content.decode("utf-8")
         for secao in ("ProJuris", "Liminares no painel", "Bloqueios e garantias", "Últimos andamentos", "PBL", "Planilha"):
             self.assertIn(secao, html)
-        self.assertIn(self.autor, html)
+        self.assertTrue(self.autor in html, "o nome do autor não aparece para quem pode ver")
         self.assertTrue(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.FICHA, usuario_nome="r_analista").exists())
         so_busca = _usuario("r_so_busca", None)
         so_busca.user_permissions.add(Permission.objects.get(codename="buscar_processos"))
         self.client.force_login(so_busca)
         html = self.client.get(reverse("motor:ficha", args=[self.chave])).content.decode("utf-8")
-        self.assertNotIn(self.autor, html)
+        self.assertFalse(self.autor in html, "o nome do autor aparece para quem não pode ver")  # sem imprimir o nome
         from motor import busca_views as bv
         rotulos = {rot for spec in (bv.PROCESSO, bv.MOTOR, bv.ANDAMENTOS, bv.GARANTIAS, bv.LIBERACOES, bv.PBL_LIM, bv.PBL_BLQ,
                                     bv.PBL_PROC, bv.PLANILHA, bv.ACERVO) for k, rot, _ in spec if k in consulta.PESSOAIS}
         for rot in rotulos:  # nenhum campo de nome, saúde ou texto livre aparece
-            self.assertNotIn(f"<dt>{rot}</dt>", html, rot)
-            self.assertNotIn(f"<th>{rot}</th>", html, rot)
+            self.assertFalse(f"<dt>{rot}</dt>" in html, rot)
+            self.assertFalse(f"<th>{rot}</th>" in html, rot)
         self.assertIn("não mostra nomes", html)
 
 
@@ -571,6 +571,17 @@ class AtualizacaoTest(TestCase):
         cod = atualizacao.assumir("c")
         self.assertEqual(atualizacao.ler_trava()["pid"], os.getpid())
         atualizacao.soltar(cod)
+
+    def test_trava_corrompida_antiga_nao_prende(self):
+        import time as _time
+        a = atualizacao.arq_trava()
+        a.parent.mkdir(parents=True, exist_ok=True)
+        a.write_text("", encoding="utf-8")  # o processo morreu entre criar e gravar
+        self.assertIsNotNone(atualizacao.ler_trava())  # recém-criada: ainda pode estar sendo gravada
+        velho = _time.time() - atualizacao.ILEGIVEL_S - 5
+        os.utime(a, (velho, velho))
+        self.assertIsNone(atualizacao.ler_trava())
+        atualizacao.soltar(atualizacao.assumir("c"))
 
     def test_trava_velha_vale_como_abandonada(self):
         """Número de processo reaproveitado pelo Windows: a trava mais velha que a validade não prende para sempre."""

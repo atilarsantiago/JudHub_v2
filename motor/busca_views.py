@@ -46,7 +46,8 @@ def busca(request):
 
 def _linha_resultado(r):
     fontes = [n for n, k in (("ProJuris", "projuris"), ("PBL", "pbl"), ("planilha", "planilha"), ("painel", "motor")) if r[k]]
-    return {"chave": r["chave"], "numero": r["numero"] or _mascara(r["chave"]), "pastas": r["pastas"] or "", "fontes": ", ".join(fontes)}
+    # número montado pelos dígitos, nunca o texto digitado no ProJuris (às vezes traz o nome da parte)
+    return {"chave": r["chave"], "numero": _mascara(r["chave"]), "pastas": r["pastas"] or "", "fontes": ", ".join(fontes)}
 
 
 def _mascara(chave):
@@ -80,14 +81,21 @@ def _fmt(v, tipo=""):
     return str(v)
 
 
+def _valor(lin, k, tipo, pessoais):
+    v = _fmt(lin.get(k), tipo)
+    if not pessoais and k == "uf" and len(v) > 2:  # estado digitado como texto livre na planilha
+        return ""
+    return v
+
+
 def _tabela(titulo, linhas, colunas, pessoais, vazio="Nada encontrado nesta fonte."):
     cols = [(k, rot, tipo) for k, rot, tipo in colunas if pessoais or k not in consulta.PESSOAIS]
     return {"titulo": titulo, "colunas": [c[1] for c in cols], "vazio": vazio,
-            "linhas": [[_fmt(lin.get(k), tipo) for k, _, tipo in cols] for lin in linhas]}
+            "linhas": [[_valor(lin, k, tipo, pessoais) for k, _, tipo in cols] for lin in linhas]}
 
 
 def _campos(lin, colunas, pessoais):
-    return [(rot, _fmt(lin.get(k), tipo)) for k, rot, tipo in colunas if pessoais or k not in consulta.PESSOAIS]
+    return [(rot, _valor(lin, k, tipo, pessoais)) for k, rot, tipo in colunas if pessoais or k not in consulta.PESSOAIS]
 
 
 PROCESSO = [("numero", "Número", ""), ("pasta", "Pasta", ""), ("natureza", "Natureza", ""), ("status", "Posição", ""),
@@ -136,7 +144,7 @@ PBL_PROC = [("pasta", "Pasta no ProJuris", ""), ("uf", "Estado", ""), ("statusin
             ("parte_adversa", "Parte adversa", "")]
 PLANILHA = [("aba", "Aba", ""), ("data_do_input", "Entrada", "data"), ("bloq_ou_liminar", "Liminar ou bloqueio", ""),
             ("data_da_liminar", "Data da liminar", "data"), ("tipo_de_classificacao", "Classificação", ""), ("uf", "Estado", ""),
-            ("objeto", "Objeto", ""), ("esteira_a_tratar", "Esteira", ""), ("setor_area_responsavel", "Setor", ""),
+            ("objeto", "Objeto (texto da planilha)", ""), ("esteira_a_tratar", "Esteira (texto da planilha)", ""), ("setor_area_responsavel", "Setor", ""),
             ("tipo_de_pendencia", "Pendência", ""), ("status_do_processo", "Status do processo (planilha)", ""), ("data_fatal", "Data fatal", "data"),
             ("data_da_conclusao_envio_para_jc", "Conclusão", "data"), ("valor_do_bloqueio", "Valor do bloqueio", "reais"),
             ("parte_adversa", "Parte adversa", "")]
@@ -150,7 +158,7 @@ NOMES_FONTES = {"projuris/processos": "ProJuris (processos)", "projuris/andament
 @never_cache
 @permission_required("contas.buscar_processos", raise_exception=True)
 def ficha(request, chave):
-    if not re.fullmatch(r"\d{3,25}", chave):
+    if not re.fullmatch(r"\d{1,80}", chave):
         raise Http404
     pasta = _rodada()
     if pasta is None:
@@ -170,7 +178,7 @@ def ficha(request, chave):
     if plan:
         datas["planilha (abas de casos)"] = br(max(plan))
     ctx = {
-        "numero": f["indice"]["numero"] or _mascara(chave), "chave": chave, "pastas": ", ".join(f["pastas"]),
+        "numero": _mascara(chave), "avisos": f["avisos"], "chave": chave, "pastas": ", ".join(f["pastas"]),
         "pessoais": pes,
         "processos": [_campos(p, PROCESSO, pes) for p in f["processos"]],
         "motor": [_campos(m, MOTOR, pes) for m in f["motor"]],
