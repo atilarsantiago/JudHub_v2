@@ -28,17 +28,28 @@ def pasta_bases():
     return Path(settings.PASTA_BASES_CONSOLIDADAS)
 
 
+def prontas_da_consolidacao():
+    return pasta_bases() / "prontas"
+
+
 def pasta_prontas():
-    p = pasta_bases() / "prontas"
+    """Bases prontas que o motor lê: as da área das fontes (C:\\JudHub\\dados\\consolidacao\\prontas), quando o
+    agendador já as montou (marca 'pronta.json'); senão, as da consolidação."""
+    area = Path(settings.AREA_FONTES) / "prontas"
+    if (area / "publicando.json").exists():
+        # o agendador está copiando bases para a área (ou parou no meio e vai conferir de novo): conjunto incompleto
+        raise CommandError("As bases do JudHub estão sendo atualizadas pelo agendador (ou a última atualização parou no "
+                           "meio e será refeita em até 1 minuto). A rodada fica para quando terminar.")
+    p = area if (area / "pronta.json").is_file() else prontas_da_consolidacao()
     if not p.is_dir():
         raise CommandError(f"Pasta das bases prontas não encontrada: {p}")
     return p
 
 
-def retrato_das_bases(historico=None):
+def retrato_das_bases(historico=None, prontas=None):
     """Nome, tamanho e data de cada arquivo das bases prontas (e do histórico do painel de auditoria): se mudar no meio de
     uma rodada, a rodada falha."""
-    raiz = pasta_prontas()
+    raiz = Path(prontas) if prontas else pasta_prontas()
     r = sorted((str(p.relative_to(raiz)), p.stat().st_size, p.stat().st_mtime_ns) for p in raiz.rglob("*.parquet"))
     if historico is not None:
         h = Path(historico)
@@ -89,7 +100,7 @@ def criar_tmp(nome):
     return tmp
 
 
-def rodar(script, saida_json, historico, tmp, externo=False):
+def rodar(script, saida_json, historico, tmp, externo=False, prontas=None):
     """Roda um gerencial_dados.py; devolve (resumo impresso pelo motor, segundos). Levanta CommandError se falhar.
     Roda SEMPRE pelo invólucro determinista.py (1 núcleo do DuckDB, ordem fixa): o mesmo modo do teste de ouro, no
     dia a dia e no teste. Não há opção para rodar de outro jeito: consistência dos números vem antes da velocidade.
@@ -102,7 +113,7 @@ def rodar(script, saida_json, historico, tmp, externo=False):
     amb = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE")) and k.upper() not in VARIAVEIS_DO_MOTOR}
     amb.update({
-        "JUDHUB_MOTOR_PRONTAS": str(pasta_prontas()),
+        "JUDHUB_MOTOR_PRONTAS": str(prontas or pasta_prontas()),
         "JUDHUB_MOTOR_TMP": str(tmp / "duckdb"),
         # o script original usa ~/conv_tmp: a "casa" aponta para a pasta temporária do JudHub
         "USERPROFILE": str(tmp / "home"),

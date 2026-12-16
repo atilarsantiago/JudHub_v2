@@ -29,6 +29,7 @@ class RegistroAuditoria(models.Model):
         CARGA = "carga", "Carga de base"
         RODADA_MOTOR = "rodada_motor", "Rodada do motor"
         USUARIO_PERFIL = "usuario_perfil", "Mudança de usuário ou perfil"
+        FONTE = "fonte", "Mudança de fonte de dados"
 
     quando = models.DateTimeField(auto_now_add=True, db_index=True)
     usuario = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

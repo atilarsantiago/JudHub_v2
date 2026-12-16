@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import busca_views, views
+from . import busca_views, fontes_views, views
 
 app_name = "motor"
 
@@ -11,4 +11,7 @@ urlpatterns = [
     path("atualizar/", views.atualizar, name="atualizar"),
     path("busca/", busca_views.busca, name="busca"),
     path("ficha/<str:chave>/", busca_views.ficha, name="ficha"),
+    path("fontes/", fontes_views.lista, name="fontes"),
+    path("fontes/nova/", fontes_views.editar, name="fonte_nova"),
+    path("fontes/<int:pk>/", fontes_views.editar, name="fonte"),
 ]

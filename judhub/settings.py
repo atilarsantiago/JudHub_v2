@@ -58,6 +58,9 @@ CSRF_TRUSTED_ORIGINS = [o.strip() for o in env("JUDHUB_ORIGENS_CONFIAVEIS", "").
 # Pastas de dados: sempre FORA da pasta do código
 PASTA_DADOS = Path(env("JUDHUB_PASTA_DADOS", r"C:\JudHub\dados"))
 PASTA_BASES_CONSOLIDADAS = Path(env("JUDHUB_PASTA_BASES", r"C:\00_DADOS_JUDICIALIZACAO"))
+# área de trabalho das fontes (cópias das bases e conversão): C:\JudHub\dados\consolidacao. Quando já tem bases prontas
+# (o agendador copiou e converteu as fontes), o motor lê dali; senão, das bases prontas da consolidação.
+AREA_FONTES = PASTA_DADOS / "consolidacao"
 # histórico do painel de auditoria (arquivo historico.csv.gz ou a pasta dele; usa o mais recente da pasta)
 HISTORICO_PAINEL = Path(env("JUDHUB_HISTORICO_PAINEL", "") or Path.home() / "Downloads" / "Painel Judicializacao")
 

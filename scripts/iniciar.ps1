@@ -18,5 +18,20 @@ if ((Test-Path $pg) -and (Test-Path "$pgdata\PG_VERSION")) {
         if ($ini.ExitCode -ne 0) { Write-Host "Falhou: não consegui ligar o PostgreSQL. Veja $raiz\dados\postgres_registro.txt"; exit 1 }
     }
 }
+# Atualização automática: o agendador confere as fontes de dados e roda o motor quando algo muda. Roda à parte (continua
+# mesmo sem navegador); se já houver um nesta máquina, o novo sai sozinho. Registro em dados\motor\agendador_registro.txt
+$regAg = Join-Path $raiz "dados\motor\agendador_registro.txt"
+New-Item -ItemType Directory -Force (Split-Path $regAg) | Out-Null
+$agVivo = $false
+try { $ag = Get-Content (Join-Path $raiz "dados\motor\agendador.json") -Raw -ErrorAction Stop | ConvertFrom-Json
+      # mesmo número de processo E mesma hora de início: depois de reiniciar, o Windows reaproveita números
+      $p = Get-Process -Id $ag.pid -ErrorAction Stop
+      $inicio = ([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds() / 1000.0
+      if ($ag.criado -and [Math]::Abs($inicio - [double]$ag.criado) -le 2) { $agVivo = $true } } catch { }
+if (-not $agVivo) {
+    Start-Process -FilePath "$app\.venv\Scripts\python.exe" -WindowStyle Hidden -WorkingDirectory $app `
+        -ArgumentList @("`"$app\manage.py`"", "agendador") -RedirectStandardOutput $regAg -RedirectStandardError "$regAg.erros"
+    Write-Host "Atualização automática ligada."
+} else { Write-Host "Atualização automática já estava ligada." }
 Write-Host "JudHub em http://127.0.0.1:8000  (Ctrl+C para fechar)"
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" runserver 127.0.0.1:8000 --insecure  # --insecure: serve o visual da administração nesta máquina
