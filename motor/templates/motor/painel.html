@@ -16,7 +16,7 @@
   {% if rodada and perms.contas.exportar %}<a class="botao" href="{% url 'motor:painel_baixar' %}?rodada={{ rodada|urlencode }}">Baixar HTML</a>{% endif %}
 </div>
 {% if rodada %}
-<iframe src="{% url 'motor:painel_conteudo' %}?rodada={{ rodada|urlencode }}" title="Painel gerencial" style="width:100%;height:calc(100vh - 170px);min-height:600px;border:0;border-top:1px solid var(--linha);background:#fff"></iframe>
+<iframe sandbox="allow-scripts allow-downloads allow-popups" src="{% url 'motor:painel_conteudo' %}?rodada={{ rodada|urlencode }}" title="Painel gerencial" style="width:100%;height:calc(100vh - 170px);min-height:600px;border:0;border-top:1px solid var(--linha);background:#fff"></iframe>
 {% else %}
 <div class="cartao" style="margin:0 20px"><p class="aviso">Ainda não há rodada do motor pronta. Quem tem o perfil de carga atualiza os dados na página inicial.</p></div>
 {% endif %}

@@ -37,11 +37,11 @@ class Command(BaseCommand):
             pasta = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "motor" / f"{ex.carimbo()}_{os.getpid()}")
             saida = pasta / "dados.json"
             tmp = ex.criar_tmp("motor")
-            bases_antes = ex.retrato_das_bases()
+            bases_antes = ex.retrato_das_bases(hist)
             resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp)
             # versão externa (sem casos identificados), em seguida e não ao mesmo tempo: a máquina tem pouca memória livre
             _, seg_ext = ex.rodar(ex.SCRIPT_APP, pasta / "dados_externo.json", hist, tmp, externo=True)
-            if ex.retrato_das_bases() != bases_antes:  # interna e externa têm que sair das mesmas bases
+            if ex.retrato_das_bases(hist) != bases_antes:  # interna e externa têm que sair das mesmas bases
                 raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             segundos = round(seg_int + seg_ext, 1)
             dados = json.loads(saida.read_text(encoding="utf-8"))

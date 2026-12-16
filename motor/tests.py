@@ -183,15 +183,20 @@ def _dados_do_html(html):
     return _json.loads(_gzip.decompress(_b64.b64decode(m.group(1))))
 
 
+# HTML fixo que passa na conferência da versão externa (sem scripts nem dados; data e totais desenhados)
+_EXTERNA_FIXA = ('<!DOCTYPE html><html><body><p>versao externa so com totais. Situação em 15/12/2026</p>'
+                 '<section id="s1">' + "<b>R$ 1</b>" * 10 + '</section><section id="s6"></section></body></html>')
+
+
 def _rodada_de_teste(raiz, nome="2026-12-16_090000_1", completa=True):
     pasta = Path(raiz) / "motor" / nome
     pasta.mkdir(parents=True)
     (pasta / "dados.json").write_text(_json.dumps({"meta": {"versao": "interna"}, "EXT": False}), encoding="utf-8")
     (pasta / painel.ARQ_INTERNO).write_text(painel.montar_html(b'{"meta": {"versao": "interna"}}', externo=False), encoding="utf-8")
     # versão externa só com totais: aqui um HTML fixo sem scripts (a geração de verdade precisa de navegador; veja EstaticoTest)
-    (pasta / painel.ARQ_EXTERNO).write_text("<!DOCTYPE html><html><body><p>versao externa so com totais</p></body></html>",
-                                            encoding="utf-8")
+    (pasta / painel.ARQ_EXTERNO).write_text(_EXTERNA_FIXA, encoding="utf-8")
     (pasta / painel.ARQ_EXTERNO_INTERATIVO).write_text(painel.montar_html(b'{"x": 1}', externo=True), encoding="utf-8")
+    (pasta / painel.MARCA).write_text(_json.dumps({"versao_montagem": painel.VERSAO_MONTAGEM}), encoding="utf-8")
     if completa:
         (pasta / "resumo.json").write_text(_json.dumps({"resumo_do_motor": {"gerado": "16/12/2026 09:00", "bases": {
             "projuris/andamentos": "2026-12-15", "pbl/liminares": "2026-12-11", "planilha": "2026-12-15"}}}), encoding="utf-8")
@@ -322,8 +327,23 @@ class PainelTelaTest(TestCase):
             self._entrar(perfil)
             for nome in ("painel_conteudo", "painel_baixar"):
                 html, _ = self._conteudo(reverse(f"motor:{nome}") + "?rodada=" + self.pasta.name)
-                self.assertNotIn('"x": 1', html)
-                self.assertNotIn('{"x"', html)
+                if perfil == GESTAO:
+                    self.assertNotIn('id="dados"', html)
+                else:
+                    self.assertEqual(_dados_do_html(html)["meta"]["versao"], "interna")
+
+    def test_externa_ruim_nao_e_servida(self):
+        """Se o arquivo da versão externa tiver dados ou scripts (ou sair sem os totais), a Gestão não o recebe."""
+        self._entrar(GESTAO)
+        for ruim in (painel.montar_html(b'{"x": 1}', externo=True), "<html><body>Situação em .</body></html>"):
+            (self.pasta / painel.ARQ_EXTERNO).write_text(ruim, encoding="utf-8")
+            for nome in ("painel_conteudo", "painel_baixar"):
+                self.assertEqual(self.client.get(reverse(f"motor:{nome}")).status_code, 403, nome)
+        self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.EXPORTACAO).exists())
+
+    def test_rodada_sem_marca_da_montagem_nao_conta(self):
+        (self.pasta / painel.MARCA).unlink()
+        self.assertIsNone(painel.ultima_rodada())
 
     def test_rodada_pedida_invalida_cai_na_ultima(self):
         self._entrar(ANALISTA)
@@ -354,4 +374,5 @@ class EstaticoTest(TestCase):
             self.assertNotIn("<script", html)
             self.assertNotIn('id="dados"', html)
             self.assertIn("Versão para leitura externa, só com totais", html)
+            self.assertIsNone(painel.problema_da_externa(html))  # data e totais desenhados
             self.assertIsNone(re.search(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}", html))  # nenhum número de processo

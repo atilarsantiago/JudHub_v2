@@ -93,3 +93,12 @@ Igual ao `gerencial.py` original, sem mudar o modelo:
 O `rodar_motor` grava as duas versões a cada rodada (interna e externa, uma depois da outra) e falha se as bases prontas mudarem
 no meio. Quem tem a permissão de ver dados pessoais (Administrador e Analista) vê a interna; Gestão vê a externa só com totais. O botão "Baixar HTML" entrega o mesmo arquivo da versão
 que a pessoa vê e fica no registro de auditoria como exportação.
+
+Travas da versão externa na hora de servir: o arquivo é conferido a cada pedido (sem scripts, sem dados embutidos, com a data da
+situação e os totais desenhados); se falhar, a Gestão recebe "acesso negado" e não o arquivo. Uma rodada só conta se tiver a
+marca `montagem.json` desta montagem. O navegador sem tela grava seus temporários em `C:\JudHub\dados\tmp`. O quadro do painel
+roda isolado (`sandbox`), sem acesso à sessão do JudHub.
+
+Limite conhecido: quem vê a versão interna (Administrador e Analista) recebe o HTML completo, com o botão de Excel de casos do
+próprio painel. Salvar a página ou baixar o Excel por dentro do painel não passa pelo registro de auditoria; só o botão "Baixar
+HTML" do JudHub registra. Hoje esses perfis têm também as permissões de exportar, então ninguém ganha acesso a mais.

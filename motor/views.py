@@ -1,5 +1,6 @@
 """Telas do motor: Painel gerencial (versão interna ou externa, conforme o perfil) e download do HTML."""
 from django.contrib.auth.decorators import permission_required
+from django.core.exceptions import PermissionDenied
 from django.http import FileResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -16,7 +17,11 @@ def _versao(user):
 
 
 def _arquivo(pasta, versao):
-    return pasta / (painel.ARQ_INTERNO if versao == "interna" else painel.ARQ_EXTERNO)
+    """Arquivo da versão; a externa é conferida na hora de servir (nunca vai com scripts ou dados por caso)."""
+    arq = pasta / (painel.ARQ_INTERNO if versao == "interna" else painel.ARQ_EXTERNO)
+    if versao == "externa" and painel.problema_da_externa(arq.read_text(encoding="utf-8")):
+        raise PermissionDenied("A versão externa desta rodada não passou na conferência. Peça uma nova atualização dos dados.")
+    return arq
 
 
 @never_cache

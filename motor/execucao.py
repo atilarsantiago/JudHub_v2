@@ -34,10 +34,15 @@ def pasta_prontas():
     return p
 
 
-def retrato_das_bases():
-    """Nome, tamanho e data de cada arquivo das bases prontas: se mudar no meio de uma rodada, a rodada falha."""
+def retrato_das_bases(historico=None):
+    """Nome, tamanho e data de cada arquivo das bases prontas (e do histórico do painel de auditoria): se mudar no meio de
+    uma rodada, a rodada falha."""
     raiz = pasta_prontas()
-    return sorted((str(p.relative_to(raiz)), p.stat().st_size, p.stat().st_mtime_ns) for p in raiz.rglob("*.parquet"))
+    r = sorted((str(p.relative_to(raiz)), p.stat().st_size, p.stat().st_mtime_ns) for p in raiz.rglob("*.parquet"))
+    if historico is not None:
+        h = Path(historico)
+        r.append(("historico", h.stat().st_size, h.stat().st_mtime_ns))
+    return r
 
 
 def script_original():

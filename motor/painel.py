@@ -30,6 +30,8 @@ XLSX = AQUI / "static" / "motor" / "gerencial_xlsx.js"
 ESTATICO = AQUI / "externo_estatico.py"
 ARQ_INTERNO, ARQ_EXTERNO = "painel_interno.html", "painel_externo.html"
 ARQ_EXTERNO_INTERATIVO = "externo_interativo.html"  # tem linhas por caso: nunca é servido
+MARCA = "montagem.json"  # versão da montagem: rodadas montadas antes da versão só com totais não são servidas
+VERSAO_MONTAGEM = 2
 # o painel não cita pasta local nem rotina (regra do original, pedido de 13/12/2026)
 PROIBIDOS = ["00_DADOS", "brutas", "atualizar.py", "gerencial.py", "Downloads", "C:\\", "Users", "OneDrive", "disco C"]
 
@@ -64,6 +66,7 @@ def gravar_paineis(pasta: Path, tmp: Path) -> None:
     interativo = pasta / ARQ_EXTERNO_INTERATIVO
     _gravar(interativo, montar_html((pasta / "dados_externo.json").read_bytes(), externo=True))
     gerar_estatico(interativo, pasta / ARQ_EXTERNO, tmp)
+    (pasta / MARCA).write_text(json.dumps({"versao_montagem": VERSAO_MONTAGEM}), encoding="utf-8")
 
 
 def _gravar(arq: Path, texto: str) -> None:
@@ -78,20 +81,39 @@ def gerar_estatico(interativo: Path, saida: Path, tmp: Path) -> None:
     # o original abre 'file://' + ENTRADA: no Windows a entrada vai como /C:/... para formar file:///C:/...
     entrada = "/" + interativo.resolve().as_posix().lstrip("/")
     amb = {k: v for k, v in os.environ.items() if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE"))}
-    amb.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"})
+    # temporários do navegador (perfil do Chromium) dentro de C:\JudHub\dados\tmp
+    amb.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "TEMP": str(tmp), "TMP": str(tmp), "TMPDIR": str(tmp)})
     r = subprocess.run([sys.executable, "-B", str(ESTATICO), entrada, str(parcial)], cwd=tmp, env=amb, capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=10 * 60)
     if r.returncode != 0 or not parcial.is_file():
         raise PainelInvalido(f"a versão externa só com totais não foi gerada (código {r.returncode})")
     html = parcial.read_text(encoding="utf-8")
-    if "<script" in html or 'id="dados"' in html:  # mesma trava do original: nada de scripts nem dados embutidos
+    problema = problema_da_externa(html)
+    if problema:
         parcial.unlink()
-        raise PainelInvalido("a versão externa ainda tem scripts ou dados embutidos")
+        raise PainelInvalido(problema)
     os.replace(parcial, saida)
 
 
+def problema_da_externa(html: str):
+    """None se o HTML é uma versão externa só com totais desenhada por inteiro; senão, o problema (texto)."""
+    if "<script" in html or 'id="dados"' in html:  # mesma trava do original: nada de scripts nem dados embutidos
+        return "a versão externa tem scripts ou dados embutidos"
+    # o original fotografa a página depois de 4 s: se os dados ainda não tinham sido desenhados, a data e os totais saem vazios
+    if not re.search(r"Situação em \d{2}/\d{2}/\d{4}", html):
+        return "a versão externa saiu sem a data da situação (página fotografada antes de carregar)"
+    if len(re.findall(r"R\$ \d", html)) < 10 or 'id="s1"' not in html or 'id="s6"' not in html:
+        return "a versão externa saiu sem os totais (página fotografada antes de carregar)"
+    return None
+
+
 def rodada_completa(pasta: Path) -> bool:
-    return all((pasta / n).is_file() for n in ("resumo.json", ARQ_INTERNO, ARQ_EXTERNO))
+    if not all((pasta / n).is_file() for n in ("resumo.json", ARQ_INTERNO, ARQ_EXTERNO, MARCA)):
+        return False
+    try:
+        return json.loads((pasta / MARCA).read_text(encoding="utf-8")).get("versao_montagem") == VERSAO_MONTAGEM
+    except (OSError, ValueError):
+        return False
 
 
 NOME_RODADA = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_\d+")
