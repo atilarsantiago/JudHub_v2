@@ -45,7 +45,9 @@ if (-not (Test-Path "$pg\bin\pg_ctl.exe")) {
         $Zip = Join-Path $tmp "postgresql-$VERSAO-windows-x64-binaries.zip"
         if (-not (Test-Path $Zip)) {
             Write-Host "Baixando o PostgreSQL $VERSAO (cerca de 370 MB) do site oficial..."
-            & curl.exe -sSfL -o $Zip "https://get.enterprisedb.com/postgresql/postgresql-$VERSAO-windows-x64-binaries.zip"; Confere "baixar o PostgreSQL"
+            # baixa em .parcial e só renomeia no fim: download interrompido não fica parecendo pacote pronto
+            & curl.exe -sSfL -o "$Zip.parcial" "https://get.enterprisedb.com/postgresql/postgresql-$VERSAO-windows-x64-binaries.zip"; Confere "baixar o PostgreSQL"
+            Move-Item -Force "$Zip.parcial" $Zip
         }
     }
     Write-Host "Descompactando..."
@@ -102,7 +104,8 @@ try {
         # log_min_error_statement=panic: se o comando falhar, ele (com a senha) não vai para o registro do PostgreSQL
         "SET log_min_error_statement = panic; CREATE ROLE judhub LOGIN PASSWORD '$senha';" | & "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -q -v ON_ERROR_STOP=1 | Out-Null
         Confere "criar o usuário judhub"
-        $valores = @{ "JUDHUB_BANCO" = "postgres"; "JUDHUB_BANCO_NOME" = "judhub"; "JUDHUB_BANCO_USUARIO" = "judhub";
+        # JUDHUB_BANCO só passa para postgres no fim, depois que os dados do banco provisório chegarem
+        $valores = @{ "JUDHUB_BANCO_NOME" = "judhub"; "JUDHUB_BANCO_USUARIO" = "judhub";
                       "JUDHUB_BANCO_SENHA" = $senha; "JUDHUB_BANCO_ENDERECO" = "127.0.0.1"; "JUDHUB_BANCO_PORTA" = "5432" }
         $novas = @(); $feitas = @{}
         foreach ($l in $linhas) {
@@ -114,10 +117,6 @@ try {
         Set-Content -Path $parcial -Value $novas -Encoding UTF8
         Move-Item -Force $parcial $config
         Write-Host "Usuário judhub criado; senha gravada só no arquivo de configuração em $dados."
-    } else {
-        # garante que a aplicação usa o PostgreSQL
-        $novas = $linhas | ForEach-Object { if ($_ -match '^JUDHUB_BANCO=') { "JUDHUB_BANCO=postgres" } else { $_ } }
-        Set-Content -Path "$config.parcial" -Value $novas -Encoding UTF8; Move-Item -Force "$config.parcial" $config
     }
     $temBanco = "$(& "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'judhub'")".Trim()
     Confere "consultar o PostgreSQL"
@@ -132,22 +131,42 @@ try {
 $sqlite = Join-Path $dados "judhub.sqlite3"
 $copia = Join-Path $segredos "migracao_sqlite.json"  # tem as senhas (codificadas) dos usuários: fica só na pasta protegida
 if (Test-Path $sqlite) {
-    $env:PYTHONUTF8 = "1"; $env:JUDHUB_BANCO = "sqlite"
-    try { & $py "$app\manage.py" dumpdata auth.user auditoria --natural-foreign --natural-primary -o $copia; Confere "copiar os dados do banco provisório (feche a aplicação e rode de novo)" }
-    finally { Remove-Item Env:\JUDHUB_BANCO -ErrorAction SilentlyContinue }
+    if (Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue) {
+        Falha "a aplicação está aberta (porta 8000). Feche a janela do iniciar.ps1 e rode de novo"
+    }
+    $tabelas = & $py -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute(""SELECT count(*) FROM sqlite_master WHERE name='auth_user'"").fetchone()[0])" $sqlite
+    if ("$tabelas".Trim() -eq "1") {
+        $env:PYTHONUTF8 = "1"; $env:JUDHUB_BANCO = "sqlite"
+        try {
+            & $py "$app\manage.py" dumpdata auth.user auditoria --natural-foreign --natural-primary -o "$copia.parcial"
+            Confere "copiar os dados do banco provisório"
+            Move-Item -Force "$copia.parcial" $copia
+        } finally { Remove-Item Env:\JUDHUB_BANCO -ErrorAction SilentlyContinue; Remove-Item -Force "$copia.parcial" -ErrorAction SilentlyContinue }
+    } else { Write-Host "O banco provisório está vazio (sem tabelas): nada a passar." }
     $arquivo = Join-Path $dados "arquivo"
     New-Item -ItemType Directory -Force -Path $arquivo | Out-Null
     $destino = Join-Path $arquivo ("judhub_sqlite_ate_" + (Get-Date -Format "yyyy-MM-dd_HHmmss") + ".sqlite3")
-    Move-Item $sqlite $destino; Confere "guardar o banco provisório (feche a aplicação e rode de novo)"
+    Move-Item $sqlite $destino
     Write-Host "Banco provisório guardado em $destino (não foi apagado)."
 }
 
-# 6. Estrutura do banco novo e os dados do provisório
-& $py "$app\manage.py" migrate; Confere "preparar o banco"
-if (Test-Path $copia) {
-    $env:PYTHONUTF8 = "1"
-    & $py "$app\manage.py" loaddata $copia; Confere "passar usuários e registro de auditoria para o PostgreSQL"
-    Remove-Item -Force $copia
-    Write-Host "Usuários e registro de auditoria do banco provisório passaram para o PostgreSQL."
-}
+# 6. Estrutura do banco novo e os dados do provisório (ainda sem trocar o arquivo de configuração)
+$env:JUDHUB_BANCO = "postgres"; $env:PYTHONUTF8 = "1"
+try {
+    & $py "$app\manage.py" migrate; Confere "preparar o banco"
+    if (Test-Path $copia) {
+        $ocupado = & $py "$app\manage.py" shell -c "from django.contrib.auth.models import User; from auditoria.models import RegistroAuditoria as R; print(int(User.objects.exists() or R.objects.exists()))"
+        if ("$ocupado".Trim() -ne "0") {
+            Falha "o PostgreSQL já tem usuários ou registros; a cópia do banco provisório ficou em $copia para conferir à mão"
+        }
+        & $py "$app\manage.py" loaddata $copia; Confere "passar usuários e registro de auditoria para o PostgreSQL"
+        Remove-Item -Force $copia
+        Write-Host "Usuários e registro de auditoria do banco provisório passaram para o PostgreSQL."
+    }
+} finally { Remove-Item Env:\JUDHUB_BANCO -ErrorAction SilentlyContinue }
+
+# 7. Só agora a aplicação passa a usar o PostgreSQL
+$novas = Get-Content -Encoding UTF8 $config | ForEach-Object { if ($_ -match '^JUDHUB_BANCO=') { "JUDHUB_BANCO=postgres" } else { $_ } }
+if (-not ($novas -match '^JUDHUB_BANCO=')) { $novas += "JUDHUB_BANCO=postgres" }
+Set-Content -Path "$config.parcial" -Value $novas -Encoding UTF8; Move-Item -Force "$config.parcial" $config
 Write-Host "Pronto: o JudHub usa o PostgreSQL em $pgdata. O scripts\iniciar.ps1 liga o PostgreSQL se ele estiver desligado."

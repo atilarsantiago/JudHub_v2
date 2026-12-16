@@ -58,7 +58,19 @@ if (-not (Test-Path $config)) {
     if ($temPg) { exit 0 }
 }
 
-# 3. Banco e perfis
+# 3. Banco e perfis (liga antes o PostgreSQL do instalar_postgres.ps1, se estiver desligado)
+$pgctl = Join-Path (Split-Path -Parent $app) "postgres\bin\pg_ctl.exe"
+$pgdata = "$dados\postgres"
+if ((Test-Path $pgctl) -and (Test-Path "$pgdata\PG_VERSION")) {
+    & $pgctl -D $pgdata status *> $null
+    if ($LASTEXITCODE -ne 0) {
+        # sem "| Out-Null": o servidor herdaria a saída e o PowerShell esperaria por ele para sempre
+        $ini = Start-Process -FilePath $pgctl -PassThru -WindowStyle Hidden `
+            -ArgumentList @("-D", "`"$pgdata`"", "-l", "`"$dados\postgres_registro.txt`"", "-w", "start")
+        $null = $ini.Handle; $ini.WaitForExit()
+        if ($ini.ExitCode -ne 0) { Write-Host "Falhou: ligar o PostgreSQL (veja $dados\postgres_registro.txt)"; exit 1 }
+    }
+}
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" migrate; Confere "preparar o banco"
 if (-not (Select-String -Path $config -Pattern '^JUDHUB_BANCO=postgres' -Quiet)) {
     Write-Host "Banco provisório (SQLite). Para usar o PostgreSQL, sem precisar de administrador:  powershell -ExecutionPolicy Bypass -File scripts\instalar_postgres.ps1"

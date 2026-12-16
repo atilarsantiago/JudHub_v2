@@ -22,7 +22,7 @@ Passos (uma vez):
    - o usuário `judhub` do banco pode criar banco, para o `manage.py test` montar o banco de teste dele.
    Pode rodar de novo: cada passo pula o que já está feito. O PostgreSQL não fica como serviço do Windows: o `iniciar.ps1` liga o banco quando precisa.
 4. Criar o primeiro usuário: `.venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN "Seu Nome" --perfil Administrador`
-5. Abrir: `powershell -ExecutionPolicy Bypass -File scripts\iniciar.ps1` (liga o PostgreSQL, se estiver desligado, e a aplicação) e acessar http://127.0.0.1:8000. Para fechar, Ctrl+C na janela.
+5. Abrir: `powershell -ExecutionPolicy Bypass -File scripts\iniciar.ps1` (liga o PostgreSQL, se estiver desligado, e a aplicação) e acessar http://127.0.0.1:8000. Para fechar, Ctrl+C na janela (fecha a aplicação; o PostgreSQL continua ligado até desligar o computador). Usuários precisam entrar de novo depois da troca de banco.
 
 Quem já tinha instalado antes da regra de segredos: depois de atualizar o código, rode `scripts\instalar.ps1` de novo. Ele move o `.env` para `C:\JudHub\dados\.env` e liga os ganchos; sem isso a aplicação não sobe.
 
