@@ -63,7 +63,7 @@ class Command(BaseCommand):
             # o painel. Se falhar, a rodada vale do mesmo jeito (a tela de acompanhamento mostra que esta rodada não tem)
             acomp = None
             try:
-                acomp = acompanhamento.construir(prontas, saida, pasta, anterior=painel.ultima_rodada())
+                acomp = acompanhamento.construir(prontas, saida, pasta, anterior=acompanhamento.anterior_com_acompanhamento(pasta.parent, pasta))
                 detalhe["acompanhamento"] = {"conferencia_ok": acomp["conferencia"]["ok"], "anterior": acomp["anterior"]}
             except Exception as e:
                 detalhe["acompanhamento_erro"] = ex.descrever_falha(e)

@@ -71,13 +71,14 @@ def filtrar(df, p, coluna="dlim"):
 
 def rodada_com_acompanhamento(nome=None):
     pasta = painel.rodada_pedida(nome)
-    if pasta is None or not (pasta / acomp.ARQ).is_file():
+    # o acompanhamento.json é gravado por último: sem ele, a montagem não terminou
+    if pasta is None or not (pasta / acomp.ARQ_RESUMO).is_file() or not (pasta / acomp.ARQ).is_file():
         return pasta, False
     return pasta, True
 
 
 @functools.lru_cache(maxsize=4)
-def _ler(pasta_str, mtime):
+def _ler(pasta_str, mtime, mtime_resumo):
     pasta = Path(pasta_str)
     r = pd.read_parquet(pasta / acomp.ARQ)
     m = pd.read_parquet(pasta / acomp.ARQ_MUDANCAS) if (pasta / acomp.ARQ_MUDANCAS).is_file() else None
@@ -86,7 +87,11 @@ def _ler(pasta_str, mtime):
 
 
 def ler(pasta):
-    return _ler(str(pasta), (pasta / acomp.ARQ).stat().st_mtime_ns)
+    """(retrato, mudanças, resumo) da rodada, ou None se os arquivos estiverem ilegíveis (a tela diz que não tem)."""
+    try:
+        return _ler(str(pasta), (pasta / acomp.ARQ).stat().st_mtime_ns, (pasta / acomp.ARQ_RESUMO).stat().st_mtime_ns)
+    except Exception:
+        return None
 
 
 def _br(d):
@@ -97,9 +102,29 @@ def _pct(a, b):
     return f"{100 * a / b:.0f}%" if b else "—"
 
 
+MINIMO_PROCESSOS = 5
+
+
+def _sem_texto_raro(f):
+    """Para quem não vê dados de processos (e no arquivo sem nomes): setor, etapa e pendência que aparecem em menos de
+    MINIMO_PROCESSOS processos viram "Outro" (texto digitado na planilha pode ter nome de pessoa). Setores da tabela do
+    motor ficam sempre."""
+    conhecidos = set(acomp.constantes_do_motor()[0].values()) | {"CONCLUÍDO", "SEM INFORMAÇÃO"}
+    f = f.copy()
+    for col, outro, fixos in (("s", "OUTRO SETOR", conhecidos), ("etapa", "Outra etapa", set()),
+                              ("pend", "Outro (texto livre)", set())):
+        n = f.groupby(col)["k"].nunique()
+        raros = set(n[n < MINIMO_PROCESSOS].index) - fixos
+        if raros:
+            f[col] = f[col].where(~f[col].isin(raros), outro)
+    return f
+
+
 def calcular(r, mud, info, p, ver_equipe, ver_processos):
     """Tudo o que a tela mostra, já filtrado e com o que cada perfil pode ver."""
     f, notas = filtrar(r, p)
+    if not ver_processos:
+        f = _sem_texto_raro(f)
     ab = ~f.conc
     cartoes = [
         ("Processos na planilha", len(f), ""),
@@ -113,7 +138,7 @@ def calcular(r, mud, info, p, ver_equipe, ver_processos):
     ]
     # por esteira (aba da planilha onde o processo está por último)
     por_aba = []
-    ordem = [a[8:].upper() for a in acomp.ORDEM_ABAS] + list(acomp.ESTEIRAS_FORA)
+    ordem = [a[8:].upper() for a in acomp.constantes_do_motor()[1]] + list(acomp.ESTEIRAS_FORA)
     for aba, g in sorted(f.groupby("aba"), key=lambda x: (ordem.index(x[0]) if x[0] in ordem else 99, x[0])):
         a = ~g.conc
         por_aba.append({"aba": NOMES_ABA.get(aba, aba.title()), "n": len(g), "conc": int(g.conc.sum()), "ab": int(a.sum()),
@@ -172,8 +197,11 @@ def _contexto(request, export=False):
            "ver_equipe": ver_equipe, "ver_processos": ver_processos, "rodada": pasta.name if pasta else None,
            "tem": tem, "fontes": Fonte.objects.filter(ativa=True).order_by("nome"),
            "historico": AcompanhamentoRodada.objects.all()[:30], "agora": timezone.localtime()}
-    if tem:
-        r, mud, info = ler(pasta)
+    lido = ler(pasta) if tem else None
+    if lido is None:
+        ctx["tem"] = False
+    else:
+        r, mud, info = lido
         ctx.update(info=info, **calcular(r, mud, info, p, ver_equipe, ver_processos))
     return ctx
 
@@ -208,8 +236,9 @@ def resumo_para_inicio(request):
     pasta, tem = rodada_com_acompanhamento()
     p = periodo(request)
     out = {"rotulo_periodo": rotulo_periodo(p), "fontes": Fonte.objects.filter(ativa=True).order_by("nome")}
-    if tem:
-        r, mud, info = ler(pasta)
+    lido = ler(pasta) if tem else None
+    if lido is not None:
+        r, mud, info = lido
         f, _ = filtrar(r, p)
         out.update(tem=True, processos=len(f), concluidos=int(f.conc.sum()), em_aberto=int((~f.conc).sum()),
                    sem_distribuicao=int(((~f.conc) & ~f.dist).sum()), conferencia_ok=info.get("conferencia", {}).get("ok"),

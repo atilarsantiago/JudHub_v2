@@ -42,7 +42,7 @@
 </div>
 
 <div class="cartao" style="margin-bottom:14px">
-  <h3 style="margin-top:0">Em aberto por setor <span class="etiqueta">setor segundo a planilha, como no painel</span></h3>
+  <h3 style="margin-top:0">Em aberto por setor <span class="etiqueta">setor pela regra do painel; números do período escolhido</span></h3>
   <div style="overflow-x:auto"><table class="tabela"><thead><tr><th>Setor</th><th class="n">Em aberto</th><th class="n">Distribuídos</th><th class="n">Sem responsável</th><th>Input mais antigo</th><th>Pendências mais comuns</th></tr></thead>
   <tbody>{% for s in por_setor %}<tr><td>{{ s.setor }}</td><td class="n">{{ s.ab|intcomma }}</td><td class="n">{{ s.dist|intcomma }}</td><td class="n">{{ s.sem_resp|intcomma }}</td><td>{{ s.velho }}</td><td style="font-size:12px">{{ s.pend }}</td></tr>{% empty %}<tr><td colspan="6">Nada em aberto no período.</td></tr>{% endfor %}</tbody></table></div>
 </div>

@@ -14,6 +14,7 @@ garantir, cada rodada confere os totais por setor com os do painel (dados.json, 
 """
 import ast
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -40,24 +41,30 @@ def _do_motor(nome):
     raise LookupError(f"{nome} não encontrado em {NUCLEO.name}")
 
 
-SETN = _do_motor("SETN")
-ORDEM_ABAS = _do_motor("_ORD")
+@functools.lru_cache(maxsize=None)
+def constantes_do_motor():
+    """(SETN, _ORD) da cópia do motor, lidas na primeira vez que o acompanhamento é montado (não na importação: se a cópia
+    mudar de formato, só o acompanhamento falha; o motor e as telas seguem)."""
+    return _do_motor("SETN"), _do_motor("_ORD")
 
 
 def normalizar_setor(v):
     """Igual ao _setn do motor."""
     v = "" if v is None or (isinstance(v, float) and v != v) or v is pd.NA else v
     v = re.sub(r"\s+", " ", unicodedata.normalize("NFKD", str(v)).encode("ascii", "ignore").decode().upper().strip())
-    return SETN.get(v, v)
+    return constantes_do_motor()[0].get(v, v)
 
 
 def _sim_nao(v):
     if v is None or (isinstance(v, float) and v != v) or v is pd.NA:
         return None
     t = unicodedata.normalize("NFKD", str(v)).encode("ascii", "ignore").decode().upper().strip()
-    if t.startswith(("S", "OK", "CADASTRAD", "MOVIMENTAD")):
+    t = re.sub(r"[^A-Z ]", " ", t).split()
+    if not t:
+        return None
+    if t[0] in ("S", "SIM", "OK", "CADASTRADO", "CADASTRADA", "MOVIMENTADO", "MOVIMENTADA"):
         return True
-    if t.startswith(("N", "PENDENTE")):
+    if t[0] in ("N", "NAO", "PENDENTE", "SEM"):
         return False
     return None
 
@@ -76,7 +83,8 @@ def _dsql(x):
 def _linhas(c, prontas):
     """Todas as linhas das esteiras (mais Kanban e Acervo para processos que só estão lá), como no motor."""
     tabs = sorted(p.name for p in Path(prontas, SISTEMA).glob("esteira_*") if _ult(prontas, SISTEMA, p.name))
-    tabs = sorted(tabs, key=lambda t: (ORDEM_ABAS.index(t) if t in ORDEM_ABAS else 99, t))
+    ordem = constantes_do_motor()[1]
+    tabs = sorted(tabs, key=lambda t: (ordem.index(t) if t in ordem else 99, t))
     if not tabs:
         raise ValueError("a planilha da Judicialização (layout V7, abas de esteira) não está nas bases prontas")
     partes = []
@@ -122,6 +130,28 @@ def _linhas(c, prontas):
     return linhas, sem_chave
 
 
+def _na_pbl(c, prontas):
+    """Processos "na PBL" como no painel do motor (tabela pblx): o processo tem liminar ou bloqueio na PBL, ou o número
+    é o de uma liminar/bloqueio que a PBL guarda dentro de outro processo que tem (pbln)."""
+    f = {t: _ult(prontas, "pbl", t) for t in ("processos", "liminares", "bloqueios")}
+    if any(v is None for v in f.values()):
+        return set()
+    p, li, bl = (f[t].as_posix() for t in ("processos", "liminares", "bloqueios"))
+
+    def dg(x):
+        return f"nullif(regexp_replace(coalesce({x}, ''), '[^0-9]', '', 'g'), '')"
+    tem = set(c.execute(f"""SELECT DISTINCT p.chave_processo k FROM (
+            SELECT CAST(idprocesso AS VARCHAR) idp FROM '{li}' WHERE regexp_matches(id, '^[0-9]+$')
+            UNION ALL SELECT CAST(idprocesso AS VARCHAR) FROM '{bl}' WHERE regexp_matches(id, '^[0-9]+$')) x
+        JOIN '{p}' p ON CAST(p.id AS VARCHAR) = x.idp WHERE p.chave_processo IS NOT NULL""").df().k)
+    dentro = c.execute(f"""SELECT n, any_value(k) k FROM (
+            SELECT {dg('l.numeroliminar')} n, p.chave_processo k FROM '{li}' l JOIN '{p}' p ON CAST(p.id AS VARCHAR) = CAST(l.idprocesso AS VARCHAR)
+            UNION ALL SELECT {dg('b.numerobloqueio')}, p.chave_processo FROM '{bl}' b JOIN '{p}' p ON CAST(p.id AS VARCHAR) = CAST(b.idprocesso AS VARCHAR))
+        WHERE length(n) = 20 AND k IS NOT NULL AND n <> k
+          AND n NOT IN (SELECT DISTINCT chave_processo FROM '{p}' WHERE chave_processo IS NOT NULL) GROUP BY 1""").df()
+    return tem | set(dentro.n[dentro.k.isin(tem)])
+
+
 def retrato(prontas):
     """Um registro por processo (DataFrame) e informações da leitura."""
     c = duckdb.connect()
@@ -160,10 +190,7 @@ def retrato(prontas):
             pj = pd.DataFrame({"civ": pd.Series(dtype=bool)})
         r["pj"] = r.k.isin(pj.index)
         r["civ"] = r.k.map(pj.civ).fillna(True).astype(bool)
-        pblp = _ult(prontas, "pbl", "processos")
-        pbl = set(c.execute(f"SELECT DISTINCT chave_processo FROM '{pblp.as_posix()}' WHERE chave_processo IS NOT NULL")
-                  .df().chave_processo) if pblp is not None else set()
-        r["pbl"] = r.k.isin(pbl)
+        r["pbl"] = r.k.isin(_na_pbl(c, prontas))
         kb = _ult(prontas, SISTEMA, "kanban")
         if kb is not None:
             et = c.execute(f"""SELECT chave_processo k, last(CAST(etapa_esteira AS VARCHAR) ORDER BY file_row_number) etapa
@@ -190,8 +217,9 @@ def conferir_com_o_painel(r, dados_json):
     diferencas = []
     for nome, m in (("all", r.k.notna()), ("civ", r.civ)):
         x = r[m]
-        nosso = {s: (int(len(g)), int((~g.conc).sum())) for s, g in x.groupby("s")}
-        deles = {s: (v["n"], v["ab"]) for s, v in SET[nome].items()}
+        nosso = {s: (int(len(g)), int((~g.conc).sum()), int((~g.conc & g.pj).sum()), int((~g.conc & g.pbl).sum()))
+                 for s, g in x.groupby("s")}
+        deles = {s: (v["n"], v["ab"], v.get("pj"), v.get("pbl")) for s, v in SET[nome].items()}
         for s in sorted(set(nosso) | set(deles)):
             if nosso.get(s) != deles.get(s):
                 diferencas.append({"recorte": nome, "setor": s, "acompanhamento": nosso.get(s), "painel": deles.get(s)})
@@ -241,11 +269,25 @@ def totais(r):
             "civel_processos": int(r.civ.sum()), "civel_em_aberto": int((ab & r.civ).sum())}
 
 
+def anterior_com_acompanhamento(raiz, atual):
+    """Rodada completa mais recente, antes de `atual`, que tem o acompanhamento (para as mudanças)."""
+    from . import painel
+    raiz = Path(raiz)
+    if not raiz.is_dir():
+        return None
+    pastas = sorted((p for p in raiz.iterdir() if p.is_dir() and painel.NOME_RODADA.fullmatch(p.name)
+                     and p.name < Path(atual).name), key=lambda p: p.name, reverse=True)
+    return next((p for p in pastas if (p / ARQ_RESUMO).is_file() and (p / ARQ).is_file() and painel.rodada_completa(p)),
+                None)
+
+
 def construir(prontas, dados_json, pasta, anterior=None):
-    """Grava o acompanhamento da rodada em `pasta`. `anterior` é a pasta da rodada completa anterior (ou None)."""
+    """Grava o acompanhamento da rodada em `pasta`. `anterior` é a pasta da rodada anterior que tem acompanhamento (ou
+    None). O acompanhamento.json é gravado por último: só com ele a rodada "tem acompanhamento"."""
+    (Path(pasta) / ARQ_RESUMO).unlink(missing_ok=True)
     r, info = retrato(prontas)
     ant = None
-    if anterior is not None and (Path(anterior) / ARQ).is_file():
+    if anterior is not None and (Path(anterior) / ARQ_RESUMO).is_file() and (Path(anterior) / ARQ).is_file():
         ant = pd.read_parquet(Path(anterior) / ARQ)
     mud = mudancas(r, ant)
     for df, nome in ((r, ARQ), (mud, ARQ_MUDANCAS)):

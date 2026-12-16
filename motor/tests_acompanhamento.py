@@ -82,7 +82,13 @@ def montar_prontas(raiz, variante=0):
     _gravar(pr, "planilha_judicializacao", "acervo", pd.DataFrame({"chave_processo": [P[6], P[7]]}))
     _gravar(pr, "projuris", "processos", pd.DataFrame({"chave_processo": [P[1], P[3], P[7]],
                                                        "natureza": ["Cível", "Trabalhista", "Cível"]}))
-    _gravar(pr, "pbl", "processos", pd.DataFrame({"chave_processo": [P[1], P[2]]}))
+    # PBL: P1 tem liminar, P2 tem bloqueio, P6 está na PBL sem liminar nem bloqueio (não conta, como no painel) e o número
+    # de P3 é o de uma liminar guardada dentro do processo de P1 (conta)
+    _gravar(pr, "pbl", "processos", pd.DataFrame({"id": [10, 20, 60], "chave_processo": [P[1], P[2], P[6]]}))
+    _gravar(pr, "pbl", "liminares", pd.DataFrame({"id": ["1", "2"], "idprocesso": [10, 10],
+                                                   "numeroliminar": [P[1], P[3]], "statusoperacional": ["Ativo", "Ativo"]}))
+    _gravar(pr, "pbl", "bloqueios", pd.DataFrame({"id": ["7"], "idprocesso": [20], "numerobloqueio": [None],
+                                                   "statusoperacional": ["Finalizado"]}))
     return pr
 
 
@@ -124,18 +130,28 @@ class RegraTest(TestCase):
             # ProJuris (cível como no painel: fora do ProJuris conta como cível) e PBL
             self.assertEqual((r.at[P[3], "pj"], r.at[P[3], "civ"]), (True, False))
             self.assertEqual((r.at[P[2], "pj"], r.at[P[2], "civ"]), (False, True))
-            self.assertEqual((r.at[P[2], "pbl"], r.at[P[3], "pbl"]), (True, False))
+            self.assertEqual((r.at[P[1], "pbl"], r.at[P[2], "pbl"], r.at[P[3], "pbl"]), (True, True, True))
+            self.assertEqual((r.at[P[6], "pbl"], r.at[P[7], "pbl"]), (False, False))
 
     def test_tabela_de_setores_e_a_do_motor(self):
-        self.assertIn("JURIDICO/CONCLUIDO", acomp.SETN)
+        setn, ordem = acomp.constantes_do_motor()
+        self.assertIn("JURIDICO/CONCLUIDO", setn)
         self.assertEqual(acomp.normalizar_setor("  jurídico/concluído "), "CONCLUÍDO")
-        self.assertEqual(acomp.ORDEM_ABAS[0], "esteira_distribuicao")
+        self.assertEqual(ordem[0], "esteira_distribuicao")
+
+    def test_sim_nao_por_palavra(self):
+        for v, esperado in (("Sim", True), ("S", True), ("sim, em 10/12", True), ("SEM CADASTRO", False), ("Não", False),
+                            ("N", False), ("Pendente", False), ("", None), (None, None), ("Solicitado", None)):
+            self.assertEqual(acomp._sim_nao(v), esperado, v)
 
     def test_conferencia_com_o_painel(self):
         with _Tmp() as t:
             r, _ = acomp.retrato(montar_prontas(t))
-            SET = {"all": {s: {"n": len(g), "ab": int((~g.conc).sum())} for s, g in r.groupby("s")},
-                   "civ": {s: {"n": len(g), "ab": int((~g.conc).sum())} for s, g in r[r.civ].groupby("s")}, "proc": len(r)}
+            def agg(g):
+                a = g[~g.conc]
+                return {"n": len(g), "ab": len(a), "pj": int(a.pj.sum()), "pbl": int(a.pbl.sum())}
+            SET = {"all": {s: agg(g) for s, g in r.groupby("s")}, "civ": {s: agg(g) for s, g in r[r.civ].groupby("s")},
+                   "proc": len(r)}
             dj = t / "dados.json"
             dj.write_text(json.dumps({"SET": SET}), encoding="utf-8")
             self.assertTrue(acomp.conferir_com_o_painel(r, dj)["ok"])
@@ -144,6 +160,10 @@ class RegraTest(TestCase):
             c = acomp.conferir_com_o_painel(r, dj)
             self.assertFalse(c["ok"])
             self.assertEqual(c["diferencas"][0]["setor"], "CREDENCIAMENTO")
+            SET["all"]["CREDENCIAMENTO"]["ab"] -= 1
+            SET["all"]["CREDENCIAMENTO"]["pbl"] += 1  # PBL contada diferente do painel também aparece
+            dj.write_text(json.dumps({"SET": SET}), encoding="utf-8")
+            self.assertFalse(acomp.conferir_com_o_painel(r, dj)["ok"])
 
     def test_mudancas_entre_rodadas(self):
         with _Tmp() as t:
@@ -246,11 +266,37 @@ class TelaTest(TestCase):
         self.assertEqual(self.client.get(reverse("motor:acompanhamento")).status_code, 403)
         self.assertEqual(self.client.get(reverse("motor:acompanhamento_baixar")).status_code, 403)
 
+    def test_acompanhamento_pela_metade_nao_quebra_a_tela(self):
+        (self.pasta / acomp.ARQ_RESUMO).unlink()  # a montagem parou depois dos parquets
+        av._ler.cache_clear()
+        self.client.force_login(_usuario("g", GESTAO))
+        r = self.client.get(reverse("motor:acompanhamento"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "ainda não tem o acompanhamento")
+        self.assertEqual(self.client.get(reverse("inicio")).status_code, 200)
+
     def test_inicio_mostra_os_numeros(self):
         self.client.force_login(_usuario("g", GESTAO))
         r = self.client.get(reverse("inicio"))
         self.assertContains(r, "Em aberto sem distribuição")
         self.assertContains(r, reverse("motor:acompanhamento"))
+
+
+class TextoRaroTest(TestCase):
+    def test_texto_raro_vira_outro_para_quem_nao_ve_processos(self):
+        f = pd.DataFrame({"k": [str(i) for i in range(12)],
+                          "s": ["FARMÁCIA"] + ["SETOR DIGITADO DRA X"] * 2 + ["CREDENCIAMENTO"] * 9,
+                          "etapa": ["Etapa rara"] + ["2 - PRÉ ANALISE"] * 11,
+                          "pend": ["falar com Fulano"] * 3 + ["Autorização e Garantia"] * 9})
+        g = av._sem_texto_raro(f)
+        self.assertEqual(g.s.tolist()[:3], ["FARMÁCIA", "OUTRO SETOR", "OUTRO SETOR"])  # setor do motor fica
+        self.assertEqual(g.etapa[0], "Outra etapa")
+        self.assertEqual(set(g.pend), {"Outro (texto livre)", "Autorização e Garantia"})
+
+    def test_mesmo_texto_em_varias_linhas_de_um_processo_so_conta_uma_vez(self):
+        f = pd.DataFrame({"k": ["1"] * 6 + [str(i) for i in range(2, 8)], "s": ["CREDENCIAMENTO"] * 12,
+                          "etapa": [None] * 12, "pend": ["nome de alguém"] * 6 + ["Outro"] * 6})
+        self.assertNotIn("nome de alguém", set(av._sem_texto_raro(f).pend))
 
 
 class PermissaoTest(TestCase):

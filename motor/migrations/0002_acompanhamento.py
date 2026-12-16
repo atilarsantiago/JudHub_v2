@@ -23,6 +23,7 @@ class Migration(migrations.Migration):
             ],
             options={
                 'ordering': ['-concluida_em'],
+                'default_permissions': (),
             },
         ),
     ]

@@ -83,6 +83,7 @@ class AcompanhamentoRodada(models.Model):
 
     class Meta:
         ordering = ["-concluida_em"]
+        default_permissions = ()
 
     def __str__(self):
         return self.rodada
