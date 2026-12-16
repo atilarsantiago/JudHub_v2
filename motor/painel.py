@@ -36,6 +36,8 @@ VERSAO_MONTAGEM = 2
 PROIBIDOS = ["00_DADOS", "brutas", "atualizar.py", "gerencial.py", "Downloads", "C:\\", "Users", "OneDrive", "disco C"]
 
 
+SECAO_CONSULTA = re.compile(r'<!--INT--><section id="s9">.*?</section><!--/INT-->', re.S)
+LINK_CONSULTA = '<a href="#s9">Consultar processos</a>'
 IA_SEM_PROCESSOS = {"__IA_A__": "", "__IA_B__": "", "__IA_NA__": "0", "__IA_NB__": "0", "__IA_BASES__": ""}
 
 
@@ -62,6 +64,11 @@ def montar_html(dados_json: bytes, externo: bool) -> str:
     # JudHub não usa; sem ela, o original põe estes valores vazios (gerencial.py, 16/12/2026)
     for marcador, valor in IA_SEM_PROCESSOS.items():
         tpl = tpl.replace(marcador, valor)
+    # sem as tabelas, a seção "Consultar processos" não funciona: sai do painel (o script dela não faz nada sem a seção).
+    # Na versão externa ela já saiu com os blocos internos.
+    tpl = SECAO_CONSULTA.sub("", tpl).replace(LINK_CONSULTA, "")
+    if 'id="s9"' in tpl or 'href="#s9"' in tpl:
+        raise PainelInvalido("a seção 'Consultar processos' continua no painel")
     return (tpl.replace("__XLSX__", xl if not externo else "async function xlsxBook(){}").replace("__DADOS__", b)
             .replace("<!--INT-->", "").replace("<!--/INT-->", "").replace("/*INT*/", "").replace("/*/INT*/", ""))
 

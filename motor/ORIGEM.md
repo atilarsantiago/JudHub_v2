@@ -112,8 +112,8 @@ A consolidação passou a contar desde 01/01/2022 (antes, desde 2024). As cópia
 mesmas 4 mudanças de encaixe acima; `regras.py`, `areas.py`, `gerencial_xlsx.js` e `externo_estatico.py` não mudaram.
 
 O que mudou no original (resumo da própria consolidação):
-- corte do período pela variável `CORTE` (padrão `2022-01-01`, ano inicial `Y0`=2022); o JudHub não define `CORTE`, então
-  vale o padrão, igual ao original;
+- corte do período pela variável `CORTE` (padrão `2022-01-01`, ano inicial `Y0`=2022). O JudHub nunca repassa `CORTE` nem
+  `DUMP_PROC` ao motor, mesmo que existam no ambiente de quem rodou (`execucao.VARIAVEIS_DO_MOTOR`): vale sempre o padrão;
 - Kanban/Acervo da planilha V7;
 - movimentação judicial: `coalesce(valor_bloqueio, valor)`;
 - número de liminar ou bloqueio da PBL que aparece dentro de outro processo (tabela `pbln`);
@@ -124,6 +124,8 @@ Montagem (`motor/painel.py`): o `gerencial.py` original ganhou a opção `--proc
 liga tabelas por processo para IA (`ia_processos.py`). O JudHub não usa essa opção; sem ela o original põe os marcadores
 `__IA_A__`, `__IA_B__`, `__IA_BASES__` vazios e `__IA_NA__`, `__IA_NB__` = `0`, e o JudHub faz o mesmo. A variável `DUMP_PROC`
 do motor fica sem uso (só existe com `--processos`).
+Sem essas tabelas, a seção 7b "Consultar processos" do modelo não funciona; a montagem a retira do painel (seção `s9` e o
+link do menu). O script dela não faz nada sem a seção (`if (!$('b9')) return`). Segunda diferença de montagem, além do gzip.
 
 Única mudança na cópia de `gerencial_template.html`: o texto de exemplo (placeholder) da caixa de consulta por processo trazia
 dois números de processo; números de processo não vão para o GitHub, então o exemplo virou "um número de processo por linha

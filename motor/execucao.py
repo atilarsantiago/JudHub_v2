@@ -21,6 +21,7 @@ SCRIPT_APP = NUCLEO / "gerencial_dados.py"
 DETERMINISTA = Path(__file__).resolve().parent / "determinista.py"
 PROIBIDAS = ("onedrive", "google drive", "googledrive", "meu drive", "my drive", "\\downloads", "/downloads")
 LIMITE_SEGUNDOS = 30 * 60
+VARIAVEIS_DO_MOTOR = ("CORTE", "DUMP_PROC")  # o motor lê estas do ambiente: o JudHub nunca as repassa
 
 
 def pasta_bases():
@@ -97,7 +98,9 @@ def rodar(script, saida_json, historico, tmp, externo=False):
     tmp = pasta_gravavel(tmp)
     saida_json.parent.mkdir(parents=True, exist_ok=True)
     # Ambiente sem a configuração do JudHub (chave secreta, senha do banco etc. não vão para o motor)
-    amb = {k: v for k, v in os.environ.items() if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE"))}
+    # CORTE e DUMP_PROC mudam o que o motor calcula ou grava: nunca vêm do ambiente de quem rodou (vale o padrão do motor)
+    amb = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE")) and k.upper() not in VARIAVEIS_DO_MOTOR}
     amb.update({
         "JUDHUB_MOTOR_PRONTAS": str(pasta_prontas()),
         "JUDHUB_MOTOR_TMP": str(tmp / "duckdb"),

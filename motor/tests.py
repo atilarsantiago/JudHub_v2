@@ -238,7 +238,8 @@ class PainelMontagemTest(TestCase):
         self.assertEqual(_dados_do_html(html), {"x": 1})
         self.assertIn('id="s7"', html)
         self.assertIn("CRC_T", html)             # gerador de Excel embutido
-        for marca in ("__DADOS__", "__XLSX__", "<!--INT-->", "/*INT*/"):
+        for marca in ("__DADOS__", "__XLSX__", "<!--INT-->", "/*INT*/", "__IA_A__", "__IA_B__", "__IA_NA__", "__IA_NB__",
+                      "__IA_BASES__", 'id="s9"', 'href="#s9"'):
             self.assertNotIn(marca, html)
 
     def test_externa_sem_casos_busca_nem_excel(self):
@@ -249,6 +250,8 @@ class PainelMontagemTest(TestCase):
         self.assertNotIn('id="modal"', html)     # lista de casos ao clicar
         self.assertNotIn("CRC_T", html)          # gerador de Excel fica de fora
         self.assertNotIn("painel de auditoria", html)
+        for marca in ("__IA_", 'id="s9"', 'id="q9"', "ia_proc_"):
+            self.assertNotIn(marca, html)
 
     def test_rodada_incompleta_nao_conta(self):
         with _pasta_teste() as t, override_settings(PASTA_DADOS=t):
@@ -654,3 +657,25 @@ class TotaisTest(TestCase):
         self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 8.0)
         dados["meta"]["y0"] = 2024  # rodadas antigas: mês 24 = janeiro de 2026
         self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 0.0)
+        dados["meta"]["tot"]["lib"]["r"] = [[24, "Cível", "p", 0, 0, 3e6], [48, "Cível", "p", 0, 0, 7e6]]
+        self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 3.0)
+        del dados["meta"]["y0"]  # sem y0 (rodadas antes de 16/12/2026): vale 2024
+        self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 3.0)
+
+    def test_corte_e_dump_proc_do_ambiente_nao_chegam_ao_motor(self):
+        from unittest import mock
+        visto = {}
+
+        def falso(cmd, **kw):
+            visto.update(kw["env"])
+            raise subprocess.TimeoutExpired(cmd, 1)
+        import subprocess
+        tmp = ex.criar_tmp("teste_amb")
+        try:
+            with mock.patch.dict(os.environ, {"CORTE": "2024-01-01", "DUMP_PROC": "C:/x.pkl", "corte": "2024-01-01"}), \
+                    mock.patch("motor.execucao.subprocess.run", side_effect=falso):
+                with self.assertRaises(CommandError):
+                    ex.rodar(ex.SCRIPT_APP, tmp / "x.json", "h.csv.gz", tmp)
+        finally:
+            ex.apagar_tmp(tmp)
+        self.assertFalse({k.upper() for k in visto} & {"CORTE", "DUMP_PROC"})
