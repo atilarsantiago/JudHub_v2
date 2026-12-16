@@ -26,7 +26,7 @@ saida = sys.argv[1]
 HIST = sys.argv[2]   # JudHub: histórico do painel de auditoria é obrigatório (era padrão em ~/mnt/Downloads)
 sys.path.insert(0, AQUI)
 from areas import grp, ASSIST, NASSIST, JUR
-from regras import OPERACAO_SQL, DEFS, classe_evento, dias_uteis, bloqueios, fora_por_duplicidade, sql_episodios, LIB_DEV, LIB_PAG, LIB_TRF, TIPOS_BLOQ, sql_liberacoes_validas
+from regras import OPERACAO_SQL, DEFS, classe_evento, dias_uteis, bloqueios, fora_por_duplicidade, sql_episodios, LIB_DEV, LIB_RES, TIPOS_DIRETO, LIB_PAG, LIB_TRF, TIPOS_BLOQ, sql_liberacoes_validas, numero_processo, parece_ter_numero, confere_leitura
 
 def ult(fonte, tab, n=1):
     a = sorted(glob.glob(os.path.join(PR, fonte, tab, '????-??-??.parquet')))
@@ -93,9 +93,9 @@ for _a in (CORTE, '2026-01-01'):
     FUNIL[_a[:4]] = _f
 meta['funil_blq'] = FUNIL
 c.execute(f"""CREATE TABLE g AS SELECT d.lid, min(x.dinc) dbloq, sum(x.v) vbloq, sum(x.vl) vlib, count(*) nbloq FROM gb x JOIN d USING (pasta) WHERE {JAN('x', 'dinc')} GROUP BY 1""")
-GB = c.execute(f"SELECT d.lid, x.dinc, x.v, x.vl, x.vd, x.vp, x.vt, x.mul FROM gb x JOIN d USING (pasta) WHERE {JAN('x', 'dinc')}").df()
+GB = c.execute(f"SELECT d.lid, x.dinc, x.v, x.vl, x.vd, x.vp, x.vt, x.mul, x.vrj FROM gb x JOIN d USING (pasta) WHERE {JAN('x', 'dinc')}").df()
 # bloqueios de 2024 em diante de liminares anteriores a 2024 que ainda não pertencem a uma liminar de 2024 em diante (sem contar duas vezes)
-GB0 = c.execute(f"""SELECT d.lid, x.dinc, x.v, x.vl, x.vd, x.vp, x.vt, x.mul FROM gb x JOIN d0 d USING (pasta) WHERE {JAN('x', 'dinc')} AND x.dinc >= DATE '{CORTE}'""").df()
+GB0 = c.execute(f"""SELECT d.lid, x.dinc, x.v, x.vl, x.vd, x.vp, x.vt, x.mul, x.vrj FROM gb x JOIN d0 d USING (pasta) WHERE {JAN('x', 'dinc')} AND x.dinc >= DATE '{CORTE}'""").df()
 # deliberação da alta gestão (processos levados à reunião)
 dl = [p for p in [ult('deliberacao', 'aba_liminares_a_partir_01062026'), ult('deliberacao', 'aba_bloqueios_a_partir_de_01062026')]]
 c.execute("CREATE TABLE delib AS " + ' UNION '.join(f"SELECT DISTINCT chave_processo FROM '{p}' WHERE length(chave_processo) = 20" for p in dl))
@@ -356,7 +356,7 @@ LR = [[r.lid, mi(r.dt), DC['coorte'](r.coorte), DC['tipo'](r.tipo), DC['n1'](r.n
       for r in L.itertuples()]
 BLQ = {}
 for r in GB.itertuples():
-    BLQ.setdefault(str(r.lid), []).append([mi(r.dinc), num(r.v), num(r.vl), num(r.vd), num(r.vp), num(r.vt), int(r.mul)])   # 3 devolvido, 4 pago ao autor, 5 preso em depósito judicial, 6 multa na classificação (2 só multa, 1 junto com a obrigação)
+    BLQ.setdefault(str(r.lid), []).append([mi(r.dinc), num(r.v), num(r.vl), num(r.vd), num(r.vp), num(r.vt), int(r.mul), num(r.vrj)])   # 3 devolvido, 4 pago ao autor, 5 preso em depósito judicial, 6 multa na classificação (2 só multa, 1 junto com a obrigação)
 for r in LR: r.append(BLQ.get(str(r[0]), []))
 for r, vc in zip(LR, L.vcond): r.append(num(vc))   # 20: bloqueio de condenação (à parte)
 for r in LR: r.append('lim')   # 21: origem do bloqueio (Atila 13/12: seção 4 soma todo bloqueio, com filtro de origem)
@@ -379,7 +379,7 @@ for r, pa in zip(LR, L.pasta): r.append(_mcod(str(pa)))
 meta['multa'] = {k: sum(1 for r in LR if r[22] == k) for k in 'DOPNX'}
 # liminares antes de 2024 com bloqueio de 2024 em diante: mesmo formato, mês da decisão = -1 (só entram na evolução dos bloqueios)
 B0 = {}
-for r in GB0.itertuples(): B0.setdefault(str(r.lid), []).append([mi(r.dinc), num(r.v), num(r.vl), num(r.vd), num(r.vp), num(r.vt), int(r.mul)])
+for r in GB0.itertuples(): B0.setdefault(str(r.lid), []).append([mi(r.dinc), num(r.v), num(r.vl), num(r.vd), num(r.vp), num(r.vt), int(r.mul), num(r.vrj)])
 LX0 = c.execute(f"""SELECT d0.lid, coalesce(CASE p.tipo_classificacao_civel WHEN 'ASSISTENCIAL' THEN 'Assistencial' WHEN 'NÃO ASSISTENCIAL' THEN 'Não assistencial' END, 'Sem classificação') tipo,
    coalesce(p.causa_de_pedir_n1, 'NÃO INFORMADO') n1, coalesce(p.motivo_n2, 'NÃO INFORMADO') n2, coalesce(p.tipo_de_demanda_n3, 'NÃO INFORMADO') n3,
    coalesce(p.uf_foro, '?') uf, {OPERACAO_SQL.format(p='p.')} r12,
@@ -580,7 +580,7 @@ _GF = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT C
      coalesce(causa_de_pedir_n1, 'NÃO INFORMADO') n1, coalesce(motivo_n2, 'NÃO INFORMADO') n2, coalesce(tipo_de_demanda_n3, 'NÃO INFORMADO') n3, coalesce(uf_foro, '?') uf, {OPERACAO_SQL.format(p='')} r12,
      CASE WHEN natureza IS NULL THEN 'Não informada' WHEN natureza ILIKE 'C_vel' THEN 'Cível' WHEN natureza ILIKE '%trabalh%' THEN 'Trabalhista'
        WHEN natureza ILIKE 'Tribut%' THEN 'Tributária' WHEN natureza ILIKE '%ANS%' THEN 'Regulatória (ANS)' WHEN natureza = 'Criminal' THEN 'Criminal' ELSE 'Outras' END nat FROM '{_PRC}')
-  SELECT g.pasta, g.dinc, g.v, g.vl, g.vd, g.vp, g.vt, g.mul, pp.tipo, pp.n1, pp.n2, pp.n3, pp.uf, pp.r12, pp.nat, CASE
+  SELECT g.pasta, g.dinc, g.v, g.vl, g.vd, g.vp, g.vt, g.mul, g.vrj, pp.tipo, pp.n1, pp.n2, pp.n3, pp.uf, pp.r12, pp.nat, CASE
     WHEN g.pasta IN (SELECT pasta FROM pl) THEN 'antes'
     WHEN pp.k IN (SELECT k FROM kl) THEN 'outra'
     WHEN pp.sl = 'DEFERIDA' THEN 'def'
@@ -595,7 +595,7 @@ for (pa_, o_), x in _GF.groupby(['pasta', 'o'], sort=True):
     r0 = x.iloc[0]; _nf += len(x)
     LX.append(['F' + str(pa_) + '-' + o_, -1, DC['coorte']('Backlog'), DC['tipo'](r0.tipo or 'Sem classificação'), DC['n1'](r0.n1 or 'NÃO INFORMADO'), DC['n2'](r0.n2 or 'NÃO INFORMADO'),
                DC['n3'](r0.n3 or 'NÃO INFORMADO'), DC['uf'](r0.uf or '?'), DC['r12'](r0.r12 or 'Outra'), -1, 0, 0, -1, None, None, 0, 0, None, DC['nat'](r0.nat or 'Não informada'),
-               [[mi(z.dinc), num(z.v), num(z.vl), num(z.vd), num(z.vp), num(z.vt), int(z.mul)] for z in x.itertuples()], 0, o_, None])
+               [[mi(z.dinc), num(z.v), num(z.vl), num(z.vd), num(z.vp), num(z.vt), int(z.mul), num(z.vrj)] for z in x.itertuples()], 0, o_, None])
 _esp = sum(int(r[2]) for r in TOT['blq'] if r[1] not in ('lim', 'lim0'))
 assert _nf == _esp, f'bloqueios fora: {_nf} linhas na seção 4 x {_esp} na visão total'
 
@@ -647,7 +647,7 @@ _LQ0 = c.execute(f"""SELECT DISTINCT CAST(pasta AS VARCHAR) pasta, garantia, CAS
   FROM ({sql_liberacoes_validas(F['projuris/liberacoes'])}) WHERE garantia IN {TIPOS_BLOQ}
     AND coalesce(bloqueio_classificacao, '') NOT LIKE '%DUPLICIDADE%' AND upper(coalesce(bloqueio_classificacao, '')) <> 'ESTORNADO'
     AND coalesce(valor_resgatado, 0) < 5e7 AND coalesce(valor_da_garantia, 0) < 5e7 AND valor_resgatado > 0""").df()
-_LQ0['g'] = np.select([_LQ0.mot.isin(LIB_DEV), _LQ0.mot.isin(LIB_PAG), _LQ0.mot.isin(LIB_TRF)], ['d', 'p', 't'], 'o')
+_LQ0['g'] = np.select([_LQ0.mot.isin(LIB_RES) | (_LQ0.mot.isin(LIB_DEV) & ~_LQ0.garantia.fillna('').isin(TIPOS_DIRETO)), _LQ0.mot.isin(LIB_DEV), _LQ0.mot.isin(LIB_PAG), _LQ0.mot.isin(LIB_TRF)], ['r', 'd', 'p', 't'], 'o')   # r = resgatado (resgate judicial, ou desbloqueio de garantia de depósito), d = desbloqueado (conceitos do jurídico, 16/12)
 # mesmo dinheiro lançado duas vezes (auditoria 13/12, mesma ideia do pareamento da seção 4): depósito judicial (DJO) com saída lançada que repete,
 # na mesma pasta, um bloqueio/penhora de valor igual (até 1%) lançado nos 90 dias antes, que também tem saída lançada -> a saída do bloqueio
 # não conta (vale a do depósito, destino final do dinheiro). Um para um: o mais próximo em valor e, no empate, o mais recente.
@@ -710,13 +710,24 @@ if _RF:
 _MF = glob.glob(os.path.join(PR, 'projuris', 'movimentacao_financeira', '????-??-??.parquet'))
 if _MF:
     _MF = sorted(_MF)[-1]
-    _MV = c.execute(f"""SELECT DISTINCT coalesce(regexp_replace(regexp_extract(detalhes, '^\\s*(\\d{{7}}-?\\d{{2}}\\.?\\d{{4}}\\.?\\d\\.?\\d{{2}}\\.?\\d{{4}})', 1), '[^0-9]', '', 'g'), '') cnj,
+    # 16/12: o número do processo é lido em Python (regras.numero_processo: espaço invisível, número no meio do texto, separador trocado,
+    # número colado). cnj0 = leitura antiga (só no começo do texto), guardada para conferir que a nova nunca perde um número.
+    confere_leitura()
+    _MV = c.execute(f"""SELECT DISTINCT detalhes, coalesce(regexp_replace(regexp_extract(replace(detalhes, chr(160), ' '), '^\\s*(\\d{{7}}-?\\d{{2}}\\.?\\d{{4}}\\.?\\d\\.?\\d{{2}}\\.?\\d{{4}})', 1), '[^0-9]', '', 'g'), '') cnj0,
         CASE WHEN ltrim(titulo, ' ;.') ILIKE 'BLOQ%' THEN 'B' WHEN ltrim(titulo, ' ;.') ILIKE 'DESBL%' AND ltrim(titulo, ' ;.') NOT ILIKE '%DESENROLA%' THEN 'D' WHEN ltrim(titulo, ' ;.') ILIKE 'DJO%' THEN 'J' WHEN ltrim(titulo, ' ;.') ILIKE 'RESGATE%' THEN 'R' END k,
         CASE WHEN conta_razao LIKE '13171913%' THEN 'Cível' WHEN conta_razao LIKE '13171914%' THEN 'Trabalhista' WHEN conta_razao LIKE '13171912%' THEN 'Tributária' ELSE 'Outras' END nat,
         CAST(data_efetiva AS DATE) d, coalesce(nullif(valor_bloqueio, 0), valor) v, coalesce(numero_do_documento, numero_requisicao) doc
       FROM '{_MF}' WHERE tipo_requisicao ILIKE '%MOVIMENTA%FINANC%' AND coalesce(status, '') NOT IN ('REPROVADA', 'CANCELADA')
         AND coalesce(nullif(valor_bloqueio, 0), valor) > 0 AND coalesce(nullif(valor_bloqueio, 0), valor) < 5e7 AND CAST(data_efetiva AS DATE) BETWEEN DATE '{CORTE}' AND DATE '{data_de(_MF)}'
         AND (ltrim(titulo, ' ;.') ILIKE 'BLOQ%' OR (ltrim(titulo, ' ;.') ILIKE 'DESBL%' AND ltrim(titulo, ' ;.') NOT ILIKE '%DESENROLA%') OR ltrim(titulo, ' ;.') ILIKE 'DJO%' OR ltrim(titulo, ' ;.') ILIKE 'RESGATE%')""").df()
+    _cnj = {t: numero_processo(t) for t in _MV.detalhes.drop_duplicates()}; _MV['cnj'] = _MV.detalhes.map(_cnj).fillna('')
+    _perdeu = _MV[(_MV.cnj0 != '') & (_MV.cnj == '')]
+    if len(_perdeu): raise AssertionError(f'leitura nova perdeu {len(_perdeu)} números que a antiga lia: {_perdeu.detalhes.head(5).tolist()}')
+    _MV['ileg'] = (_MV.cnj == '') & _MV.detalhes.map(lambda t: parece_ter_numero(t))   # 18 ou mais dígitos, mas nenhum número de processo legível
+    _MV = _MV.drop(columns=['detalhes', 'cnj0']).sort_values('ileg', ascending=False).drop_duplicates([x for x in _MV.columns if x not in ('detalhes', 'cnj0', 'ileg')])
+    _ileg = _MV[_MV.ileg]; _MV = _MV.drop(columns=['ileg'])
+    print(f'movimentação judicial: {len(_MV)} lançamentos; sem número lido {int((_MV.cnj == "").sum())}, dos quais {len(_ileg)} '
+          f'(R$ {_ileg.v.sum() / 1e6:.1f} mi) têm 18 ou mais dígitos, mas nenhum número de processo legível (digitado com erro)')
     _MV['d'] = pd.to_datetime(_MV.d); _MV = _MV.sort_values(['cnj', 'k', 'd', 'v', 'doc', 'nat'], kind='stable').reset_index(drop=True); _MV['kk'] = _MV.k
     _dd = _MV[(_MV.k == 'D') & (_MV.cnj != '')].reset_index(); _jj = _MV[(_MV.k == 'J') & (_MV.cnj != '')].reset_index()
     _pp = _dd.merge(_jj, on=['cnj', 'nat'], suffixes=('', '_j'))   # mesma natureza (conta) e desempate fixo: interno e externo iguais
@@ -736,8 +747,12 @@ if _MF:
     _ee = _MV[_MV.kk == 'd'].reset_index().merge(_bb, on=['cnj', 'nat'])
     _ee = _ee[((_ee.d - _ee.db).dt.days >= 0) & ((_ee.d - _ee.db).dt.days <= 10)]
     _MV.loc[sorted(set(_ee['index'])), 'kk'] = 'e'
+    # Atila 16/12: o excesso sai no MÊS DO BLOQUEIO que ele desfaz (o bloqueio mais recente do processo até 10 dias antes), não no mês do
+    # desbloqueio: o mês fechado muda de forma retroativa por até 10 dias, quando o desbloqueio é lançado.
+    _edb = _ee.sort_values('db').groupby('index').db.last()
+    _MV['dm'] = _MV.d; _MV.loc[_edb.index, 'dm'] = _edb.values
     _LR = c.execute(f"""SELECT regexp_replace(coalesce(chave_processo, numero_atual_sem_mascara, ''), '[^0-9]', '', 'g') cnj, motivo_da_liberacao mot,
-        CAST(data_liberacao AS DATE) dl, coalesce(nullif(valor_resgatado, 0), valor_liberado) vl FROM ({sql_liberacoes_validas(F['projuris/liberacoes'])}) WHERE data_liberacao >= DATE '2023-12-01'""").df()
+        CAST(data_liberacao AS DATE) dl, coalesce(nullif(valor_resgatado, 0), valor_liberado) vl FROM ({sql_liberacoes_validas(F['projuris/liberacoes'])}) WHERE data_liberacao >= DATE '2023-12-01' ORDER BY ALL""").df()
     _LR['dl'] = pd.to_datetime(_LR.dl); _LR = _LR[_LR.cnj != ''].reset_index(drop=True).reset_index().rename(columns={'index': 'li'})
     _rr = _MV[(_MV.k == 'R') & (_MV.cnj != '')].reset_index().merge(_LR, on='cnj')
     _rr = _rr[(abs(_rr.vl - _rr.v) <= .01 * _rr.v) & (abs((_rr.dl - _rr.d).dt.days) <= 30)]
@@ -747,7 +762,7 @@ if _MF:
         if _r.index in _ur or _r.li in _ul: continue
         _ur[_r.index] = _r.mot; _ul.add(_r.li)
     _MV.loc[_MV.k == 'R', 'kk'] = 'rp'; _MV.loc[[i for i, m in _ur.items() if m in LIB_DEV], 'kk'] = 'rv'
-    _MV['m'] = _MV.d.dt.strftime('%Y-%m')
+    _MV['m'] = _MV.dm.dt.strftime('%Y-%m')   # e = mês do bloqueio desfeito; o resto, mês do próprio lançamento
     # 14/12: sp = 1 quando a requisição ainda não foi ligada a uma pasta (status aguardando aprovação/execução/informações ou em requisição;
     # é o relatório "bloqueios não identificados" da área). vs = valor ainda sem pasta.
     _SP = set(c.execute(f"""SELECT DISTINCT coalesce(numero_do_documento, numero_requisicao) FROM '{_MF}' WHERE tipo_requisicao ILIKE '%MOVIMENTA%FINANC%'
@@ -763,7 +778,7 @@ if _MF:
     _cm = set(_MV.cnj[_MV.cnj != '']); _dr = _MV[_MV.kk.isin(['d', 'e'])][['cnj', 'd', 'v']].merge(_DA[['cnj', 'di']], on='cnj')
     _dr = _dr[_dr.d >= _DA.set_index('cnj').di.reindex(_dr.cnj).values - pd.Timedelta(days=5)].groupby('cnj').v.sum()
     _DA['ban'] = _DA.cnj.isin(_cm); _DA['vd'] = _DA.cnj.map(_dr).fillna(0); _DA['cob'] = np.minimum(_DA.ab, _DA.vd)
-    TOT['mov'] = {'data': data_de(_MF), 'semp': int((_MV.cnj == '').sum()), 'r': [[mi(r.m + '-01'), r.nat, r.kk, int(r.n), float(r.v), float(r.vs)] for r in _MA.itertuples()],
+    TOT['mov'] = {'data': data_de(_MF), 'semp': int((_MV.cnj == '').sum()), 'ileg': [int(len(_ileg)), float(_ileg.v.sum())], 'r': [[mi(r.m + '-01'), r.nat, r.kk, int(r.n), float(r.v), float(r.vs)] for r in _MA.itertuples()],
                   'dup': {'n': int(len(_DA)), 'v': float(_DA.ab.sum()), 'nb': int(_DA.ban.sum()), 'vb': float(_DA.ab[_DA.ban].sum()),
                           'ncob': int((_DA.cob >= .99 * _DA.ab).sum()), 'vcob': float(_DA.cob.sum()), 'nsem': int((_DA.ban & (_DA.vd == 0)).sum()), 'vsem': float(_DA.ab[_DA.ban & (_DA.vd == 0)].sum())}}
     meta['bases']['projuris/movimentacao_financeira'] = data_de(_MF)
@@ -888,7 +903,7 @@ if not EXT and os.environ.get('DUMP_PROC'):
     _gc = c.execute(f"SELECT CAST(pasta AS VARCHAR) pasta, sum(v) cond FROM gbt WHERE cond = 1 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1").df()
     _G = _g.merge(_gc, on='pasta', how='outer'); _G['k'] = _G.pasta.map(_p2k); _G = _G[_G.k.notna()].groupby('k').agg(blq=('blq', 'sum'), blq26=('blq26', 'sum'), nblq=('nblq', 'sum'), blq_1o=('blq_1o', 'min'), blq_ult=('blq_ult', 'max'), cond=('cond', 'sum'))
     _lq = _LQ0[_LQ0.cond == 0].assign(k=lambda x: x.pasta.map(_p2k)); _lq = _lq[_lq.k.notna()]
-    _LQK = pd.DataFrame({'desp': _lq[_lq.g == 'p'].groupby('k').vr.sum(), 'lib_volta': _lq[_lq.g == 'd'].groupby('k').vr.sum()})
+    _LQK = pd.DataFrame({'desp': _lq[_lq.g == 'p'].groupby('k').vr.sum(), 'lib_desbloq': _lq[_lq.g == 'd'].groupby('k').vr.sum(), 'lib_resgate': _lq[_lq.g == 'r'].groupby('k').vr.sum()})
     if _MF:
         _mv = _MV[(_MV.cnj != '') & (_MV.kk != 'x')]
         _MVK = pd.DataFrame({'dep_jud': _mv[_mv.kk.isin(['j', 't'])].groupby('cnj').v.sum(), 'desbloq': _mv[_mv.kk == 'd'].groupby('cnj').v.sum(),
