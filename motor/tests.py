@@ -294,6 +294,26 @@ class PainelCopiasTest(TestCase):
 
 
 class PainelMontagemTest(TestCase):
+    def test_filtro_decisao_abre_no_ano_corrente_nas_duas_versoes(self):
+        for externo in (False, True):
+            html = painel.montar_html(b'{"x": 1}', externo=externo)
+            self.assertIn(painel.DE_JUDHUB, html)
+            self.assertNotIn(painel.DE_MODELO, html)
+            self.assertIn(painel.MAXM_JUDHUB, html)
+            self.assertIn("periodo_padrao", html)  # aviso do período fora da barra de filtros (fica na versão da Gestão)
+            self.assertNotIn("2026", painel.DE_JUDHUB)  # calculado pela data do dia, não fixo
+        self.assertIn("new Date().getFullYear() - Y0", painel.DE_JUDHUB)
+
+    def test_modelo_fora_do_formato_nao_monta(self):
+        from unittest import mock
+        modelo = painel.MODELO.read_text(encoding="utf-8")
+        for trecho in (painel.DE_MODELO, painel.MAXM_MODELO, painel.FOOT_MODELO):
+            with _pasta_teste() as d:
+                falso = Path(d) / "modelo.html"
+                falso.write_text(modelo.replace(trecho, "/* sem o trecho */"), encoding="utf-8")
+                with mock.patch.object(painel, "MODELO", falso), self.assertRaises(painel.PainelInvalido):
+                    painel.montar_html(b"{}", externo=False)
+
     def test_interna_tem_casos_e_excel(self):
         html = painel.montar_html(b'{"x": 1}', externo=False)
         self.assertEqual(_dados_do_html(html), {"x": 1})

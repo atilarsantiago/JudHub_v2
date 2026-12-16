@@ -12,6 +12,7 @@
   Atila em 12/12/2026) que o perfil Gestão vê e baixa.
 - O gzip dos dados sai com a hora zerada no cabeçalho (o original usa a hora atual): os dados embutidos são os mesmos, e o
   arquivo fica igual de uma montagem para outra.
+- O filtro "Decisão de (mês)" abre no 1º mês do ano corrente (DE_JUDHUB, abaixo), com um aviso do período no topo da página.
 """
 import base64
 import gzip
@@ -38,6 +39,30 @@ PROIBIDOS = ["00_DADOS", "brutas", "atualizar.py", "gerencial.py", "Downloads", 
 
 SECAO_CONSULTA = re.compile(r'<!--INT--><section id="s9">.*?</section><!--/INT-->', re.S)
 LINK_CONSULTA = '<a href="#s9">Consultar processos</a>'
+# Filtro "Decisão de (mês)": o modelo abre em "Desde jan/22" (de:-1); no JudHub abre no 1º mês do ano corrente, calculado no
+# navegador pela data do dia (em jan/2027 vira jan/2027 sozinho). A pessoa muda no filtro se quiser; "Limpar tudo" e o ✕ do
+# período voltam para "Desde jan/22", como no modelo. Vale para a interna, para a base da externa (que é desenhada com os
+# filtros padrão) e para o arquivo baixado. A cópia do modelo não muda: a troca é feita aqui, na montagem.
+DE_MODELO = "const F = {foto:'', comp:'', de:-1, ate:-1"
+DE_JUDHUB = ("const F = {foto:'', comp:'', de:((new Date().getFullYear() - Y0) * 12 > 0 ? (new Date().getFullYear() - Y0) * 12 : -1),"
+             " ate:-1")
+# ... sem passar do ano da decisão mais recente dos dados (nos primeiros dias de janeiro, antes de chegar decisão do ano novo,
+# abre em janeiro do ano anterior; o mês pedido não existiria na lista do filtro)
+MAXM_MODELO = "MAXM = mOf(D.meta.ultima_decisao);"
+MAXM_JUDHUB = MAXM_MODELO + " if (MAXM >= 0 && F.de > MAXM - MAXM % 12) F.de = MAXM - MAXM % 12;"
+# Aviso do período padrão logo abaixo do cabeçalho: os títulos do modelo dizem "desde 2022" e passam a mostrar só o período do
+# filtro. Fica fora da barra de filtros, então aparece também na versão só com totais da Gestão (a barra é tirada dela).
+FOOT_MODELO = "$('f8').innerHTML = FOOT();"
+FOOT_JUDHUB = ("if (F.de >= 0){ const pd = document.createElement('div'); pd.className = 'how'; pd.id = 'periodo_padrao';"
+               " const pq = F.de === (new Date().getFullYear() - Y0) * 12 ? 'janeiro do ano corrente'"
+               " : 'janeiro do ano da decisão mais recente nos dados';"
+               " const pv = ' Os quadros que seguem o filtro (seções 1, 3 e 4) mostram só esse período, mesmo quando o título ou a'"
+               " + ' explicação diz \"desde 2022\" ou \"desde jan/22\".';"
+               " pd.style.margin = '10px 28px'; pd.innerHTML = EXT ? '<b>Período destes números: liminares decididas a partir de '"
+               " + mlab(F.de) + '</b> (padrão do painel: ' + pq + '; esta versão só com totais não muda de período).' + pv"
+               " : '<b>O painel abre nas liminares decididas a partir de ' + mlab(F.de) + '</b> (filtro \"Decisão de (mês)\": ' + pq"
+               " + ').' + pv + ' Para ver desde 2022, escolha \"Desde jan/22\" no filtro.';"
+               " const h = document.querySelector('header'); h.parentNode.insertBefore(pd, h.nextSibling); } " + FOOT_MODELO)
 IA_SEM_PROCESSOS = {"__IA_A__": "", "__IA_B__": "", "__IA_NA__": "0", "__IA_NB__": "0", "__IA_BASES__": ""}
 
 
@@ -60,6 +85,10 @@ def montar_html(dados_json: bytes, externo: bool) -> str:
     for proib in PROIBIDOS:
         if proib in tpl:
             raise PainelInvalido("o modelo do painel cita: " + proib)
+    for trecho in (DE_MODELO, MAXM_MODELO, FOOT_MODELO):  # filtro "Decisão de" no ano corrente (ver DE_JUDHUB)
+        if tpl.count(trecho) != 1:
+            raise PainelInvalido("modelo do painel sem o trecho esperado para o filtro 'Decisão de': " + trecho[:30])
+    tpl = tpl.replace(DE_MODELO, DE_JUDHUB).replace(MAXM_MODELO, MAXM_JUDHUB).replace(FOOT_MODELO, FOOT_JUDHUB)
     # tabelas por processo para IA: o original só as preenche com --processos (lista única de processos x bases), que o
     # JudHub não usa; sem ela, o original põe estes valores vazios (gerencial.py, 16/12/2026)
     for marcador, valor in IA_SEM_PROCESSOS.items():

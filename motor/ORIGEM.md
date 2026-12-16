@@ -87,8 +87,19 @@ Igual ao `gerencial.py` original, sem mudar o modelo:
   linha por caso e NUNCA é servida; (2) `externo_estatico.py` (cópia exata do original) abre a base num navegador sem tela
   (Playwright + Chromium) e grava só o que está desenhado com os filtros padrão: totais, barras e gráficos, sem dados por caso
   e sem scripts. Essa é a versão SÓ COM TOTAIS aprovada pelo Atila em 12/12/2026, a única que o perfil Gestão vê e baixa;
-- diferença única da montagem: o gzip dos dados sai com a hora zerada no cabeçalho (o original usa a hora atual). Os dados
-  embutidos são os mesmos; só o arquivo fica igual de uma montagem para outra;
+- diferenças da montagem:
+  - o gzip dos dados sai com a hora zerada no cabeçalho (o original usa a hora atual). Os dados embutidos são os mesmos; só o
+    arquivo fica igual de uma montagem para outra;
+  - filtro "Decisão de (mês)" (pedido do Atila, 16/12/2026): o modelo abre em "Desde jan/22"; o JudHub troca, na montagem, o
+    valor inicial do filtro (`de:-1` em `const F = {...}`) pelo 1º mês do ano corrente, calculado no navegador pela data do
+    dia (em jan/2027 vira jan/2027 sozinho), sem passar do ano da decisão mais recente dos dados (nos primeiros dias de
+    janeiro, sem decisão do ano novo ainda, abre em janeiro do ano anterior). A pessoa muda no filtro; "Limpar tudo" e o ✕ do
+    período voltam para "Desde jan/22", como no modelo. Vale para a interna, para a versão só com totais da Gestão (que é
+    desenhada com os filtros padrão na hora da rodada, então mostra o ano corrente da data da rodada) e para o "Baixar HTML"
+    (o mesmo arquivo). Como os títulos do modelo dizem "desde 2022", a montagem põe logo abaixo do cabeçalho um aviso do período
+    padrão (fora da barra de filtros, então fica também na versão da Gestão). A cópia do modelo não muda; se um dos trechos
+    trocados sumir do modelo, a montagem para (`PainelInvalido`). Vale a partir da primeira rodada montada com esta versão;
+    rodadas já gravadas continuam abrindo em "Desde jan/22";
 - as mesmas travas do original: o modelo não pode citar pasta local nem rotina, e a versão externa não cita o painel de
   auditoria.
 
