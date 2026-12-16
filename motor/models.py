@@ -70,3 +70,19 @@ class Conferencia(models.Model):
     class Meta:
         ordering = ["-quando", "-id"]
         default_permissions = ()
+
+
+class AcompanhamentoRodada(models.Model):
+    """Totais do acompanhamento de cada rodada bem-sucedida do motor (o retrato por processo fica na pasta da rodada)."""
+    rodada = models.CharField(max_length=60, unique=True)
+    concluida_em = models.DateTimeField()
+    data_planilha = models.CharField(max_length=10, blank=True)
+    totais = models.JSONField(default=dict)
+    mudancas = models.JSONField(default=dict)
+    conferencia_ok = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-concluida_em"]
+
+    def __str__(self):
+        return self.rodada
