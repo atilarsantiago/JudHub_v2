@@ -15,6 +15,11 @@
   nav.menu a { margin-right:14px; color:var(--destaque); text-decoration:none; }
   nav.menu a:hover { text-decoration:underline; }
   .suave { color:var(--suave); }
+  table.tabela { border-collapse:collapse; width:100%; font-size:13px; }
+  table.tabela th, table.tabela td { border-bottom:1px solid var(--linha); padding:6px 8px; text-align:left; vertical-align:top; }
+  table.tabela th { background:var(--fundo); font-weight:600; }
+  dl.campos { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px 16px; margin:0; }
+  dl.campos dt { color:var(--suave); font-size:12px; } dl.campos dd { margin:0; font-size:14px; }
   .aviso { background:#fff8e6; border:1px solid #f0d48a; border-radius:6px; padding:10px 14px; }
   .cartao { background:#fff; border:1px solid var(--linha); border-radius:8px; padding:20px; }
   button, .botao { background:var(--destaque); color:#fff; border:0; border-radius:6px; padding:9px 16px; font-size:15px; cursor:pointer; }
@@ -26,7 +31,7 @@
 <body>
 <header>
   <div><strong style="margin-right:20px">JudHub</strong>
-  {% if user.is_authenticated %}<nav class="menu" style="display:inline"><a href="{% url 'inicio' %}">Início</a>{% if perms.contas.ver_paineis %}<a href="{% url 'motor:painel' %}">Painel gerencial</a>{% endif %}{% block menu_extra %}{% endblock %}</nav>{% endif %}</div>
+  {% if user.is_authenticated %}<nav class="menu" style="display:inline"><a href="{% url 'inicio' %}">Início</a>{% if perms.contas.ver_paineis %}<a href="{% url 'motor:painel' %}">Painel gerencial</a>{% endif %}{% if perms.contas.buscar_processos %}<a href="{% url 'motor:busca' %}">Busca de processos</a>{% endif %}{% if perms.contas.carregar_bases %}<a href="{% url 'motor:atualizar' %}">Atualizar os dados</a>{% endif %}{% block menu_extra %}{% endblock %}</nav>{% endif %}</div>
   {% if user.is_authenticated %}
   <form method="post" action="{% url 'contas:sair' %}">{% csrf_token %}<span style="margin-right:12px;color:var(--suave)">{{ user.get_username }}</span><button type="submit">Sair</button></form>
   {% endif %}

@@ -3,7 +3,16 @@
 <div class="cartao">
   <h2 style="margin-top:0">Olá, {{ user.first_name|default:user.get_username }}</h2>
   <p>Perfil: {% for p in perfis %}{{ p }}{% if not forloop.last %}, {% endif %}{% empty %}nenhum perfil atribuído{% endfor %}</p>
-  <p style="color:var(--suave)">Fase 0: login, perfis e registro de auditoria. Painel gerencial e busca de processos chegam na Fase 1.</p>
-  {% if user.is_staff and perms.contas.administrar_usuarios or user.is_staff and perms.contas.ver_auditoria %}<p><a class="botao" href="{% url 'admin:index' %}">Administração</a></p>{% endif %}
+  {% if dados.rodada %}
+    <p>Dados atualizados em {{ dados.concluida|date:"d/m/Y H:i"|default:dados.gerado }}. Data das bases: {% for nome, data in dados.datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+  {% else %}
+    <p class="aviso">Ainda não há rodada do motor pronta.{% if perms.contas.carregar_bases %} Use "Atualizar os dados" abaixo.{% endif %}</p>
+  {% endif %}
+  <p style="display:flex;gap:10px;flex-wrap:wrap">
+    {% if perms.contas.ver_paineis %}<a class="botao" href="{% url 'motor:painel' %}">Painel gerencial</a>{% endif %}
+    {% if perms.contas.buscar_processos %}<a class="botao" href="{% url 'motor:busca' %}">Busca de processos</a>{% endif %}
+    {% if perms.contas.carregar_bases %}<a class="botao" href="{% url 'motor:atualizar' %}">Atualizar os dados</a>{% endif %}
+    {% if user.is_staff and perms.contas.administrar_usuarios or user.is_staff and perms.contas.ver_auditoria %}<a class="botao" href="{% url 'admin:index' %}">Administração</a>{% endif %}
+  </p>
 </div>
 {% endblock %}

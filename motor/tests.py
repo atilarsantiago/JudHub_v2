@@ -3,9 +3,12 @@ Os que leem as bases reais são pulados quando a pasta das bases não existe (no
 import hashlib
 import importlib
 import io
+import os
 import re
 import tempfile
 import unittest
+
+from django.utils.html import escape
 from pathlib import Path
 
 from django.conf import settings
@@ -99,6 +102,8 @@ class BasesReaisTest(TestCase):
         with tempfile.TemporaryDirectory(dir=base) as d, override_settings(PASTA_DADOS=Path(d)):
             call_command("rodar_motor", usuario="teste", stdout=io.StringIO())
             self.assertEqual(len(list((Path(d) / "motor").glob("*/dados.json"))), 1)
+            from motor import painel as _p
+            self.assertIsNotNone(_p.ultima_rodada())  # completa: painéis, versão externa conferida e base de consulta
             self.assertEqual(list((Path(d) / "tmp").iterdir()), [])  # temporários apagados
         r = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.RODADA_MOTOR)
         self.assertEqual(r.detalhe["resultado"], "ok")
@@ -198,6 +203,7 @@ def _rodada_de_teste(raiz, nome="2026-12-16_090000_1", completa=True):
     (pasta / painel.ARQ_EXTERNO).write_text(_EXTERNA_FIXA, encoding="utf-8")
     (pasta / painel.ARQ_EXTERNO_INTERATIVO).write_text(painel.montar_html(b'{"x": 1}', externo=True), encoding="utf-8")
     (pasta / painel.MARCA).write_text(_json.dumps({"versao_montagem": painel.VERSAO_MONTAGEM}), encoding="utf-8")
+    _consulta_vazia(pasta)
     if completa:
         (pasta / "resumo.json").write_text(_json.dumps({"resumo_do_motor": {"gerado": "16/12/2026 09:00", "bases": {
             "projuris/andamentos": "2026-12-15", "pbl/liminares": "2026-12-11", "planilha": "2026-12-15"}}}), encoding="utf-8")
@@ -414,3 +420,215 @@ class RetratoTest(TestCase):
             self.assertEqual(list((Path(d) / "motor").glob("*/resumo.json")), [])
         r = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.RODADA_MOTOR)
         self.assertEqual(r.detalhe["resultado"], "falhou")
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Busca e ficha (motor/consulta.py e motor/busca_views.py)
+from motor import consulta  # noqa: E402
+
+
+def _consulta_vazia(pasta):
+    """Base de consulta só com a estrutura (sem nenhuma linha): testa permissões e validações sem dado de processo."""
+    import duckdb
+    c = duckdb.connect(str(Path(pasta) / consulta.ARQUIVO))
+    c.execute("CREATE TABLE indice (chave VARCHAR, numero VARCHAR, pastas VARCHAR, projuris BOOLEAN, pbl BOOLEAN, "
+              "planilha BOOLEAN, motor BOOLEAN)")
+    c.execute("CREATE TABLE processos (chave VARCHAR, pasta VARCHAR, numero VARCHAR)")
+    c.execute("CREATE TABLE motor_liminares (cnj VARCHAR, pasta VARCHAR, liminar_n INTEGER)")
+    c.execute("CREATE TABLE motor_meta AS SELECT '2026-12-15' AS foto, '15/12/2026 21:51' AS gerado")
+    c.execute("CREATE TABLE planilha (chave VARCHAR, aba VARCHAR)")
+    c.execute("CREATE TABLE fontes (base VARCHAR, data VARCHAR)")
+    c.close()
+
+
+class TermoTest(TestCase):
+    def test_so_numero_e_pontuacao(self):
+        mascara = "%07d-%02d.%04d.%d.%02d.%04d" % (0, 0, 0, 0, 0, 0)  # só o formato, com zeros (nenhum processo real)
+        for ok in (mascara, "123456", "12.345", "1234/2026"):
+            self.assertTrue(consulta.termo_valido(ok), ok)
+        for ruim in ("", "12", "Maria", "123 Silva", "1" * 41, "12%34", "'; drop"):
+            self.assertFalse(consulta.termo_valido(ruim), ruim)
+
+
+class BuscaTelaTest(TestCase):
+    def setUp(self):
+        self._t = _pasta_teste()
+        t = self._t.__enter__()
+        self._ov = override_settings(PASTA_DADOS=t)
+        self._ov.enable()
+        self.pasta = _rodada_de_teste(t)
+
+    def tearDown(self):
+        self._ov.disable()
+        self._t.__exit__(None, None, None)
+
+    def test_gestao_e_sem_perfil_nao_buscam(self):
+        for perfil in (GESTAO, None):
+            self.client.force_login(_usuario(f"b_{perfil or 'sem'}"[:30], perfil))
+            self.assertEqual(self.client.get(reverse("motor:busca") + "?q=12345").status_code, 403)
+            self.assertEqual(self.client.get(reverse("motor:ficha", args=["12345678"])).status_code, 403)
+        self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.BUSCA).exists())
+
+    def test_busca_por_nome_recusada_sem_registro(self):
+        self.client.force_login(_usuario("b_analista", ANALISTA))
+        r = self.client.get(reverse("motor:busca") + "?q=Maria")
+        self.assertContains(r, "Nomes não são aceitos")
+        self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.BUSCA).exists())
+
+    def test_busca_registra_so_os_digitos(self):
+        self.client.force_login(_usuario("b_analista", ANALISTA))
+        r = self.client.get(reverse("motor:busca") + "?q=0001234-56.2026")
+        self.assertContains(r, "Nenhum processo encontrado")
+        reg = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.BUSCA)
+        self.assertEqual(reg.detalhe["termo"], "0001234562026")
+        self.assertEqual(reg.detalhe["resultados"], 0)
+
+    def test_ficha_inexistente_e_chave_invalida(self):
+        self.client.force_login(_usuario("b_analista", ANALISTA))
+        self.assertEqual(self.client.get(reverse("motor:ficha", args=["12345678"])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("motor:ficha", args=["12ab"])).status_code, 404)
+        self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.FICHA).exists())
+
+    def test_sem_base_de_consulta(self):
+        (self.pasta / consulta.ARQUIVO).unlink()
+        self.client.force_login(_usuario("b_analista", ANALISTA))
+        self.assertContains(self.client.get(reverse("motor:busca") + "?q=12345"), "Ainda não há rodada")
+
+
+RODADA_CONSULTA = RODADA_REAL if RODADA_REAL is not None and (RODADA_REAL / consulta.ARQUIVO).is_file() else None
+
+
+@unittest.skipUnless(RODADA_CONSULTA is not None, "sem rodada real com base de consulta nesta máquina (no GitHub não há)")
+class BuscaRealTest(TestCase):
+    """Com a última rodada real: busca rápida, ficha completa e dados pessoais só para quem pode. Nada é impresso."""
+
+    def setUp(self):
+        con = consulta.abrir(RODADA_CONSULTA)
+        try:
+            self.chave = con.execute("""SELECT m.cnj FROM motor_liminares m JOIN processos p ON p.chave = m.cnj
+                                        WHERE p.autor IS NOT NULL AND m.cnj <> '' ORDER BY m.cnj LIMIT 1""").fetchone()[0]
+            self.autor = con.execute("SELECT autor FROM processos WHERE chave = ? AND autor IS NOT NULL LIMIT 1",
+                                     [self.chave]).fetchone()[0]
+        finally:
+            con.close()
+
+    def test_busca_rapida_e_acha(self):
+        import time
+        self.client.force_login(_usuario("r_analista", ANALISTA))
+        for termo in (self.chave, self.chave[-9:], self.chave[:7]):
+            t = time.monotonic()
+            r = self.client.get(reverse("motor:busca") + "?q=" + termo)
+            self.assertLess(time.monotonic() - t, 2.0)
+            esperado = reverse("motor:ficha", args=[self.chave]) if termo == self.chave else "<table"
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(esperado in r.content.decode(), "a busca não achou")  # sem imprimir a página
+
+    def test_ficha_e_dados_pessoais(self):
+        from django.contrib.auth.models import Permission
+        self.client.force_login(_usuario("r_analista", ANALISTA))
+        r = self.client.get(reverse("motor:ficha", args=[self.chave]))
+        self.assertEqual(r.status_code, 200)
+        html = r.content.decode("utf-8")
+        for secao in ("ProJuris", "Liminares no painel", "Bloqueios e garantias", "Últimos andamentos", "PBL", "Planilha"):
+            self.assertIn(secao, html)
+        self.assertTrue(escape(self.autor) in html, "o nome do autor não aparece para quem pode ver")
+        self.assertTrue(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.FICHA, usuario_nome="r_analista").exists())
+        so_busca = _usuario("r_so_busca", None)
+        so_busca.user_permissions.add(Permission.objects.get(codename="buscar_processos"))
+        self.client.force_login(so_busca)
+        r = self.client.get(reverse("motor:ficha", args=[self.chave]))
+        self.assertEqual(r.status_code, 403)  # a ficha exige ver_dados_pessoais
+        self.assertFalse(self.autor in r.content.decode("utf-8") or escape(self.autor) in r.content.decode("utf-8"),
+                         "o nome do autor aparece para quem não pode ver")  # sem imprimir o nome
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Atualizar os dados pela tela (motor/atualizacao.py)
+from motor import atualizacao  # noqa: E402
+
+
+class AtualizacaoTest(TestCase):
+    def setUp(self):
+        self._t = _pasta_teste()
+        t = self._t.__enter__()
+        self._ov = override_settings(PASTA_DADOS=t)
+        self._ov.enable()
+
+    def tearDown(self):
+        self._ov.disable()
+        self._t.__exit__(None, None, None)
+
+    def test_uma_de_cada_vez_e_trava_abandonada_some(self):
+        import os
+        cod = atualizacao.assumir("a")  # este processo (vivo) é o dono
+        with self.assertRaises(atualizacao.JaRodando):
+            atualizacao.assumir("b")
+        atualizacao.soltar(cod)
+        self.assertIsNone(atualizacao.ler_trava())
+        # trava de processo que não existe mais é descartada
+        atualizacao.arq_trava().write_text(_json.dumps({"codigo": "x", "pid": 999999999}), encoding="utf-8")
+        self.assertIsNone(atualizacao.ler_trava())
+        cod = atualizacao.assumir("c")
+        self.assertEqual(atualizacao.ler_trava()["pid"], os.getpid())
+        atualizacao.soltar(cod)
+
+    def test_trava_corrompida_antiga_nao_prende(self):
+        import time as _time
+        a = atualizacao.arq_trava()
+        a.parent.mkdir(parents=True, exist_ok=True)
+        a.write_text("", encoding="utf-8")  # o processo morreu entre criar e gravar
+        self.assertIsNotNone(atualizacao.ler_trava())  # recém-criada: ainda pode estar sendo gravada
+        velho = _time.time() - atualizacao.ILEGIVEL_S - 5
+        os.utime(a, (velho, velho))
+        self.assertIsNone(atualizacao.ler_trava())
+        atualizacao.soltar(atualizacao.assumir("c"))
+
+    def test_trava_velha_vale_como_abandonada(self):
+        """Número de processo reaproveitado pelo Windows: a trava mais velha que a validade não prende para sempre."""
+        import time as _time
+        cod = atualizacao.assumir("a")  # dono vivo (este processo)
+        velho = _time.time() - atualizacao.VALIDADE_S - 60
+        os.utime(atualizacao.arq_trava(), (velho, velho))
+        self.assertIsNone(atualizacao.ler_trava())
+        cod2 = atualizacao.assumir("b")
+        self.assertNotEqual(cod, cod2)
+        atualizacao.soltar(cod2)
+
+    def test_linha_de_comando_recusa_com_rodada_em_andamento(self):
+        cod = atualizacao.assumir("tela")
+        try:
+            with self.assertRaises(CommandError):
+                call_command("rodar_motor", usuario="outro", stdout=io.StringIO())
+            self.assertIsNotNone(atualizacao.ler_trava())  # a trava de quem está rodando continua
+        finally:
+            atualizacao.soltar(cod)
+
+    def test_tela_inicia_uma_vez_e_so_quem_carrega_bases(self):
+        from unittest import mock
+        self.client.force_login(_usuario("a_gestao", GESTAO))
+        self.assertEqual(self.client.get(reverse("motor:atualizar")).status_code, 403)
+        self.assertEqual(self.client.post(reverse("motor:atualizar")).status_code, 403)
+        self.client.force_login(_usuario("a_analista", ANALISTA))
+        processo = mock.Mock(pid=os.getpid())  # "processo" vivo: a trava fica de pé
+        with mock.patch.object(atualizacao.subprocess, "Popen", return_value=processo) as popen:
+            self.assertEqual(self.client.post(reverse("motor:atualizar")).status_code, 302)
+            self.assertEqual(popen.call_count, 1)
+            comando, amb = popen.call_args.args[0], popen.call_args.kwargs["env"]
+            self.assertEqual(comando[2:4], ["rodar_motor", "--usuario=a_analista"])
+            self.assertEqual(amb["JUDHUB_TRAVA"], atualizacao.ler_trava()["codigo"])
+            r = self.client.post(reverse("motor:atualizar"))
+            self.assertContains(r, "Já há uma atualização")
+            self.assertEqual(popen.call_count, 1)
+            self.assertContains(self.client.get(reverse("motor:atualizar")), "Rodando")
+
+    def test_inicio_mostra_atalhos_conforme_o_perfil(self):
+        _rodada_de_teste(settings.PASTA_DADOS)
+        casos = {GESTAO: ({"motor:painel"}, {"motor:busca", "motor:atualizar"}),
+                 ANALISTA: ({"motor:painel", "motor:busca", "motor:atualizar"}, set())}
+        for perfil, (tem, nao) in casos.items():
+            self.client.force_login(_usuario(f"i_{perfil}"[:30], perfil))
+            html = self.client.get(reverse("inicio")).content.decode("utf-8")
+            self.assertIn("15/12/2026", html)  # data das bases
+            for n in tem:
+                self.assertIn(f'href="{reverse(n)}"', html, (perfil, n))
+            for n in nao:
+                self.assertNotIn(f'href="{reverse(n)}"', html, (perfil, n))

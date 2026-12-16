@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block titulo %}Busca de processos · JudHub{% endblock %}
+{% block conteudo %}
+<div class="cartao">
+  <h2 style="margin-top:0">Busca de processos</h2>
+  {% if sem_rodada %}
+  <p class="aviso">Ainda não há rodada do motor com a base de consulta pronta. Quem tem o perfil de carga atualiza os dados na página inicial.</p>
+  {% else %}
+  <form method="get" style="display:flex;gap:8px;align-items:center">
+    <input type="text" name="q" value="{{ termo }}" placeholder="número do processo, pasta ou parte do número" autofocus style="margin:0" maxlength="40" inputmode="numeric">
+    <button type="submit">Buscar</button>
+  </form>
+  <p class="suave" style="font-size:13px">Com ou sem pontuação. Procura no ProJuris, na PBL, na planilha da Judicialização e nos casos do painel.</p>
+  {% if erro %}<p class="erro">{{ erro }}</p>{% endif %}
+  {% if resultados is not None %}
+    {% if resultados %}
+    <table class="tabela">
+      <thead><tr><th>Processo</th><th>Pasta</th><th>Onde aparece</th></tr></thead>
+      <tbody>{% for r in resultados %}<tr><td>{% if abre_ficha %}<a href="{% url 'motor:ficha' r.chave %}">{{ r.numero }}</a>{% else %}{{ r.numero }}{% endif %}</td><td>{{ r.pastas }}</td><td>{{ r.fontes }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% if mais %}<p class="suave">Mostrando os 50 primeiros. Digite mais números para afunilar.</p>{% endif %}
+    {% else %}<p>Nenhum processo encontrado.</p>{% endif %}
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

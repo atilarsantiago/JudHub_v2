@@ -15,7 +15,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import painel
+from motor import atualizacao, consulta, painel
 
 
 class Command(BaseCommand):
@@ -30,7 +30,12 @@ class Command(BaseCommand):
         inicio = dt.datetime.now()
         detalhe = {"comando": "rodar_motor", "inicio": inicio.isoformat(timespec="seconds")}
         tmp = None
+        trava = None
         try:
+            try:
+                trava = atualizacao.assumir(quem)  # uma rodada de cada vez (tela ou linha de comando)
+            except atualizacao.JaRodando as e:
+                raise CommandError(str(e))
             hist = ex.achar_historico(op.get("historico"))
             detalhe["historico"] = {"arquivo": hist.name,
                                     "alterado_em": dt.datetime.fromtimestamp(hist.stat().st_mtime).isoformat(timespec="seconds")}
@@ -47,6 +52,10 @@ class Command(BaseCommand):
             dados = json.loads(saida.read_text(encoding="utf-8"))
             tot = ex.totais(dados, hist)
             painel.gravar_paineis(pasta, tmp)
+            # base de consulta da busca e da ficha (só leitura das bases; números do motor desta mesma rodada)
+            consulta.construir(ex.pasta_prontas(), saida, pasta / consulta.ARQUIVO, tmp / "duckdb")
+            if ex.retrato_das_bases(hist) != bases_antes:
+                raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             detalhe.update(resultado="ok", duracao_s=segundos, bases=resumo.get("bases", {}), saida=str(saida), totais=tot)
             # resumo.json por último: é ele que marca a rodada como completa para as telas
             # o registro vem antes: rodada que não ficou registrada não é servida
@@ -64,7 +73,11 @@ class Command(BaseCommand):
             registrar(None, RegistroAuditoria.Evento.RODADA_MOTOR, usuario_nome=quem, **detalhe)
             raise
         finally:
-            if tmp is not None:
-                ex.apagar_tmp(tmp)
+            try:
+                if tmp is not None:
+                    ex.apagar_tmp(tmp)
+            finally:
+                if trava is not None:
+                    atualizacao.soltar(trava)
         self.stdout.write(self.style.SUCCESS(f"Motor rodou em {segundos} s. Saída: {saida}"))
         self.stdout.write(json.dumps(tot, ensure_ascii=False, indent=1))

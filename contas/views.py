@@ -69,4 +69,5 @@ def entrar_administracao(request):
 
 def inicio(request):
     perfis = list(request.user.groups.values_list("name", flat=True))
-    return render(request, "inicio.html", {"perfis": perfis})
+    from motor.views import situacao_dos_dados
+    return render(request, "inicio.html", {"perfis": perfis, "dados": situacao_dos_dados()})
