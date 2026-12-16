@@ -241,6 +241,12 @@ class PainelMontagemTest(TestCase):
         for marca in ("__DADOS__", "__XLSX__", "<!--INT-->", "/*INT*/", "__IA_A__", "__IA_B__", "__IA_NA__", "__IA_NB__",
                       "__IA_BASES__", 'id="s9"', 'href="#s9"'):
             self.assertNotIn(marca, html)
+        # só a seção de consulta sai: o resto do painel fica inteiro
+        modelo = painel.MODELO.read_text(encoding="utf-8")
+        for parte in ('id="s0c"', 'id="s8"', 'id="modal"', 'href="#s7"', 'id="s7"', 'id="s6"'):
+            self.assertIn(parte, html)
+        sem_secao = painel.SECAO_CONSULTA.sub("", modelo).replace(painel.LINK_CONSULTA, "")
+        self.assertEqual(len(modelo) - len(sem_secao), len(painel.SECAO_CONSULTA.search(modelo).group(0)) + len(painel.LINK_CONSULTA))
 
     def test_externa_sem_casos_busca_nem_excel(self):
         html = painel.montar_html(b'{"x": 2}', externo=True)
@@ -672,10 +678,12 @@ class TotaisTest(TestCase):
         import subprocess
         tmp = ex.criar_tmp("teste_amb")
         try:
-            with mock.patch.dict(os.environ, {"CORTE": "2024-01-01", "DUMP_PROC": "C:/x.pkl", "corte": "2024-01-01"}), \
+            with mock.patch.dict(os.environ, {"CORTE": "2024-01-01", "DUMP_PROC": "C:/x.pkl"}), \
+                    mock.patch("motor.execucao.pasta_prontas", return_value=tmp), \
                     mock.patch("motor.execucao.subprocess.run", side_effect=falso):
                 with self.assertRaises(CommandError):
                     ex.rodar(ex.SCRIPT_APP, tmp / "x.json", "h.csv.gz", tmp)
         finally:
             ex.apagar_tmp(tmp)
+        self.assertIn("PYTHONHASHSEED", visto)  # o motor foi mesmo chamado
         self.assertFalse({k.upper() for k in visto} & {"CORTE", "DUMP_PROC"})
