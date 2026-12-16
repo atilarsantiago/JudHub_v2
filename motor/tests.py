@@ -66,6 +66,63 @@ class CopiasTest(TestCase):
         self.assertIn("os.environ['JUDHUB_MOTOR_TMP']", s)
 
 
+class LeituraNumeroTest(TestCase):
+    """Leitura do número do processo na movimentação judicial (regras.numero_processo, 16/12/2026): a conferência da própria
+    consolidação (21 formatos montados no código, sem número real) passa aqui e roda em toda rodada do motor."""
+
+    def _regras(self):
+        import sys
+        sys.path.insert(0, str(ex.NUCLEO))
+        try:
+            return importlib.import_module("regras")
+        finally:
+            sys.path.remove(str(ex.NUCLEO))
+
+    def test_confere_leitura_passa(self):
+        regras = self._regras()
+        self.assertEqual(regras.confere_leitura(), 21)
+
+    def test_leituras_de_exemplo(self):
+        regras = self._regras()
+        n = regras._N1  # número montado pelo próprio regras.py (dígito verificador certo, não é de processo real)
+        m = f"{n[:7]}-{n[7:9]}.{n[9:13]}.{n[13]}.{n[14:16]}.{n[16:]}"
+        self.assertTrue(regras.dv_cnj(n))
+        self.assertEqual(regras.numero_processo("REG RESGATE JUDICIAL\u00a0" + m + " REF"), n)  # espaço invisível, no meio
+        self.assertEqual(regras.numero_processo(m.replace("-", "\u2013")), n)  # traço trocado
+        self.assertEqual(regras.numero_processo("RESGATE JUDICIAL"), "")
+        self.assertFalse(regras.parece_ter_numero("APLICACAO 123"))
+
+    def test_motor_confere_a_leitura_em_toda_rodada(self):
+        s = ex.SCRIPT_APP.read_text(encoding="utf-8")
+        self.assertIn("confere_leitura()", s)
+        self.assertIn("leitura nova perdeu", s)  # e para a rodada se a leitura nova perder um número que a antiga lia
+        # as duas frases que o JudHub reconhece na saída de erro (motor/execucao.py)
+        self.assertIn("leitura do número do processo com erro", (ex.NUCLEO / "regras.py").read_text(encoding="utf-8"))
+
+    def test_conferencia_que_falha_para_a_rodada_e_nao_publica(self):
+        with _pasta_teste() as d, override_settings(PASTA_DADOS=Path(d), PASTA_BASES_CONSOLIDADAS=Path(d) / "bases",
+                                                    AREA_FONTES=Path(d) / "consolidacao"):
+            (Path(d) / "bases" / "prontas").mkdir(parents=True)  # sem bases reais (também roda no GitHub)
+            falso = Path(d) / "motor_falso.py"  # um motor que para como o gerencial_dados para na conferência
+            falso.write_text("raise AssertionError('leitura do número do processo com erro: [(\"x\", \"\", \"y\")]')\n",
+                             encoding="utf-8")
+            hist = Path(d) / "historico.csv.gz"
+            hist.write_bytes(b"")
+            with self.assertRaises(CommandError) as cm:
+                ex.rodar(falso, Path(d) / "s.json", hist, ex.criar_tmp("t"))
+            self.assertIn("conferência da leitura do número do processo", str(cm.exception))
+            self.assertIn("continua na rodada anterior", str(cm.exception))
+            from unittest import mock
+            with mock.patch.object(ex, "SCRIPT_APP", falso), \
+                    mock.patch.object(ex, "retrato_das_bases", return_value=[]), self.assertRaises(CommandError):
+                call_command("rodar_motor", historico=str(hist), usuario="teste", stdout=io.StringIO())
+            self.assertIsNone(painel.ultima_rodada())  # nada publicado: o painel segue na rodada anterior
+            self.assertEqual(list((Path(d) / "motor").glob("*/resumo.json")), [])
+        r = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.RODADA_MOTOR)
+        self.assertEqual(r.detalhe["resultado"], "falhou")
+        self.assertIn("conferência da leitura", r.detalhe["erro"])
+
+
 class PastasTest(TestCase):
     def test_nao_grava_fora_da_pasta_de_dados(self):
         with _pasta_teste() as d, override_settings(PASTA_DADOS=Path(d) / "dados",
@@ -99,7 +156,10 @@ class BasesReaisTest(TestCase):
     def test_rodar_motor_com_bases_reais(self):
         base = Path(settings.PASTA_DADOS) / "tmp"  # dados reais só dentro de C:\JudHub\dados
         base.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=base) as d, override_settings(PASTA_DADOS=Path(d)):
+        # bases da consolidação (a área das fontes do JudHub pode receber base nova do agendador no meio do teste); o caminho
+        # da área das fontes é coberto pelos testes de motor/tests_fontes.py e pela rodada automática
+        with tempfile.TemporaryDirectory(dir=base) as d, \
+                override_settings(PASTA_DADOS=Path(d), AREA_FONTES=Path(d) / "consolidacao"):
             call_command("rodar_motor", usuario="teste", stdout=io.StringIO())
             self.assertEqual(len(list((Path(d) / "motor").glob("*/dados.json"))), 1)
             from motor import painel as _p
@@ -227,7 +287,7 @@ class PainelCopiasTest(TestCase):
         if not original.is_file():
             self.skipTest("original da consolidação não está nesta máquina")
         b = original.read_bytes()
-        if hashlib.md5(b).hexdigest() != "f956f02f26a0b52a6bf27be2e49326aa":
+        if hashlib.md5(b).hexdigest() != "afc28115ce5f882529d06150f947e614":
             self.skipTest("o original da consolidação mudou depois da cópia (o CopiasTest acusa se a cópia ficar para trás)")
         trocado = re.sub(rb'placeholder="ex\.: [^"]*"', 'placeholder="um número de processo por linha (com ou sem pontuação)"'.encode(), b)
         self.assertEqual(trocado, painel.MODELO.read_bytes())

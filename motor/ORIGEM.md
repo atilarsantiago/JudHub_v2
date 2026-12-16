@@ -5,14 +5,15 @@ As regras e o motor gerencial são **cópias** dos arquivos que geram o painel g
 com teste de ouro e explicação de qualquer número que mudar.
 
 Copiados em 15/12/2026. `gerencial_dados.py` e `gerencial_template.html` foram trocados em 16/12/2026 pela versão com
-histórico desde 2022 (veja "Atualização de 16/12/2026" no fim).
+histórico desde 2022 e, no mesmo dia, junto com `regras.py`, pela versão com os conceitos do jurídico e a nova leitura do número
+do processo (veja as atualizações de 16/12/2026 no fim).
 
 | Arquivo | md5 do original | md5 da cópia | Situação |
 | --- | --- | --- | --- |
-| `regras.py` | `d6030c83deb0f115977753a3e1fa9b00` | `d6030c83deb0f115977753a3e1fa9b00` | cópia exata |
+| `regras.py` | `ac2e6819301a7c77404aa7edb126bc4e` | `ac2e6819301a7c77404aa7edb126bc4e` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
-| `gerencial_dados.py` | `0aeee2660b28b45dfc67e6538773662c` | `b3c6d9b194ff1586b00917b737a88716` | 4 mudanças de encaixe (abaixo) |
-| `gerencial_template.html` | `f956f02f26a0b52a6bf27be2e49326aa` | `7e89ea79c7dcf448c268275ccf2c2d90` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
+| `gerencial_dados.py` | `bba25cd2212e93f20fe9af87877973fa` | `b2c7b8fe1a26bf98ac58023502611251` | 4 mudanças de encaixe (abaixo) |
+| `gerencial_template.html` | `afc28115ce5f882529d06150f947e614` | `85efa18840277d216e4a469144c44ea2` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
 | `externo_estatico.py` | `8c0603d0b71e03a4f150e2c7cb662374` | `8c0603d0b71e03a4f150e2c7cb662374` | cópia exata, em `motor/` |
 
@@ -37,7 +38,7 @@ As mudanças tratam só de onde ler e gravar. Nenhuma linha de cálculo mudou.
 @@ linha 27: histórico do painel de auditoria passa a ser obrigatório (antes: padrão em ~/mnt/Downloads/...)
 -HIST = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser('~/mnt/Downloads/Painel Judicializacao/historico.csv.gz')
 +HIST = sys.argv[2]   # JudHub: histórico do painel de auditoria é obrigatório (era padrão em ~/mnt/Downloads)
-@@ linha 40: pasta temporária do DuckDB vem do comando (antes: ~/conv_tmp)
+@@ linha 42 do original: pasta temporária do DuckDB vem do comando (antes: ~/conv_tmp)
 -c.execute(f"SET temp_directory='{os.path.expanduser('~/conv_tmp')}'")
 +c.execute(f"SET temp_directory='{os.environ['JUDHUB_MOTOR_TMP']}'")   # JudHub: temporários na pasta do comando (era ~/conv_tmp)
 ```
@@ -147,3 +148,28 @@ temporária do JudHub (o `~/conv_tmp` delas fica em `C:\JudHub\dados\tmp`). Copi
 
 O md5 é conferido pelo teste `motor.tests_fontes.ConversaoCopiasTest`; o `ConversaoRealTest` converte a planilha V7 da
 consolidação e confere a esteira geral com a que a consolidação gerou.
+
+## Atualização de 16/12/2026 (tarde): conceitos do jurídico e leitura do número do processo
+
+A consolidação mudou duas vezes depois da cópia da manhã (versões anteriores guardadas por ela em
+`codigo\versoes_antes_conceitos_juridico` e `codigo\versoes_antes_leitura_numero`). As cópias foram trocadas pelas atuais, com as
+mesmas 4 mudanças de encaixe em `gerencial_dados.py` e o mesmo texto de exemplo trocado no modelo; `areas.py`,
+`gerencial_xlsx.js` e `externo_estatico.py` não mudaram. O `ia_processos.py` da consolidação também mudou, mas não faz parte do
+JudHub.
+
+1. **Conceitos do jurídico** (`regras.py`, `gerencial_dados.py`, modelo):
+   - "Resgatado" passa a ser só o que voltou do depósito judicial (resgate judicial, ou desbloqueio lançado numa garantia de
+     depósito judicial); "Desbloqueado" é o que voltou direto, sem passar pelo depósito. As duas formas continuam somadas no
+     devolvido (`vd`); a parte resgate judicial vai à parte (`vrj`);
+   - o bloqueio em excesso desfeito entra no mês do bloqueio que ele desfaz (antes: no mês do desbloqueio);
+   - texto do "Como ler" da movimentação ajustado.
+2. **Leitura do número do processo na movimentação judicial** (`regras.numero_processo`): o número é achado também com espaço
+   invisível, no meio do texto, com separador trocado, colado em outro, com zero a mais na frente, e é escolhido pelo dígito
+   verificador. Em toda rodada o motor:
+   - chama `regras.confere_leitura()` (21 formatos montados no próprio código, sem número real) e para se algum der errado;
+   - para se a leitura nova perder algum número que a leitura antiga (só no começo do texto) lia;
+   - imprime quantos lançamentos têm 18 ou mais dígitos, mas nenhum número de processo legível.
+
+No JudHub, se a conferência parar o motor, a rodada fica registrada como falha ("O motor parou na conferência da leitura do
+número do processo"), nada é publicado e o painel continua na rodada anterior; o detalhe (que pode ter texto das bases) fica
+só em `C:\JudHub\dados\motor\erros`. O teste `motor.tests.LeituraNumeroTest` roda a conferência também no GitHub, sem dados.

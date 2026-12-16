@@ -138,6 +138,11 @@ def rodar(script, saida_json, historico, tmp, externo=False, prontas=None):
         pasta_err.mkdir(parents=True, exist_ok=True)
         arq = pasta_err / f"{carimbo()}_{os.getpid()}.txt"
         arq.write_text((r.stderr or "") + "\n--- saída ---\n" + (r.stdout or ""), encoding="utf-8")
+        erro = r.stderr or ""
+        if "leitura do número do processo com erro" in erro or "leitura nova perdeu" in erro:
+            # conferência da leitura do número do processo (regras.confere_leitura / gerencial_dados): a rodada não vale
+            raise CommandError("O motor parou na conferência da leitura do número do processo (a leitura deu resultado diferente "
+                               f"do esperado). Nada foi publicado; o painel continua na rodada anterior. Detalhes em {arq}")
         raise CommandError(f"O motor falhou (código {r.returncode}). Detalhes em {arq}")
     linhas = [x for x in r.stdout.strip().splitlines() if x.startswith("{")]
     resumo = json.loads(linhas[-1]) if linhas else {}

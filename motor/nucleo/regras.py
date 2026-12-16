@@ -95,7 +95,15 @@ def sql_bloqueios(garantias, base):
 # 14/12 (reunião com a área de bloqueios e depósitos judiciais): despesamento = dinheiro que foi para o adverso = Relatório Despesamento,
 # Alvará, Conversão em Renda e Levantamento pelo Adverso; Resgate Judicial = saiu da conta judicial e voltou para a empresa (não é despesa).
 # Acordo e Quitação passam para "outro motivo". O campo "valor resgatado" = valor retirado da conta judicial (para qualquer destino).
-LIB_DEV = ('Desbloqueio', 'Resgate Judicial')                               # voltou para a empresa
+LIB_DEV = ('Desbloqueio', 'Resgate Judicial')                               # voltou para a empresa (as duas formas)
+# Atila 16/12/2026 (conceitos do jurídico): "Resgatado" = só o que voltou do depósito judicial (resgate judicial);
+# "Desbloqueado" = voltou direto, sem ir para depósito judicial. As duas formas seguem somadas em vd; vrj = parte resgate judicial.
+LIB_RES = ('Resgate Judicial',)
+# Desbloqueio lançado numa garantia de depósito judicial (DJO) também é dinheiro que voltou do depósito: conta como resgatado.
+TIPOS_DIRETO = ('BLOQUEIO JUDICIAL', 'PENHORA ONLINE (SISBAJUD)')
+def sql_e_resgate(mot='motivo_da_liberacao', tipo='garantia'):
+    q = lambda t: ', '.join("'" + x.replace("'", "''") + "'" for x in t)
+    return f"({mot} IN ({q(LIB_RES)}) OR ({mot} IN ({q(LIB_DEV)}) AND coalesce({tipo}, '') NOT IN ({q(TIPOS_DIRETO)})))"
 LIB_PAG = ('Relatório Despesamento', 'Alvara', 'Conversão em Renda', 'Levantamento pelo Adverso')   # despesamento (foi para o adverso)
 LIB_TRF = ('Transferência - DJO', 'Transferência entre Contas Judiciais')  # foi para depósito judicial: continua preso
 # o resto (estornado, encerramento de pasta, decisão judicial...) = liberado por outro motivo
@@ -119,6 +127,7 @@ def _lib_por_garantia(con, liberacoes):
           AND coalesce(valor_resgatado, 0) < 5e7 AND coalesce(valor_da_garantia, 0) < 5e7)
       SELECT pasta, garantia tipo, CAST(data_de_inclusao_inicio_da_vigencia AS DATE) dinc, valor_da_garantia v, coalesce(trim(numero_do_documento), '') doc,
         sum(CASE WHEN motivo_da_liberacao IN ({q(LIB_DEV)}) THEN valor_resgatado ELSE 0 END) ldev,
+        sum(CASE WHEN {sql_e_resgate()} THEN valor_resgatado ELSE 0 END) lres,
         sum(CASE WHEN motivo_da_liberacao IN ({q(LIB_PAG)}) THEN valor_resgatado ELSE 0 END) lpag,
         sum(CASE WHEN motivo_da_liberacao IN ({q(LIB_TRF)}) THEN valor_resgatado ELSE 0 END) ltrf,
         sum(CASE WHEN motivo_da_liberacao NOT IN ({q(LIB_DEV + LIB_PAG + LIB_TRF)}) OR motivo_da_liberacao IS NULL THEN valor_resgatado ELSE 0 END) lout
@@ -135,7 +144,7 @@ def _sem_repeticao(out):
         nos 90 dias anteriores, mas que não pareou porque o bloqueio já tinha outro depósito: é o mesmo dinheiro lançado de
         novo; sai, e o que ele liberou passa para o bloqueio se for maior."""
     global REP_FORA
-    cols = [c for c in ('vl', 'vd', 'vp', 'vt') if c in out.columns]
+    cols = [c for c in ('vl', 'vd', 'vrj', 'vp', 'vt') if c in out.columns]
     o = out.reset_index(drop=True).copy()
     o['_k'] = range(len(o))
     o = o.sort_values(['pasta', 'tipo', 'dinc', 'v', 'vl', '_k'], ascending=[True, True, True, True, False, True])
@@ -151,7 +160,7 @@ def _sem_repeticao(out):
         for j, b in zip(cand['_k'], cand['_k_b']):
             if o.at[j, 'vl'] > o.at[b, 'vl']:
                 for c in cols:
-                    if c in ('vl', 'vd', 'vp'): o.at[b, c] = min(o.at[b, 'v'], o.at[j, c])
+                    if c in ('vl', 'vd', 'vrj', 'vp'): o.at[b, c] = min(o.at[b, 'v'], o.at[j, c])
             if 'vt' in cols: o.at[b, 'vt'] = 1   # marca: o dinheiro foi para depósito judicial (recalculado abaixo)
             tira.append(j)
         fora = pd.concat([fora, o.loc[tira]]) if tira else fora
@@ -191,10 +200,10 @@ def bloqueios(con, garantias, base, liberacoes=None):
     gg['nk'] = gg.groupby(k).rid.transform('count')
     gg = gg.merge(L, on=k, how='left')
     tem = gg.ldev.notna()
-    for c in ['ldev', 'lpag', 'ltrf', 'lout']: gg[c] = gg[c].fillna(0) / gg.nk
+    for c in ['ldev', 'lres', 'lpag', 'ltrf', 'lout']: gg[c] = gg[c].fillna(0) / gg.nk
     sai = gg.ldev + gg.lpag + gg.lout
     vl_novo = np.minimum(gg.v, sai); f = np.where(sai > 0, vl_novo / sai.where(sai > 0, 1), 0)
-    gg['vd'] = np.where(tem, gg.ldev * f, 0); gg['vp'] = np.where(tem, gg.lpag * f, 0)
+    gg['vd'] = np.where(tem, gg.ldev * f, 0); gg['vrj'] = np.where(tem, gg.lres * f, 0); gg['vp'] = np.where(tem, gg.lpag * f, 0)
     gg['vl'] = np.where(tem, vl_novo, gg.vl)
     gg['trf'] = np.where(tem, gg.ltrf, 0)
     gg = gg.set_index('rid')
@@ -215,11 +224,11 @@ def bloqueios(con, garantias, base, liberacoes=None):
     out = gg.drop(index=list(par)).copy()
     for j, b in par.items():          # bloqueio que virou depósito judicial: vale o que aconteceu com o depósito, se liberou mais
         if gg.at[j, 'vl'] > out.at[b, 'vl']:
-            for c in ['vl', 'vd', 'vp']: out.at[b, c] = min(out.at[b, 'v'], gg.at[j, c])
+            for c in ['vl', 'vd', 'vrj', 'vp']: out.at[b, c] = min(out.at[b, 'v'], gg.at[j, c])
         out.at[b, 'trf'] = max(out.at[b, 'trf'], 1)   # marca: o dinheiro foi para depósito judicial
     preso = out.v - out.vl
     out['vt'] = np.where((out.tipo == 'DJO JUDICIAL') | (out.trf > 0), preso, 0)
-    return _sem_repeticao(out.reset_index(drop=True)[['pasta', 'dinc', 'v', 'vl', 'tipo', 'cond', 'mul', 'vd', 'vp', 'vt']])
+    return _sem_repeticao(out.reset_index(drop=True)[['pasta', 'dinc', 'v', 'vl', 'tipo', 'cond', 'mul', 'vd', 'vrj', 'vp', 'vt']])
 
 def fora_por_duplicidade(con, garantias, base):
     """Valor e quantidade deixados fora por possível duplicidade: mesma pasta, tipo, data, valor e número de documento (sem a marca DUPLICIDADE)."""
@@ -251,3 +260,72 @@ def sql_episodios(andamentos, base):
 
 def episodios(con, andamentos, base):
     return con.execute(sql_episodios(andamentos, base)).df()
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# 16/12 (Atila: "garanta que sempre rode direito"): leitura do número do processo digitado em texto livre (campo "Texto descritivo da
+# conta" = detalhes da movimentação judicial). O texto vem digitado à mão: espaço invisível (NBSP, espaço fino, largura zero, BOM),
+# traço diferente, ponto/barra/espaço no lugar do separador, número no meio do texto ("REG RESGATE JUDICIAL 0000000-00..."), zero a
+# mais na frente do sequencial. A leitura troca todo caractere invisível por espaço comum, aceita qualquer separador e procura o número
+# em qualquer ponto do texto. Vale o 1º número com dígito verificador certo; sem nenhum certo, vale o 1º escrito com a máscara oficial.
+import unicodedata as _ud
+_TRACOS = dict.fromkeys(map(ord, '‐‑‒–—―−﹘﹣－'), '-')
+_SEPN = r'[\s.\-/_,;:]*'
+_CNJ_RX = re.compile(r'(?<!\d)0?(\d{7})' + _SEPN + r'(\d{2})' + _SEPN + r'(\d{4})' + _SEPN + r'(\d)' + _SEPN + r'(\d{2})' + _SEPN + r'(\d{4})(?!\d)', re.ASCII)
+_MASCARA = re.compile(r'^0?\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}$', re.ASCII)
+def limpa_texto(t):
+    """Texto com todo espaço/caractere invisível trocado por espaço comum e traços unificados."""
+    if t is None or (isinstance(t, float) and t != t): return ''
+    t = _ud.normalize('NFKC', str(t)).translate(_TRACOS)
+    return re.sub(r'\s+', ' ', ''.join(' ' if _ud.category(ch) in ('Zs', 'Zl', 'Zp', 'Cc', 'Cf') else ch for ch in t)).strip()
+def dv_cnj(n):
+    """Dígito verificador do número único do processo (módulo 97, Resolução 65/2008 do CNJ)."""
+    return len(n) == 20 and n.isascii() and n.isdigit() and int(n[:7] + n[9:] + n[7:9]) % 97 == 1
+def numeros_processo(t):
+    """Todos os números de processo (20 dígitos) achados no texto, na ordem; o zero a mais na frente é tirado."""
+    t = limpa_texto(t); out = []
+    for m in _CNJ_RX.finditer(t):
+        n = ''.join(m.groups())
+        if n not in [x for x, _ in out]: out.append((n, bool(_MASCARA.match(re.sub(r'\s', '', m.group(0))))))
+    return out
+def _janela(t):
+    """Número colado em outro (digitado duas vezes, dígito a mais no fim, zeros na frente): a 1ª janela de 20 dígitos seguidos, dentro de
+    um trecho de dígitos e separadores, com dígito verificador certo, ano entre 1990 e o ano seguinte e segmento da justiça de 1 a 9."""
+    for m in re.finditer(r'\d[\d.\-/ ]{18,}\d', t, re.ASCII):
+        d = re.sub(r'\D', '', m.group(0), flags=re.ASCII)
+        for i in range(0, len(d) - 19):
+            n = d[i:i + 20]
+            if dv_cnj(n) and 1990 <= int(n[9:13]) <= dt.date.today().year + 1 and n[13] != '0': return n
+    return ''
+def numero_processo(t):
+    """O número do processo do texto ('' se não houver): o 1º com dígito verificador certo; senão o 1º com a máscara oficial; senão um
+    número colado em outro (ver _janela)."""
+    ns = numeros_processo(t)
+    for n, _ in ns:
+        if dv_cnj(n): return n
+    for n, masc in ns:
+        if masc: return n
+    t = limpa_texto(t); n = _janela(t)
+    if n: return n
+    m = re.match(r'(\d{7})-?(\d{2})\.?(\d{4})\.?(\d)\.?(\d{2})\.?(\d{4})', t, re.ASCII)   # leitura antiga (número no começo do texto), mantida
+    return ''.join(m.groups()) if m else ''
+def parece_ter_numero(t):
+    """Texto com 18 ou mais dígitos (sinal de número de processo digitado), para a conferência de cada rodada."""
+    return sum('0' <= ch <= '9' for ch in limpa_texto(t)) >= 18
+
+# Conferência automática da leitura (roda em toda rodada do motor e no teste do JudHub). Formatos com números montados aqui (não são de
+# processo real): se algum der errado, a rodada para.
+def _num_teste(seq, ano, j, tr, orig):
+    for dv in range(100):
+        n = f'{seq:07d}{dv:02d}{ano}{j}{tr:02d}{orig:04d}'
+        if dv_cnj(n): return n
+_N1 = _num_teste(1234567, 2025, 8, 6, 1)
+_M1 = f'{_N1[:7]}-{_N1[7:9]}.{_N1[9:13]}.{_N1[13]}.{_N1[14:16]}.{_N1[16:]}'
+_CASOS = [(_M1, _N1), (' ' + _M1, _N1), ('​' + _M1 + '﻿', _N1), (_M1.replace('-', '–'), _N1), (_M1.replace('.', ' '), _N1),
+          (_M1.replace('.', '/'), _N1), (_N1, _N1), ('0' + _M1, _N1), ('REG RESGATE JUDICIAL ' + _M1 + ' REF X', _N1), ('PROC. ' + _M1, _N1),
+          ('\uff11' + _M1[1:], _N1), ('RESGATE JUDICIAL', ''), ('APLICAÇÃO - FECHAMENTO', ''), (_M1[:-3], ''), ('', ''), (None, ''),
+          ('REF ' + _N1[:-1] + str((int(_N1[-1]) + 1) % 10), ''), ('\u0661\u0662\u0663\u0664\u0665\u0666\u0667-40.2025.8.06.0001', ''), (_M1 + _M1, _N1), (_M1 + '4', _N1), ('0000000000' + _N1, _N1)]
+def confere_leitura():
+    erros = [(t, numero_processo(t), n) for t, n in _CASOS if numero_processo(t) != n]
+    if erros: raise AssertionError(f'leitura do número do processo com erro: {erros}')
+    return len(_CASOS)
