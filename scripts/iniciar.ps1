@@ -4,6 +4,9 @@ $app = Split-Path -Parent $PSScriptRoot
 $raiz = Split-Path -Parent $app
 $pg = Join-Path $raiz "postgres\bin\pg_ctl.exe"
 $pgdata = Join-Path $raiz "dados\postgres"
+if ((Test-Path $pg) -and -not (Test-Path "$pgdata\PG_VERSION")) {
+    Write-Host "Aviso: o PostgreSQL está instalado, mas o banco ainda não foi criado. Rode scripts\instalar_postgres.ps1."
+}
 if ((Test-Path $pg) -and (Test-Path "$pgdata\PG_VERSION")) {
     & $pg -D $pgdata status *> $null
     if ($LASTEXITCODE -ne 0) {

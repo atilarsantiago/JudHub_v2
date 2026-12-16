@@ -23,12 +23,21 @@ $config = Join-Path $dados ".env"
 $py = if ($Python) { $Python } else { "$app\.venv\Scripts\python.exe" }
 if (-not (Test-Path $config)) { Falha "rode antes o scripts\instalar.ps1 (falta o arquivo de configuração em $dados)" }
 function Gera-Senha { (& $py -c "import secrets; print(secrets.token_urlsafe(32))").Trim() }
+$EU = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value  # identificador do usuário (vale também para conta de domínio)
 function So-Este-Usuario($caminho) {
-    # tira a herança de permissões e deixa só o usuário atual (e o sistema)
-    & icacls $caminho /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" "SYSTEM:(OI)(CI)F" | Out-Null; Confere "proteger $caminho"
+    # tira a herança de permissões e deixa só o usuário atual e o sistema (S-1-5-18), nesta pasta e em tudo dentro dela
+    & icacls $caminho /inheritance:r /grant:r "*$($EU):(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" /Q | Out-Null; Confere "proteger $caminho"
+    # o que já está dentro passa a herdar só isso (sem /reset, arquivos antigos manteriam as permissões de antes)
+    if (Get-ChildItem -Force $caminho | Select-Object -First 1) {
+        & icacls "$caminho\*" /reset /T /C /Q | Out-Null; Confere "proteger o conteúdo de $caminho"
+    }
 }
+# a pasta de dados guarda o arquivo de configuração (senhas), o banco, o registro de auditoria antigo e as rodadas:
+# nenhuma outra conta do Windows lê ou altera
+So-Este-Usuario $dados
 
 # 1. Programas
+if ((Test-Path $pg) -and -not (Test-Path "$pg\bin\pg_ctl.exe")) { Falha "$pg existe pela metade (sem bin\pg_ctl.exe); renomeie a pasta e rode de novo" }
 if (-not (Test-Path "$pg\bin\pg_ctl.exe")) {
     $tmp = Join-Path $dados "tmp\postgres_instalacao"
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -47,6 +56,7 @@ if (-not (Test-Path "$pg\bin\pg_ctl.exe")) {
     Move-Item "$ext\pgsql" $pg
     Remove-Item -Recurse -Force $tmp
 }
+So-Este-Usuario $pg  # ninguém mais troca os programas que rodam com este usuário
 
 # 2. Banco (cluster) com a senha do superusuário guardada só em dados\segredos
 New-Item -ItemType Directory -Force -Path $segredos | Out-Null
@@ -59,7 +69,7 @@ if (-not (Test-Path "$pgdata\PG_VERSION")) {
     $pwfile = Join-Path $segredos "initdb_senha.tmp"
     Set-Content -Path $pwfile -Value $super -NoNewline -Encoding ASCII
     try {
-        & "$pg\bin\initdb.exe" -D $pgdata -U postgres "--pwfile=$pwfile" -E UTF8 --locale=C -A scram-sha-256 | Out-Null
+        & "$pg\bin\initdb.exe" -D $pgdata -U postgres "--pwfile=$pwfile" -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C -A scram-sha-256 | Out-Null
         Confere "criar o banco"
     } finally { Remove-Item -Force $pwfile -ErrorAction SilentlyContinue }
     So-Este-Usuario $pgdata
@@ -89,7 +99,8 @@ try {
     if ($existe -ne "1") {
         $senha = Gera-Senha
         # a senha vai pela entrada do psql (não aparece na linha de comando)
-        "CREATE ROLE judhub LOGIN PASSWORD '$senha';" | & "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -q -v ON_ERROR_STOP=1 | Out-Null
+        # log_min_error_statement=panic: se o comando falhar, ele (com a senha) não vai para o registro do PostgreSQL
+        "SET log_min_error_statement = panic; CREATE ROLE judhub LOGIN PASSWORD '$senha';" | & "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -q -v ON_ERROR_STOP=1 | Out-Null
         Confere "criar o usuário judhub"
         $valores = @{ "JUDHUB_BANCO" = "postgres"; "JUDHUB_BANCO_NOME" = "judhub"; "JUDHUB_BANCO_USUARIO" = "judhub";
                       "JUDHUB_BANCO_SENHA" = $senha; "JUDHUB_BANCO_ENDERECO" = "127.0.0.1"; "JUDHUB_BANCO_PORTA" = "5432" }
@@ -117,16 +128,26 @@ try {
     }
 } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
 
-# 5. Banco provisório (SQLite) guardado, sem apagar
+# 5. Banco provisório (SQLite): usuários e registro de auditoria passam para o PostgreSQL; o arquivo é guardado, sem apagar
 $sqlite = Join-Path $dados "judhub.sqlite3"
+$copia = Join-Path $segredos "migracao_sqlite.json"  # tem as senhas (codificadas) dos usuários: fica só na pasta protegida
 if (Test-Path $sqlite) {
+    $env:PYTHONUTF8 = "1"; $env:JUDHUB_BANCO = "sqlite"
+    try { & $py "$app\manage.py" dumpdata auth.user auditoria --natural-foreign --natural-primary -o $copia; Confere "copiar os dados do banco provisório (feche a aplicação e rode de novo)" }
+    finally { Remove-Item Env:\JUDHUB_BANCO -ErrorAction SilentlyContinue }
     $arquivo = Join-Path $dados "arquivo"
     New-Item -ItemType Directory -Force -Path $arquivo | Out-Null
     $destino = Join-Path $arquivo ("judhub_sqlite_ate_" + (Get-Date -Format "yyyy-MM-dd_HHmmss") + ".sqlite3")
-    Move-Item $sqlite $destino
+    Move-Item $sqlite $destino; Confere "guardar o banco provisório (feche a aplicação e rode de novo)"
     Write-Host "Banco provisório guardado em $destino (não foi apagado)."
 }
 
-# 6. Estrutura do banco novo
+# 6. Estrutura do banco novo e os dados do provisório
 & $py "$app\manage.py" migrate; Confere "preparar o banco"
+if (Test-Path $copia) {
+    $env:PYTHONUTF8 = "1"
+    & $py "$app\manage.py" loaddata $copia; Confere "passar usuários e registro de auditoria para o PostgreSQL"
+    Remove-Item -Force $copia
+    Write-Host "Usuários e registro de auditoria do banco provisório passaram para o PostgreSQL."
+}
 Write-Host "Pronto: o JudHub usa o PostgreSQL em $pgdata. O scripts\iniciar.ps1 liga o PostgreSQL se ele estiver desligado."

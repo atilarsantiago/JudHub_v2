@@ -17,12 +17,12 @@ Passos (uma vez):
    - baixa o pacote oficial do PostgreSQL 17 (cerca de 370 MB; ou use `-Zip CAMINHO` com o pacote já baixado) e descompacta em `C:\JudHub\postgres`;
    - cria o banco em `C:\JudHub\dados\postgres`, que só aceita conexão desta máquina;
    - gera as senhas sem mostrá-las: a do usuário `judhub` vai só para `C:\JudHub\dados\.env`, e a do administrador do banco só para `C:\JudHub\dados\segredos` (pasta só deste usuário do Windows);
-   - guarda o banco provisório (SQLite), se existir, em `C:\JudHub\dados\arquivo`, sem apagar, e prepara o banco novo.
+   - passa os usuários e o registro de auditoria do banco provisório (SQLite), se existir, para o PostgreSQL e guarda o arquivo antigo em `C:\JudHub\dados\arquivo`, sem apagar (feche a aplicação antes);
+   - deixa `C:\JudHub\dados` e `C:\JudHub\postgres` acessíveis só ao seu usuário do Windows;
+   - o usuário `judhub` do banco pode criar banco, para o `manage.py test` montar o banco de teste dele.
    Pode rodar de novo: cada passo pula o que já está feito. O PostgreSQL não fica como serviço do Windows: o `iniciar.ps1` liga o banco quando precisa.
 4. Criar o primeiro usuário: `.venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN "Seu Nome" --perfil Administrador`
 5. Abrir: `powershell -ExecutionPolicy Bypass -File scripts\iniciar.ps1` (liga o PostgreSQL, se estiver desligado, e a aplicação) e acessar http://127.0.0.1:8000. Para fechar, Ctrl+C na janela.
-
-Como usar as telas: `docs/USO.md`.
 
 Quem já tinha instalado antes da regra de segredos: depois de atualizar o código, rode `scripts\instalar.ps1` de novo. Ele move o `.env` para `C:\JudHub\dados\.env` e liga os ganchos; sem isso a aplicação não sobe.
 
