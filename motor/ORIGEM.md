@@ -4,14 +4,15 @@ As regras e o motor gerencial são **cópias** dos arquivos que geram o painel g
 `C:\00_DADOS_JUDICIALIZACAO\codigo` do notebook. As regras não foram reescritas. Toda mudança futura nas regras é feita por PR,
 com teste de ouro e explicação de qualquer número que mudar.
 
-Copiados em 15/12/2026.
+Copiados em 15/12/2026. `gerencial_dados.py` e `gerencial_template.html` foram trocados em 16/12/2026 pela versão com
+histórico desde 2022 (veja "Atualização de 16/12/2026" no fim).
 
 | Arquivo | md5 do original | md5 da cópia | Situação |
 | --- | --- | --- | --- |
 | `regras.py` | `d6030c83deb0f115977753a3e1fa9b00` | `d6030c83deb0f115977753a3e1fa9b00` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
-| `gerencial_dados.py` | `bd41eb681e167e2b32d7c3a6dbf938c3` | `635ec82f81fbddbfdcfd44cb143799ef` | 4 mudanças de encaixe (abaixo) |
-| `gerencial_template.html` | `bf563cff1acb3fd2e4c9ff35d7cd3896` | `bf563cff1acb3fd2e4c9ff35d7cd3896` | cópia exata, em `motor/templates/motor/` |
+| `gerencial_dados.py` | `0aeee2660b28b45dfc67e6538773662c` | `b3c6d9b194ff1586b00917b737a88716` | 4 mudanças de encaixe (abaixo) |
+| `gerencial_template.html` | `f956f02f26a0b52a6bf27be2e49326aa` | `7e89ea79c7dcf448c268275ccf2c2d90` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
 | `externo_estatico.py` | `8c0603d0b71e03a4f150e2c7cb662374` | `8c0603d0b71e03a4f150e2c7cb662374` | cópia exata, em `motor/` |
 
@@ -104,3 +105,28 @@ sem efeito no que aparece.
 Limite conhecido: quem vê a versão interna (Administrador e Analista) recebe o HTML completo, com o botão de Excel de casos do
 próprio painel. Salvar a página ou baixar o Excel por dentro do painel não passa pelo registro de auditoria; só o botão "Baixar
 HTML" do JudHub registra. Hoje esses perfis têm também as permissões de exportar, então ninguém ganha acesso a mais.
+
+## Atualização de 16/12/2026: histórico desde 2022
+
+A consolidação passou a contar desde 01/01/2022 (antes, desde 2024). As cópias foram trocadas pelas versões atuais, com as
+mesmas 4 mudanças de encaixe acima; `regras.py`, `areas.py`, `gerencial_xlsx.js` e `externo_estatico.py` não mudaram.
+
+O que mudou no original (resumo da própria consolidação):
+- corte do período pela variável `CORTE` (padrão `2022-01-01`, ano inicial `Y0`=2022). O JudHub nunca repassa `CORTE` nem
+  `DUMP_PROC` ao motor, mesmo que existam no ambiente de quem rodou (`execucao.VARIAVEIS_DO_MOTOR`): vale sempre o padrão;
+- Kanban/Acervo da planilha V7;
+- movimentação judicial: `coalesce(valor_bloqueio, valor)`;
+- número de liminar ou bloqueio da PBL que aparece dentro de outro processo (tabela `pbln`);
+- data de cumprimento da 1ª decisão;
+- prazo final da PBL aceito como data/hora ou como número de série do Excel.
+
+Montagem (`motor/painel.py`): o `gerencial.py` original ganhou a opção `--processos` (lista única de processos x bases), que
+liga tabelas por processo para IA (`ia_processos.py`). O JudHub não usa essa opção; sem ela o original põe os marcadores
+`__IA_A__`, `__IA_B__`, `__IA_BASES__` vazios e `__IA_NA__`, `__IA_NB__` = `0`, e o JudHub faz o mesmo. A variável `DUMP_PROC`
+do motor fica sem uso (só existe com `--processos`).
+Sem essas tabelas, a seção 7b "Consultar processos" do modelo não funciona; a montagem a retira do painel (seção `s9` e o
+link do menu). O script dela não faz nada sem a seção (`if (!$('b9')) return`). Segunda diferença de montagem, além do gzip.
+
+Única mudança na cópia de `gerencial_template.html`: o texto de exemplo (placeholder) da caixa de consulta por processo trazia
+dois números de processo; números de processo não vão para o GitHub, então o exemplo virou "um número de processo por linha
+(com ou sem pontuação)". É só o texto cinza dentro da caixa vazia; nada do cálculo nem da tela muda.

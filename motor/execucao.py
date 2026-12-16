@@ -21,6 +21,7 @@ SCRIPT_APP = NUCLEO / "gerencial_dados.py"
 DETERMINISTA = Path(__file__).resolve().parent / "determinista.py"
 PROIBIDAS = ("onedrive", "google drive", "googledrive", "meu drive", "my drive", "\\downloads", "/downloads")
 LIMITE_SEGUNDOS = 30 * 60
+VARIAVEIS_DO_MOTOR = ("CORTE", "DUMP_PROC")  # o motor lê estas do ambiente: o JudHub nunca as repassa
 
 
 def pasta_bases():
@@ -97,7 +98,9 @@ def rodar(script, saida_json, historico, tmp, externo=False):
     tmp = pasta_gravavel(tmp)
     saida_json.parent.mkdir(parents=True, exist_ok=True)
     # Ambiente sem a configuração do JudHub (chave secreta, senha do banco etc. não vão para o motor)
-    amb = {k: v for k, v in os.environ.items() if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE"))}
+    # CORTE e DUMP_PROC mudam o que o motor calcula ou grava: nunca vêm do ambiente de quem rodou (vale o padrão do motor)
+    amb = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE")) and k.upper() not in VARIAVEIS_DO_MOTOR}
     amb.update({
         "JUDHUB_MOTOR_PRONTAS": str(pasta_prontas()),
         "JUDHUB_MOTOR_TMP": str(tmp / "duckdb"),
@@ -145,8 +148,10 @@ def totais(dados, historico):
     casos = len(dados.get("C", {}).get(foto, []))
     blq = meta.get("funil_blq", {}).get("2026", {}).get("final", [None, None])
     lib = meta.get("tot", {}).get("lib", {}).get("r", [])
-    # despesamento = grupo 'p' (pago ao adverso) das liberações; meses 24 a 35 = 2026; sem condenação (cond = 0)
-    desp = sum(x[5] for x in lib if x[1] == "Cível" and x[2] == "p" and 24 <= x[0] <= 35 and x[3] == 0)
+    # despesamento = grupo 'p' (pago ao adverso) das liberações em 2026, sem condenação (cond = 0). O mês 0 é janeiro do
+    # ano do corte (meta.y0: 2024 até 15/12/2026, 2022 desde 16/12/2026)
+    m26 = (2026 - int(meta.get("y0", 2024))) * 12
+    desp = sum(x[5] for x in lib if x[1] == "Cível" and x[2] == "p" and m26 <= x[0] <= m26 + 11 and x[3] == 0)
     civ = None
     try:
         import pandas as pd

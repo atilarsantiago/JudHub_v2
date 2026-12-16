@@ -196,7 +196,7 @@ def _motor(c, dados_json):
     dic = d["dic"]
     fotos = sorted(d["C"].keys())
     foto = fotos[-1] if fotos else ""
-    lbyp = {str(r[0]): r for r in d.get("LX", []) + d["L"]}  # L por último: vale a liminar de 2024 em diante
+    lbyp = {str(r[0]): r for r in d.get("LX", []) + d["L"]}  # L por último: vale a liminar desde o corte (meta.corte)
     linhas = []
     for r in d["C"].get(foto, []):
         x = {}

@@ -34,12 +34,14 @@ def ult(fonte, tab, n=1):
     return a[-n:] if n > 1 else a[-1]
 def data_de(p): return os.path.basename(p)[:10]
 
+# 15/12 (Atila): histórico completo desde o corte (padrão 01/01/2022, primeiro ano com todas as bases de dinheiro). Antes era 01/01/2024.
+CORTE = os.environ.get('CORTE', '2022-01-01'); Y0 = int(CORTE[:4]); assert CORTE.endswith('-01-01')
 c = duckdb.connect()
 c.execute("SET memory_limit='1200MB'; SET threads=4; SET preserve_insertion_order=false")
 c.execute(f"SET temp_directory='{os.environ['JUDHUB_MOTOR_TMP']}'")   # JudHub: temporários na pasta do comando (era ~/conv_tmp)
 F = {k: ult(*k.split('/')) for k in ['projuris/andamentos', 'projuris/processos', 'projuris/garantias', 'projuris/requisicoes',
                                       'pbl/liminares', 'pbl/bloqueios', 'pbl/transacoes', 'pbl/processos', 'projuris/liberacoes']}
-meta = {'gerado': (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=3)).strftime('%d/%m/%Y %H:%M'),
+meta = {'corte': CORTE, 'y0': Y0, 'gerado': (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=3)).strftime('%d/%m/%Y %H:%M'),
         'bases': {k: data_de(v) for k, v in F.items()}}
 
 defs = ', '.join("'" + d.replace("'", "''") + "'" for d in DEFS)
@@ -54,9 +56,9 @@ c.execute(f"""CREATE TABLE ev AS SELECT a.pasta, CAST(a.data AS DATE) AS data, C
 DMAX = f"(SELECT max(data) FROM ev WHERE data <= DATE '{data_de(F['projuris/andamentos'])}')"
 # liminares (episódios, regras.py) até a última decisão da base; janela de cada uma = [dt, prox)
 c.execute(f"""CREATE TABLE ept AS {sql_episodios(F['projuris/andamentos'], data_de(F['projuris/andamentos']))}""")
-c.execute("CREATE TABLE d AS SELECT lid, pasta, ep, dt, cad, prox FROM ept WHERE dt >= DATE '2024-01-01'")
+c.execute(f"CREATE TABLE d AS SELECT lid, pasta, ep, dt, cad, prox FROM ept WHERE dt >= DATE '{CORTE}'")
 # liminares decididas antes de 2024 (só para somar os bloqueios lançados de 2024 em diante na evolução mês a mês)
-c.execute("CREATE TABLE d0 AS SELECT lid, pasta, ep, dt, prox FROM ept WHERE dt < DATE '2024-01-01'")
+c.execute(f"CREATE TABLE d0 AS SELECT lid, pasta, ep, dt, prox FROM ept WHERE dt < DATE '{CORTE}'")
 c.execute("CREATE TABLE dp AS SELECT pasta, min(dt) dt FROM d GROUP BY 1")   # por pasta (erros de cadastro)
 JAN = lambda x, col: f"{x}.{col} >= d.dt AND (d.prox IS NULL OR {x}.{col} < d.prox)"
 c.execute(f"""CREATE TABLE fim AS SELECT d.lid, min(e.data) dfim, arg_min(CASE WHEN e.cl = 'ENC' THEN 'O' ELSE 'C' END, (e.data, CASE WHEN e.cl = 'ENC' THEN 1 ELSE 0 END)) tfim
@@ -70,10 +72,10 @@ _n, _v = fora_por_duplicidade(c, F['projuris/garantias'], data_de(F['projuris/ga
 # 13/12 (Atila): repetições que sobravam (mesma pasta, tipo, data e valor com documento diferente; depósito judicial a mais) saem da conta
 import regras as _rg
 _rf = pd.DataFrame(_rg.REP_FORA, columns=['d', 'v', 'cond']); _rf['d'] = pd.to_datetime(_rf.d)
-meta['rep_fora'] = {a: {'n': int(((_rf.cond == 0) & (_rf.d >= a)).sum()), 'v': float(_rf.v[(_rf.cond == 0) & (_rf.d >= a)].sum())} for a in ('2024-01-01', '2026-01-01')}
+meta['rep_fora'] = {a: {'n': int(((_rf.cond == 0) & (_rf.d >= a)).sum()), 'v': float(_rf.v[(_rf.cond == 0) & (_rf.d >= a)].sum())} for a in (CORTE, '2026-01-01')}
 # 13/12 (Atila): "como chegamos ao valor" — do total lançado nas garantias do ProJuris até o valor do painel, passo a passo
 _B0 = data_de(F['projuris/garantias']); FUNIL = {}
-for _a in ('2024-01-01', '2026-01-01'):
+for _a in (CORTE, '2026-01-01'):
     _r = c.execute(f'''WITH r AS (SELECT *, row_number() OVER (ORDER BY pasta, garantia, data_de_inclusao_inicio_da_vigencia, valor_da_garantia, data_de_cadastro, identificador_de_garantias, numero_do_documento, bloqueio_classificacao) rn0
         FROM '{F['projuris/garantias']}' WHERE garantia IN ('BLOQUEIO JUDICIAL','DJO JUDICIAL','PENHORA ONLINE (SISBAJUD)') AND valor_da_garantia > 0
           AND CAST(data_de_inclusao_inicio_da_vigencia AS DATE) BETWEEN DATE '{_a}' AND DATE '{_B0}'),
@@ -93,7 +95,7 @@ meta['funil_blq'] = FUNIL
 c.execute(f"""CREATE TABLE g AS SELECT d.lid, min(x.dinc) dbloq, sum(x.v) vbloq, sum(x.vl) vlib, count(*) nbloq FROM gb x JOIN d USING (pasta) WHERE {JAN('x', 'dinc')} GROUP BY 1""")
 GB = c.execute(f"SELECT d.lid, x.dinc, x.v, x.vl, x.vd, x.vp, x.vt, x.mul FROM gb x JOIN d USING (pasta) WHERE {JAN('x', 'dinc')}").df()
 # bloqueios de 2024 em diante de liminares anteriores a 2024 que ainda não pertencem a uma liminar de 2024 em diante (sem contar duas vezes)
-GB0 = c.execute(f"""SELECT d.lid, x.dinc, x.v, x.vl, x.vd, x.vp, x.vt, x.mul FROM gb x JOIN d0 d USING (pasta) WHERE {JAN('x', 'dinc')} AND x.dinc >= DATE '2024-01-01'""").df()
+GB0 = c.execute(f"""SELECT d.lid, x.dinc, x.v, x.vl, x.vd, x.vp, x.vt, x.mul FROM gb x JOIN d0 d USING (pasta) WHERE {JAN('x', 'dinc')} AND x.dinc >= DATE '{CORTE}'""").df()
 # deliberação da alta gestão (processos levados à reunião)
 dl = [p for p in [ult('deliberacao', 'aba_liminares_a_partir_01062026'), ult('deliberacao', 'aba_bloqueios_a_partir_de_01062026')]]
 c.execute("CREATE TABLE delib AS " + ' UNION '.join(f"SELECT DISTINCT chave_processo FROM '{p}' WHERE length(chave_processo) = 20" for p in dl))
@@ -144,7 +146,7 @@ NP = c.execute(f"""SELECT strftime(data_de_cadastro, '%Y-%m') mes,
    coalesce(CASE tipo_classificacao_civel WHEN 'ASSISTENCIAL' THEN 'Assistencial' WHEN 'NÃO ASSISTENCIAL' THEN 'Não assistencial' END, 'Sem classificação') tipo,
    coalesce(uf_foro, '?') uf, {OPERACAO_SQL.format(p='')} r12, CASE WHEN natureza IS NULL THEN 'Não informada' WHEN natureza ILIKE 'C_vel' THEN 'Cível' WHEN natureza ILIKE '%trabalh%' THEN 'Trabalhista'
      WHEN natureza ILIKE 'Tribut%' THEN 'Tributária' WHEN natureza ILIKE '%ANS%' THEN 'Regulatória (ANS)' WHEN natureza = 'Criminal' THEN 'Criminal' ELSE 'Outras' END nat, count(*) n
-  FROM '{F['projuris/processos']}' WHERE data_de_cadastro >= DATE '2024-01-01'
+  FROM '{F['projuris/processos']}' WHERE data_de_cadastro >= DATE '{CORTE}'
   GROUP BY ALL""").df()
 
 # ---------- PBL: estoque aberto por foto e entradas por mês ----------
@@ -283,8 +285,11 @@ for f in fotos:
     pl = os.path.join(PR, 'pbl', 'liminares', f + '.parquet')
     if not os.path.exists(pl):
         cands = sorted(glob.glob(os.path.join(PR, 'pbl', 'liminares', '*.parquet'))); pl = max([x for x in cands if data_de(x) <= f] or cands[:1])
-    PF[f] = c.execute(f"""SELECT 'L' || id pid, strftime(DATE '1899-12-30' + CAST(try_cast(prazofinalparacumprimento AS DOUBLE) AS INT), '%Y-%m-%d') pf
-      FROM '{pl}' WHERE try_cast(prazocumprimentohoras AS INT) > 0 AND try_cast(prazofinalparacumprimento AS DOUBLE) > 40000""").df().set_index('pid').pf
+    # 16/12: a PBL nova (30/11 e 15/12) traz o prazo como data e hora; a de 11/12, como número de série do Excel
+    PF[f] = c.execute(f"""SELECT 'L' || id pid, coalesce(
+        CASE WHEN try_cast(CAST(prazofinalparacumprimento AS VARCHAR) AS DOUBLE) > 40000 THEN strftime(DATE '1899-12-30' + CAST(try_cast(CAST(prazofinalparacumprimento AS VARCHAR) AS DOUBLE) AS INT), '%Y-%m-%d') END,
+        strftime(try_cast(CAST(prazofinalparacumprimento AS VARCHAR) AS TIMESTAMP), '%Y-%m-%d')) pf
+      FROM '{pl}' WHERE try_cast(CAST(prazocumprimentohoras AS VARCHAR) AS DOUBLE) > 0 AND prazofinalparacumprimento IS NOT NULL""").df().dropna().set_index('pid').pf
 H['pfim'] = [PF[f].get(p, '') if p else '' for f, p in zip(H.foto, H.p_id)]
 # intimação = recebimento da liminar pela empresa (PBL), quando a liminar começa a valer (Atila, 12/12: "Demora e bloqueio" com 3 visões)
 RC = {}
@@ -314,7 +319,7 @@ def kbl(lid, t0):
 H['k_bloq'] = [kbl(l, t) for l, t in zip(H.lid, H.dint)]
 H['d_pet'] = bdays(H.dec1, H.j_pet)            # decisão -> 1ª petição de cumprimento (requisição ao escritório executada)
 H['d_ipet'] = bdays(H.dint, H.j_pet)           # intimação -> 1ª petição de cumprimento
-H['d_cump'] = bdays(H.dec, fimc)              # decisão -> cumprimento lançado
+H['d_cump'] = bdays(H.dec1, fimc)             # 1ª decisão da liminar -> cumprimento lançado (16/12: igual ao universo das faixas, que conta da 1ª decisão)
 def _voltas(c_):
     e_ = [x.strip() for x in c_.split('>')] if c_ else []; J_ = ('Jurídico', 'Judicialização')
     return sum(1 for i_ in range(1, len(e_)) if e_[i_] in J_ and e_[i_ - 1] not in J_)
@@ -328,7 +333,7 @@ class Dic:
         if x not in s.i: s.i[x] = len(s.v); s.v.append(x)
         return s.i[x]
 DC = {k: Dic() for k in ['coorte', 'tipo', 'n1', 'n2', 'n3', 'uf', 'r12', 'etapa', 'area', 'lsit', 'laba', 'desf', 'obj', 'falta', 'mot', 'jreq', 'caminho', 'setor', 'pend', 'nat', 'pmot', 'erro', 'egrp', 'pcom']}
-mes0 = pd.Period('2024-01', 'M')
+mes0 = pd.Period(CORTE[:7], 'M')
 def mi(x):
     if x is None or pd.isna(x) or x == '': return -1
     return (pd.Period(pd.Timestamp(x), 'M') - mes0).n
@@ -431,6 +436,12 @@ if _abas:
             partes.append(f"""SELECT '{a_.upper()}' aba, CAST(processo AS VARCHAR) proc, CAST({_col(f_, 'processo_pai')} AS VARCHAR) pai, CAST({_col(f_, 'no_do_bloqueio_liminar')} AS VARCHAR) nlim,
               CAST({_col(f_, 'tipo_liminar_bloqueio')} AS VARCHAR) tipo, CAST({_col(f_, 'data_da_conclusao')} AS VARCHAR) conc, NULL::DATE dinp FROM '{f_}' WHERE processo IS NOT NULL""")
         meta['bases']['planilha'] = data_de(f_)
+    # 15/12 (Atila: "todas as abas"): Kanban (aba oculta, filas Backlog/Ongoing/Hotline) e Acervo (pré-análise) também contam como planilha
+    if PLV7:
+        for _t in ('kanban', 'acervo'):
+            if glob.glob(os.path.join(PR, 'planilha_judicializacao', _t, '????-??-??.parquet')):
+                partes.append(f"""SELECT '{_t.upper()}' aba, CAST(processo AS VARCHAR) proc, NULL::VARCHAR pai, NULL::VARCHAR nlim, NULL::VARCHAR tipo, NULL::VARCHAR conc, NULL::DATE dinp
+                  FROM '{ult('planilha_judicializacao', _t)}' WHERE processo IS NOT NULL""")
     c.execute("CREATE TABLE plr0 AS " + ' UNION ALL '.join(partes))
     if PLV7 and glob.glob(os.path.join(PR, 'planilha_judicializacao', 'kanban', '????-??-??.parquet')):
         c.execute(f"""CREATE TABLE plr AS SELECT r.*, true aba_v7, k.fila FROM plr0 r LEFT JOIN (SELECT chave_processo k, max(upper(fila_kanban)) fila
@@ -444,10 +455,17 @@ if _abas:
         FROM plr WHERE {dg('proc')} IS NOT NULL GROUP BY 1""")
     c.execute(f"CREATE TABLE pjk AS SELECT chave_processo k, min(CAST(pasta AS VARCHAR)) pasta, arg_min(status, CAST(pasta AS VARCHAR)) status, arg_min(status_da_liminar, CAST(pasta AS VARCHAR)) stl FROM '{F['projuris/processos']}' WHERE chave_processo IS NOT NULL GROUP BY 1")
     c.execute(f"CREATE TABLE pblk AS SELECT DISTINCT chave_processo k FROM '{F['pbl/processos']}' WHERE chave_processo IS NOT NULL")
-    c.execute(f"""CREATE TABLE pl2 AS SELECT p.*, CASE WHEN a.k IS NOT NULL THEN 'proc' WHEN b.k IS NOT NULL THEN 'pai' WHEN x.k IS NOT NULL THEN 'nlim' END lig,
-        coalesce(a.k, b.k, x.k) kpj, coalesce(a.pasta, b.pasta, x.pasta) pasta, coalesce(a.status, b.status, x.status) status, coalesce(a.stl, b.stl, x.stl) stl,
-        (coalesce(p.k0 IN (SELECT k FROM pblk), false) OR coalesce(p.k1 IN (SELECT k FROM pblk), false) OR coalesce(p.k2 IN (SELECT k FROM pblk), false)) pbl
-        FROM pl1 p LEFT JOIN pjk a ON a.k = p.k0 LEFT JOIN pjk b ON b.k = p.k1 LEFT JOIN pjk x ON x.k = p.k2""")
+    # 16/12: número de liminar ou de bloqueio que a PBL guarda dentro de outro processo (em geral cumprimento ou incidente) -> processo principal
+    c.execute(f"""CREATE OR REPLACE TABLE pbln AS SELECT n, any_value(k) k FROM (
+        SELECT {dg('l.numeroliminar')} n, p.chave_processo k FROM '{F['pbl/liminares']}' l JOIN '{F['pbl/processos']}' p ON CAST(p.id AS VARCHAR) = CAST(l.idprocesso AS VARCHAR)
+        UNION ALL SELECT {dg('b.numerobloqueio')}, p.chave_processo FROM '{F['pbl/bloqueios']}' b JOIN '{F['pbl/processos']}' p ON CAST(p.id AS VARCHAR) = CAST(b.idprocesso AS VARCHAR))
+      WHERE length(n) = 20 AND k IS NOT NULL AND n <> k AND n NOT IN (SELECT k FROM pblk) GROUP BY 1""")
+    c.execute(f"""CREATE TABLE pl2 AS SELECT p.*, CASE WHEN a.k IS NOT NULL THEN 'proc' WHEN b.k IS NOT NULL THEN 'pai' WHEN x.k IS NOT NULL THEN 'nlim' WHEN y.k IS NOT NULL THEN 'princ' END lig,
+        coalesce(a.k, b.k, x.k, y.k) kpj, coalesce(a.pasta, b.pasta, x.pasta, y.pasta) pasta, coalesce(a.status, b.status, x.status, y.status) status, coalesce(a.stl, b.stl, x.stl, y.stl) stl,
+        (coalesce(p.k0 IN (SELECT k FROM pblk), false) OR coalesce(p.k1 IN (SELECT k FROM pblk), false) OR coalesce(p.k2 IN (SELECT k FROM pblk), false)
+         OR coalesce(p.k0 IN (SELECT n FROM pbln), false)) pbl
+        FROM pl1 p LEFT JOIN pjk a ON a.k = p.k0 LEFT JOIN pjk b ON b.k = p.k1 LEFT JOIN pjk x ON x.k = p.k2
+        LEFT JOIN pbln pn ON pn.n = p.k0 LEFT JOIN pjk y ON y.k = pn.k""")
     c.execute(f"CREATE TABLE plp AS SELECT DISTINCT pasta FROM ev WHERE evento IN ({defs})")
     c.execute(f"""CREATE TABLE plrec AS SELECT DISTINCT CAST(pasta AS VARCHAR) pasta FROM '{F['projuris/andamentos']}' WHERE evento ILIKE 'Deferimento de Efeito Ativo em Agravo%Adverso%' OR evento ILIKE 'Deferimento de Tutela Recursal%'""")
     c.execute(f"""CREATE TABLE plsin AS SELECT DISTINCT CAST(pasta AS VARCHAR) pasta FROM '{F['projuris/andamentos']}' WHERE evento ILIKE 'Reiteração de Intimação para cumprimento de Liminar%'
@@ -480,9 +498,16 @@ if _abas:
         g_ = 'b' if r.bk else 'o'
         PLG.setdefault(r.cat, {}).setdefault(g_, [0, 0]); PLG[r.cat][g_][0] += 1; PLG[r.cat][g_][1] += 0 if r.conc else 1
     if not EXT:
-        LIG = {'proc': 'Processo', 'pai': 'Processo pai', 'nlim': 'Nº do bloqueio/liminar'}
+        LIG = {'proc': 'Processo', 'pai': 'Processo pai', 'nlim': 'Nº do bloqueio/liminar', 'princ': 'Processo principal na PBL'}
         sv = lambda v: '' if v is None or (isinstance(v, float) and np.isnan(v)) or v is pd.NA else str(v)
-        PLL = [[sv(r.proc), sv(r.abas), 'Backlog' if r.bk else 'Ongoing', sv(r.tipo), sv(r.pai), sv(r.nlim), r.cat, LIG.get(r.lig, '') if isinstance(r.lig, str) else '',
+        # 16/12 (auditoria 2): os campos de número da planilha às vezes trazem nome do beneficiário ou tratamento; só fica número (ou marca de cadastro)
+        def sn_(v):
+            v = sv(v)
+            if not v or re.fullmatch(r'[\d\s.\-/]+', v): return v
+            if len(v) <= 40 and re.search(r'PROJ|PBL', v.upper()) and not re.search(r'[a-zà-ú]{3,}', v.replace('Projuris', '').replace('projuris', '')): return v
+            ns = re.findall(r'\d[\d.\-/]{6,}\d', v)
+            return ' '.join(ns) + ' (texto não exibido)' if ns else 'Texto (não exibido)'
+        PLL = [[sn_(r.proc), sv(r.abas), 'Backlog' if r.bk else 'Ongoing', sv(r.tipo), sn_(r.pai), sn_(r.nlim), r.cat, LIG.get(r.lig, '') if isinstance(r.lig, str) else '',
                 sv(r.pasta), sv(r.status), 'Sim' if r.conc else 'Não', 'Planilha diz: fora do ProJuris' if r.marca == 'Sem cadastro' else ''] for r in X.itertuples() if r.cat != 'ok' or r.marca == 'Sem cadastro']
     meta['planilha_ligacao'] = PLG
 
@@ -496,31 +521,33 @@ _H = H[H.foto == H.foto.max()]
 _hl = set(_H.lid.astype(str))
 _E = c.execute("SELECT lid, dt, prox, dfim, k, civ FROM eall").df()
 _E['caso'] = _E.lid.astype(str).isin(_hl)
-_e24 = _E[_E.dt >= pd.Timestamp('2024-01-01')]
+_e24 = _E[_E.dt >= pd.Timestamp(CORTE)]
 _r = lambda m: int(m.sum())
 _dec = pd.to_datetime(_H.dec1, errors='coerce')
 TOT['lim'] = {'base': _B, 'foto': str(_H.foto.max()), 'e24': len(_e24), 'e24_civ': _r(_e24.civ.fillna(False)),
   'e26': _r(_e24.dt >= pd.Timestamp('2026-01-01')), 'e2425': _r(_e24.dt < pd.Timestamp('2026-01-01')),
   'f_naoult': _r((_e24.dt < pd.Timestamp('2026-01-01')) & _e24.prox.notna() & ~_e24.caso),
   'f_desf': _r((_e24.dt < pd.Timestamp('2026-01-01')) & _e24.prox.isna() & ~_e24.caso),
-  'c_ant24': _r(_dec < pd.Timestamp('2024-01-01')), 'casos': len(_H),
-  'c26': _r(_dec >= pd.Timestamp('2026-01-01')), 'c2425': _r((_dec >= pd.Timestamp('2024-01-01')) & (_dec < pd.Timestamp('2026-01-01'))),
+  'c_ant24': _r(_dec < pd.Timestamp(CORTE)), 'casos': len(_H),
+  'c26': _r(_dec >= pd.Timestamp('2026-01-01')), 'c2425': _r((_dec >= pd.Timestamp(CORTE)) & (_dec < pd.Timestamp('2026-01-01'))),
   'desf': {k: int(v) for k, v in _H.j_desf.value_counts().items()},
-  'a24_aberta': _r((_E.dt < pd.Timestamp('2024-01-01')) & _E.prox.isna() & _E.dfim.isna() & ~_E.caso)}
+  'a24_aberta': _r((_E.dt < pd.Timestamp(CORTE)) & _E.prox.isna() & _E.dfim.isna() & ~_E.caso)}
 assert TOT['lim']['e24'] == TOT['lim']['e26'] + TOT['lim']['c2425'] + TOT['lim']['f_desf'] + TOT['lim']['f_naoult'], 'visão total: degraus das liminares não fecham'
 assert TOT['lim']['casos'] == TOT['lim']['c26'] + TOT['lim']['c2425'] + TOT['lim']['c_ant24'], 'visão total: casos não fecham'
 # processos com sinal de liminar e sem nenhum evento de deferimento (cada processo uma vez, na ordem abaixo)
 c.execute("CREATE OR REPLACE TABLE kl AS SELECT DISTINCT k FROM eall WHERE k IS NOT NULL")
-c.execute(f"""CREATE OR REPLACE TABLE pjp AS SELECT chave_processo k, max(CASE WHEN status_da_liminar = 'DEFERIDA' AND status NOT ILIKE 'Encerr%' AND data_de_cadastro >= DATE '2024-01-01' THEN 1 ELSE 0 END) defa,
+c.execute(f"""CREATE OR REPLACE TABLE pjp AS SELECT chave_processo k, max(CASE WHEN status_da_liminar = 'DEFERIDA' AND status NOT ILIKE 'Encerr%' AND data_de_cadastro >= DATE '{CORTE}' THEN 1 ELSE 0 END) defa,
    max(CASE WHEN status_da_liminar = 'DEFERIDA' THEN 1 ELSE 0 END) def FROM '{_PRC}' WHERE chave_processo IS NOT NULL GROUP BY 1""")
 c.execute(f"""CREATE OR REPLACE TABLE pblx AS SELECT p.chave_processo k, max(CASE WHEN x.t = 'L' THEN 1 ELSE 0 END) l, max(CASE WHEN x.t = 'B' THEN 1 ELSE 0 END) b,
-   max(CASE WHEN x.ab THEN 1 ELSE 0 END) ab
+   max(CASE WHEN x.ab THEN 1 ELSE 0 END) ab, 0 dentro
   FROM (SELECT CAST(idprocesso AS VARCHAR) idp, 'L' t, coalesce(statusoperacional, '') NOT IN ('Finalizado', 'Arquivado') ab FROM '{F['pbl/liminares']}' WHERE regexp_matches(id, '^[0-9]+$')
         UNION ALL SELECT CAST(idprocesso AS VARCHAR), 'B', coalesce(statusoperacional, '') NOT IN ('Finalizado', 'Arquivado') FROM '{F['pbl/bloqueios']}' WHERE regexp_matches(id, '^[0-9]+$')) x
   JOIN '{F['pbl/processos']}' p ON CAST(p.id AS VARCHAR) = x.idp WHERE p.chave_processo IS NOT NULL GROUP BY 1""")
+if _abas:   # 16/12: o número guardado dentro de outro processo da PBL também conta como "está na PBL" (mesmos sinais do processo principal)
+    c.execute("INSERT INTO pblx SELECT n.n, b.l, b.b, b.ab, 1 FROM pbln n JOIN pblx b ON b.k = n.k WHERE n.n NOT IN (SELECT k FROM pblx)")
 _pl = X[['k0', 'kpj', 'cat']].copy() if _abas else pd.DataFrame(columns=['k0', 'kpj', 'cat'])
 _pl['kk'] = _pl.kpj.where(_pl.kpj.notna(), _pl.k0).astype(str); c.register('plk_df', _pl[['kk', 'cat']]); c.execute("CREATE OR REPLACE TABLE plk AS SELECT DISTINCT kk k, cat FROM plk_df")
-_S = c.execute("""WITH u AS (SELECT k FROM pjp WHERE defa = 1 UNION SELECT k FROM pblx UNION SELECT k FROM plk)
+_S = c.execute("""WITH u AS (SELECT k FROM pjp WHERE defa = 1 UNION SELECT k FROM pblx WHERE dentro = 0 UNION SELECT k FROM plk)
   SELECT u.k, coalesce(pj.defa, 0) defa, pj.k IS NOT NULL inpj, coalesce(b.l, 0) l, coalesce(b.b, 0) b, coalesce(b.ab, 0) ab, pl.k IS NOT NULL inpl
   FROM u LEFT JOIN pjp pj USING (k) LEFT JOIN pblx b USING (k) LEFT JOIN (SELECT DISTINCT k FROM plk) pl USING (k) WHERE u.k NOT IN (SELECT k FROM kl)""").df()
 def _gs(r):
@@ -545,7 +572,7 @@ _G = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT CA
     WHEN pp.k IN (SELECT k FROM pblx) THEN 'pbl'
     WHEN pp.k IN (SELECT k FROM plk) THEN 'pla'
     ELSE 'sem' END o, count(*) n, sum(g.v) v, sum(g.v - coalesce(g.vl, 0)) p
-  FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '2024-01-01' AND g.dinc <= DATE '{_B}' GROUP BY ALL""").df()
+  FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '{CORTE}' AND g.dinc <= DATE '{_B}' GROUP BY ALL""").df()
 TOT['blq'] = [[int(r.ano), r.o, int(r.n), float(r.v), float(r.p)] for r in _G.itertuples()]
 # bloqueios sem liminar lançada (mesma classificação de origem): entram na seção 4, base caixa, com filtro de origem (Atila 13/12)
 _GF = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT CAST(pasta AS VARCHAR) pasta, chave_processo k, status_da_liminar sl,
@@ -560,7 +587,7 @@ _GF = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT C
     WHEN pp.k IN (SELECT k FROM pblx) THEN 'pbl'
     WHEN pp.k IN (SELECT k FROM plk) THEN 'pla'
     ELSE 'sem' END o
-  FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '2024-01-01' AND g.dinc <= DATE '{_B}'
+  FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '{CORTE}' AND g.dinc <= DATE '{_B}'
     AND NOT EXISTS (SELECT 1 FROM gw w WHERE w.pasta = g.pasta AND w.dinc = g.dinc AND w.v = g.v)
     AND NOT EXISTS (SELECT 1 FROM gw0 w WHERE w.pasta = g.pasta AND w.dinc = g.dinc AND w.v = g.v)""").df()
 _nf = 0
@@ -572,10 +599,10 @@ for (pa_, o_), x in _GF.groupby(['pasta', 'o'], sort=True):
 _esp = sum(int(r[2]) for r in TOT['blq'] if r[1] not in ('lim', 'lim0'))
 assert _nf == _esp, f'bloqueios fora: {_nf} linhas na seção 4 x {_esp} na visão total'
 
-_C = c.execute(f"SELECT year(dinc) ano, count(*) n, sum(v) v FROM gbt WHERE cond = 1 AND dinc >= DATE '2024-01-01' AND dinc <= DATE '{_B}' GROUP BY 1").df()
+_C = c.execute(f"SELECT year(dinc) ano, count(*) n, sum(v) v FROM gbt WHERE cond = 1 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1").df()
 TOT['cond'] = [[int(r.ano), int(r.n), float(r.v)] for r in _C.itertuples()]
 # multa (astreintes) nos bloqueios de condenação, por ano: [ano, mul, n, valor, pago ao autor] (13/12: total pago em multa)
-_CM = c.execute(f"SELECT year(dinc) ano, mul, count(*) n, sum(v) v, sum(vp) vp FROM gbt WHERE cond = 1 AND mul > 0 AND dinc >= DATE '2024-01-01' AND dinc <= DATE '{_B}' GROUP BY 1, 2 ORDER BY 1, 2").df()
+_CM = c.execute(f"SELECT year(dinc) ano, mul, count(*) n, sum(v) v, sum(vp) vp FROM gbt WHERE cond = 1 AND mul > 0 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1, 2 ORDER BY 1, 2").df()
 TOT['condm'] = [[int(r.ano), int(r.mul), int(r.n), float(r.v), float(r.vp)] for r in _CM.itertuples()]
 _P = c.execute(f"""SELECT (SELECT count(*) FROM '{F['pbl/processos']}') proc,
   (SELECT count(*) FROM '{F['pbl/liminares']}' WHERE regexp_matches(id, '^[0-9]+$')) l, (SELECT count(*) FROM '{F['pbl/bloqueios']}' WHERE regexp_matches(id, '^[0-9]+$')) b,
@@ -639,7 +666,7 @@ for _r in _cd.itertuples(index=False):
     _ub.add(_r.index_b); _tira.append((_r.index, _r.index_b))
 _fora = _bl.loc[[b for _, b in _tira]].merge(_sx, on=_gk).assign(_x=1) if _tira else _bl.head(0).assign(_x=1)
 _LQ0 = _LQ0.merge(_fora, on=_gk, how='left')
-_LQ0['dl'] = pd.to_datetime(_LQ0.dl); _LQ0 = _LQ0[(_LQ0.dl >= pd.Timestamp('2024-01-01')) & (_LQ0.dl <= pd.Timestamp(_LB))]
+_LQ0['dl'] = pd.to_datetime(_LQ0.dl); _LQ0 = _LQ0[(_LQ0.dl >= pd.Timestamp(CORTE)) & (_LQ0.dl <= pd.Timestamp(_LB))]
 _rep = _LQ0[(_LQ0._x == 1) & (_LQ0.g != 't')]
 TOT_LIB_REP = [int(len(_rep)), float(_rep.vr.sum())]
 _LQ0 = _LQ0[~((_LQ0._x == 1) & (_LQ0.g != 't'))]
@@ -665,7 +692,7 @@ if _RF:
     FROM '{_RF}' f LEFT JOIN r ON r.numero_requisicao = f.numero_requisicao LEFT JOIN n ON n.pasta = r.pasta
     WHERE (f.tipo_requisicao ILIKE 'FINANCEIRO%FLUXO NORMAL%' OR f.tipo_requisicao ILIKE 'FINANCEIRO%FLUXO ESPECIAL%') AND f.tipo_requisicao NOT ILIKE '%DIVERSOS%'
       AND f.status IN ('EXECUTADA', 'FINALIZADA') AND f.valor > 0 AND f.valor < 5e7
-      AND coalesce(f.data_de_lancamento_sap, f.data_de_cadastro) BETWEEN DATE '2024-01-01' AND DATE '{data_de(_RF)}'""").df()
+      AND coalesce(f.data_de_lancamento_sap, f.data_de_cadastro) BETWEEN DATE '{CORTE}' AND DATE '{data_de(_RF)}'""").df()
     _FQ['nat'] = _FQ.natureza.map(_NATC); _FQ['lim'] = _FQ.pasta.isin(_LPAS).astype(int)
     _FA = _FQ.groupby(['m', 'nat', 'g', 'lim']).agg(n=('v', 'size'), v=('v', 'sum')).reset_index()
     TOT['fin'] = {'data': data_de(_RF), 'semp': int(_FQ.pasta.isna().sum()), 'r': [[mi(r.m + '-01'), r.nat, r.g, int(r.lim), int(r.n), float(r.v)] for r in _FA.itertuples()]}
@@ -679,15 +706,16 @@ if _RF:
 # depósito sem par = j (depósito feito sem bloqueio antes). Pareamento 1 para 1, o mais próximo em valor e depois em data.
 # Natureza pela conta razão (13171913.. cível, ..14.. trabalhista, ..12.. tributária). Sem reprovadas/canceladas; >= R$ 50 mi fora;
 # mesmo documento, tipo, data, valor e processo conta uma vez. [mês, natureza, k (B t d j r), quantidade, valor]
+# 16/12: até set/23 o valor do lançamento vem no campo valor (valor_bloqueio vazio); de out/23 em diante, em valor_bloqueio
 _MF = glob.glob(os.path.join(PR, 'projuris', 'movimentacao_financeira', '????-??-??.parquet'))
 if _MF:
     _MF = sorted(_MF)[-1]
     _MV = c.execute(f"""SELECT DISTINCT coalesce(regexp_replace(regexp_extract(detalhes, '^\\s*(\\d{{7}}-?\\d{{2}}\\.?\\d{{4}}\\.?\\d\\.?\\d{{2}}\\.?\\d{{4}})', 1), '[^0-9]', '', 'g'), '') cnj,
         CASE WHEN ltrim(titulo, ' ;.') ILIKE 'BLOQ%' THEN 'B' WHEN ltrim(titulo, ' ;.') ILIKE 'DESBL%' AND ltrim(titulo, ' ;.') NOT ILIKE '%DESENROLA%' THEN 'D' WHEN ltrim(titulo, ' ;.') ILIKE 'DJO%' THEN 'J' WHEN ltrim(titulo, ' ;.') ILIKE 'RESGATE%' THEN 'R' END k,
         CASE WHEN conta_razao LIKE '13171913%' THEN 'Cível' WHEN conta_razao LIKE '13171914%' THEN 'Trabalhista' WHEN conta_razao LIKE '13171912%' THEN 'Tributária' ELSE 'Outras' END nat,
-        CAST(data_efetiva AS DATE) d, valor_bloqueio v, coalesce(numero_do_documento, numero_requisicao) doc
+        CAST(data_efetiva AS DATE) d, coalesce(nullif(valor_bloqueio, 0), valor) v, coalesce(numero_do_documento, numero_requisicao) doc
       FROM '{_MF}' WHERE tipo_requisicao ILIKE '%MOVIMENTA%FINANC%' AND coalesce(status, '') NOT IN ('REPROVADA', 'CANCELADA')
-        AND valor_bloqueio > 0 AND valor_bloqueio < 5e7 AND CAST(data_efetiva AS DATE) BETWEEN DATE '2024-01-01' AND DATE '{data_de(_MF)}'
+        AND coalesce(nullif(valor_bloqueio, 0), valor) > 0 AND coalesce(nullif(valor_bloqueio, 0), valor) < 5e7 AND CAST(data_efetiva AS DATE) BETWEEN DATE '{CORTE}' AND DATE '{data_de(_MF)}'
         AND (ltrim(titulo, ' ;.') ILIKE 'BLOQ%' OR (ltrim(titulo, ' ;.') ILIKE 'DESBL%' AND ltrim(titulo, ' ;.') NOT ILIKE '%DESENROLA%') OR ltrim(titulo, ' ;.') ILIKE 'DJO%' OR ltrim(titulo, ' ;.') ILIKE 'RESGATE%')""").df()
     _MV['d'] = pd.to_datetime(_MV.d); _MV = _MV.sort_values(['cnj', 'k', 'd', 'v', 'doc', 'nat'], kind='stable').reset_index(drop=True); _MV['kk'] = _MV.k
     _dd = _MV[(_MV.k == 'D') & (_MV.cnj != '')].reset_index(); _jj = _MV[(_MV.k == 'J') & (_MV.cnj != '')].reset_index()
@@ -766,6 +794,14 @@ if PLV7:
           CAST({_col(f_, 'bloq_ou_liminar')} AS VARCHAR) tipo FROM read_parquet('{f_}', file_row_number=true)""")
     _SR = c.execute(' UNION ALL '.join(_sp)).df()
     _SR = _SR[_SR.k.notna() & (_SR.k.str.len() == 20)].copy()
+    # 15/12 (Atila: "todas as abas"): processos que só estão no Kanban (setor = "setor final") ou só no Acervo (sem setor) entram também
+    _ja = set(_SR.k)
+    for _t in ('kanban', 'acervo'):
+        if not glob.glob(os.path.join(PR, 'planilha_judicializacao', _t, '????-??-??.parquet')): continue
+        _ks = c.execute(f"""SELECT '{_t.upper()}' aba, 0 o, chave_processo k, {"CAST(setor_final AS VARCHAR)" if _t == 'kanban' else 'NULL::VARCHAR'} setor, NULL::DATE dinp, NULL::VARCHAR pend, NULL::VARCHAR tipo
+            FROM '{ult('planilha_judicializacao', _t)}' WHERE length(chave_processo) = 20""").df()
+        _ks = _ks[~_ks.k.isin(_ja)].drop_duplicates('k', keep='last'); _ja |= set(_ks.k)
+        _SR = pd.concat([_SR, _ks], ignore_index=True)
     _SR['s'] = _SR.setor.map(_setn); _SR['ord'] = range(len(_SR))
     # tipo de pendência: só os valores da lista da planilha (os que se repetem, até 60 caracteres); texto livre (pode ter nome, carteirinha, decisão) não sai
     _pc = _SR.pend.astype('string').str.strip(); _vc = _pc.value_counts()
@@ -836,6 +872,40 @@ if EXT:   # versão externa: sem número de processo, pasta ou dados de caso que
 D = {'meta': meta, 'dic': {k: v.v for k, v in DC.items()}, 'ERR': ERRR, 'EXT': EXT,
      'L': LR, 'LX': LX, 'C': CR, 'CLASSES': CL.groupby('cl').evento.apply(list).to_dict() if not EXT else {}, 'NP': NP.to_dict('records'), 'EST': EST, 'ENT': ENT.to_dict('records'),
      'PAS': PAS, 'VV': VV, 'VVP': VVP, 'RET': RET, 'PLG': PLG, 'PLL': PLL, 'TOT': TOT, 'SET': SET, 'SF': SF}
+# ---------- 15/12 (Atila): situação por processo, para consulta e para outra IA cruzar com uma lista de processos ----------
+# Só na versão interna. Grava um pickle (DUMP_PROC) com uma linha por número de processo: liminares desde o corte, desfecho e etapa da
+# última liminar (foto mais recente), dinheiro desde o corte (mesmas regras do painel) e presença no ProJuris, PBL e planilha.
+if not EXT and os.environ.get('DUMP_PROC'):
+    _k = lambda s_: s_.astype(str).str.replace(r'\D', '', regex=True)
+    _L = L.assign(k=_k(L.cnj.fillna(''))); _L = _L[_L.k != '']
+    _lim = _L.sort_values('dt').groupby('k').agg(n_lim=('lid', 'size'), dec_1a=('dt', 'min'), dec_ult=('dt', 'max'), lid_ult=('lid', 'last'))
+    _HH = _H.assign(k=_k(_H.cnj))
+    _hu = _HH.sort_values('dec1').drop_duplicates('k', keep='last').set_index('k')[['lid', 'j_desf', 'etapa', 'falta', 'p_status', 'p_com', 'p_grupo', 'l_sit', 'l_aba', 'l_setor', 'dec1', 'j_integral', 'j_parcial', 'j_outro']]
+    _hab = _HH.groupby('k').j_desf.agg(lambda x: int((x == 'Nenhum registro').sum())).rename('lim_sem_desfecho')
+    _p2k = dict(c.execute(f"SELECT CAST(pasta AS VARCHAR), any_value(chave_processo) FROM '{_PRC}' WHERE pasta IS NOT NULL GROUP BY 1").fetchall())
+    _g = c.execute(f"""SELECT CAST(pasta AS VARCHAR) pasta, sum(v) blq, sum(CASE WHEN dinc >= DATE '2026-01-01' THEN v END) blq26, count(*) nblq, min(dinc) blq_1o, max(dinc) blq_ult
+        FROM gbt WHERE cond = 0 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1""").df()
+    _gc = c.execute(f"SELECT CAST(pasta AS VARCHAR) pasta, sum(v) cond FROM gbt WHERE cond = 1 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1").df()
+    _G = _g.merge(_gc, on='pasta', how='outer'); _G['k'] = _G.pasta.map(_p2k); _G = _G[_G.k.notna()].groupby('k').agg(blq=('blq', 'sum'), blq26=('blq26', 'sum'), nblq=('nblq', 'sum'), blq_1o=('blq_1o', 'min'), blq_ult=('blq_ult', 'max'), cond=('cond', 'sum'))
+    _lq = _LQ0[_LQ0.cond == 0].assign(k=lambda x: x.pasta.map(_p2k)); _lq = _lq[_lq.k.notna()]
+    _LQK = pd.DataFrame({'desp': _lq[_lq.g == 'p'].groupby('k').vr.sum(), 'lib_volta': _lq[_lq.g == 'd'].groupby('k').vr.sum()})
+    if _MF:
+        _mv = _MV[(_MV.cnj != '') & (_MV.kk != 'x')]
+        _MVK = pd.DataFrame({'dep_jud': _mv[_mv.kk.isin(['j', 't'])].groupby('cnj').v.sum(), 'desbloq': _mv[_mv.kk == 'd'].groupby('cnj').v.sum(),
+                             'resgat': _mv[_mv.kk.isin(['rv', 'rp'])].groupby('cnj').v.sum(), 'blq_banco': _mv[_mv.k == 'B'].groupby('cnj').v.sum().sub(_mv[_mv.kk == 'e'].groupby('cnj').v.sum(), fill_value=0)})   # líquido: sem o bloqueio em excesso desfeito em até 10 dias (e)
+    else: _MVK = pd.DataFrame()
+    _pj = c.execute(f"""SELECT chave_processo k, string_agg(DISTINCT CAST(pasta AS VARCHAR), ', ') pastas, any_value(natureza) natureza, bool_or(status NOT ILIKE 'Encerr%') ativa,
+        any_value(tipo_de_demanda_n3) tema, any_value(motivo_n2) motivo, any_value(causa_de_pedir_n1) causa, any_value(uf_foro) uf, any_value({OPERACAO_SQL.format(p='')}) operacao,
+        bool_or(tem_aplicacao_de_multa = 'Sim' OR coalesce(valor_da_multa, 0) > 0) multa, max(coalesce(valor_da_multa, 0)) v_multa, any_value(periodicidade_da_multa) per_multa
+        FROM '{_PRC}' WHERE chave_processo IS NOT NULL GROUP BY 1""").df().set_index('k')
+    _pb = c.execute("SELECT k, l pbl_lim, b pbl_blq, ab pbl_aberto FROM pblx").df().drop_duplicates('k').set_index('k')
+    _pla = _SC.set_index('k')[['s', 'aba']].rename(columns={'s': 'pla_setor', 'aba': 'pla_aba'}) if PLV7 else pd.DataFrame()
+    _dl = set(c.execute("SELECT chave_processo FROM delib").df().iloc[:, 0])
+    _PP = pd.concat([_pj, _lim, _hu.add_prefix('h_'), _hab, _G, _LQK, _MVK, _pb, _pla], axis=1)
+    _PP.index.name = 'k'; _PP['delib'] = _PP.index.isin(_dl)
+    _pbn = c.execute("SELECT n, k FROM pbln").df() if _abas else pd.DataFrame(columns=['n', 'k'])
+    _pbk = set(c.execute(f"SELECT DISTINCT chave_processo FROM '{F['pbl/processos']}' WHERE chave_processo IS NOT NULL").df().iloc[:, 0])
+    pd.to_pickle({'PP': _PP, 'corte': CORTE, 'bases': meta['bases'], 'pbl_dentro': dict(zip(_pbn.n, _pbn.k)), 'pbl_proc': _pbk}, os.environ['DUMP_PROC'])
 js = json.dumps(D, ensure_ascii=False, separators=(',', ':'), default=lambda o: None if pd.isna(o) else (o.item() if hasattr(o, 'item') else str(o)))
 # nomes de área por extenso (regra: sem abreviações; siglas de área em caixa alta)
 for x, y in [('Não assist. (Cafex/Fat./Cad.)', 'Não assistencial (CAFEX, Faturamento, Cadastro)'), ('GNMed', 'GNMED'), ('Rede/atendimento', 'Rede e atendimento')]:

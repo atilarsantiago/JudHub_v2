@@ -217,8 +217,19 @@ class PainelCopiasTest(TestCase):
                           ("externo_estatico.py", painel.ESTATICO)):
             m = re.search(rf"\| `{re.escape(nome)}` \| `([0-9a-f]{{32}})` \| `([0-9a-f]{{32}})` \|", texto)
             self.assertIsNotNone(m, f"{nome} sem linha no ORIGEM.md")
-            self.assertEqual(m.group(1), m.group(2), f"{nome} deveria ser cópia exata")
+            if nome != "gerencial_template.html":
+                self.assertEqual(m.group(1), m.group(2), f"{nome} deveria ser cópia exata")
             self.assertEqual(_md5(arq), m.group(2), f"{nome} mudou sem atualizar o ORIGEM.md")
+
+    def test_modelo_so_difere_do_original_no_exemplo_documentado(self):
+        original = Path(settings.PASTA_BASES_CONSOLIDADAS) / "codigo" / "gerencial_template.html"
+        if not original.is_file():
+            self.skipTest("original da consolidação não está nesta máquina")
+        b = original.read_bytes()
+        if hashlib.md5(b).hexdigest() != "f956f02f26a0b52a6bf27be2e49326aa":
+            self.skipTest("o original da consolidação mudou depois da cópia (o CopiasTest acusa se a cópia ficar para trás)")
+        trocado = re.sub(rb'placeholder="ex\.: [^"]*"', 'placeholder="um número de processo por linha (com ou sem pontuação)"'.encode(), b)
+        self.assertEqual(trocado, painel.MODELO.read_bytes())
 
 
 class PainelMontagemTest(TestCase):
@@ -227,8 +238,15 @@ class PainelMontagemTest(TestCase):
         self.assertEqual(_dados_do_html(html), {"x": 1})
         self.assertIn('id="s7"', html)
         self.assertIn("CRC_T", html)             # gerador de Excel embutido
-        for marca in ("__DADOS__", "__XLSX__", "<!--INT-->", "/*INT*/"):
+        for marca in ("__DADOS__", "__XLSX__", "<!--INT-->", "/*INT*/", "__IA_A__", "__IA_B__", "__IA_NA__", "__IA_NB__",
+                      "__IA_BASES__", 'id="s9"', 'href="#s9"'):
             self.assertNotIn(marca, html)
+        # só a seção de consulta sai: o resto do painel fica inteiro
+        modelo = painel.MODELO.read_text(encoding="utf-8")
+        for parte in ('id="s0c"', 'id="s8"', 'id="modal"', 'href="#s7"', 'id="s7"', 'id="s6"'):
+            self.assertIn(parte, html)
+        sem_secao = painel.SECAO_CONSULTA.sub("", modelo).replace(painel.LINK_CONSULTA, "")
+        self.assertEqual(len(modelo) - len(sem_secao), len(painel.SECAO_CONSULTA.search(modelo).group(0)) + len(painel.LINK_CONSULTA))
 
     def test_externa_sem_casos_busca_nem_excel(self):
         html = painel.montar_html(b'{"x": 2}', externo=True)
@@ -238,6 +256,8 @@ class PainelMontagemTest(TestCase):
         self.assertNotIn('id="modal"', html)     # lista de casos ao clicar
         self.assertNotIn("CRC_T", html)          # gerador de Excel fica de fora
         self.assertNotIn("painel de auditoria", html)
+        for marca in ("__IA_", 'id="s9"', 'id="q9"', "ia_proc_"):
+            self.assertNotIn(marca, html)
 
     def test_rodada_incompleta_nao_conta(self):
         with _pasta_teste() as t, override_settings(PASTA_DADOS=t):
@@ -632,3 +652,38 @@ class AtualizacaoTest(TestCase):
                 self.assertIn(f'href="{reverse(n)}"', html, (perfil, n))
             for n in nao:
                 self.assertNotIn(f'href="{reverse(n)}"', html, (perfil, n))
+
+
+class TotaisTest(TestCase):
+    def test_despesamento_2026_segue_o_ano_do_corte(self):
+        from motor import execucao as ex
+        lib = [[24, "Cível", "p", 0, 0, 100.0], [48, "Cível", "p", 0, 0, 7e6], [59, "Cível", "p", 0, 0, 1e6],
+               [60, "Cível", "p", 0, 0, 5.0], [48, "Cível", "p", 1, 0, 9e6]]
+        dados = {"meta": {"y0": 2022, "tot": {"lib": {"r": lib}}}, "C": {}}
+        self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 8.0)
+        dados["meta"]["y0"] = 2024  # rodadas antigas: mês 24 = janeiro de 2026
+        self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 0.0)
+        dados["meta"]["tot"]["lib"]["r"] = [[24, "Cível", "p", 0, 0, 3e6], [48, "Cível", "p", 0, 0, 7e6]]
+        self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 3.0)
+        del dados["meta"]["y0"]  # sem y0 (rodadas antes de 16/12/2026): vale 2024
+        self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 3.0)
+
+    def test_corte_e_dump_proc_do_ambiente_nao_chegam_ao_motor(self):
+        from unittest import mock
+        visto = {}
+
+        def falso(cmd, **kw):
+            visto.update(kw["env"])
+            raise subprocess.TimeoutExpired(cmd, 1)
+        import subprocess
+        tmp = ex.criar_tmp("teste_amb")
+        try:
+            with mock.patch.dict(os.environ, {"CORTE": "2024-01-01", "DUMP_PROC": "C:/x.pkl"}), \
+                    mock.patch("motor.execucao.pasta_prontas", return_value=tmp), \
+                    mock.patch("motor.execucao.subprocess.run", side_effect=falso):
+                with self.assertRaises(CommandError):
+                    ex.rodar(ex.SCRIPT_APP, tmp / "x.json", "h.csv.gz", tmp)
+        finally:
+            ex.apagar_tmp(tmp)
+        self.assertIn("PYTHONHASHSEED", visto)  # o motor foi mesmo chamado
+        self.assertFalse({k.upper() for k in visto} & {"CORTE", "DUMP_PROC"})
