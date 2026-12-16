@@ -713,6 +713,18 @@ class RodadasAntigasTest(TestCase):
             self.assertNotIn("2026-11-01_100000_1", ficaram)  # mais de 14 dias
             self.assertEqual(apagadas, 3 + 1 + 1)
 
+    def test_erros_do_motor_saem_depois_de_7_dias(self):
+        with _Pastas() as t:
+            erros = t.dados / "motor" / "erros"
+            erros.mkdir(parents=True)
+            agora = dt.datetime(2026, 12, 20, 12, 0)
+            velho, novo = erros / "2026-12-10_100000_1.txt", erros / "2026-12-18_100000_1.txt"
+            for arq, dias in ((velho, 8), (novo, 2)):
+                arq.write_text("detalhe", encoding="utf-8")
+                os.utime(arq, (agora.timestamp() - dias * 86400,) * 2)
+            self.assertEqual(fontes.limpar_rodadas_antigas(agora), 1)
+            self.assertEqual([p.name for p in erros.iterdir()], [novo.name])
+
     def test_rodada_de_versao_antiga_nao_sai_so_por_ser_antiga(self):
         with _Pastas() as t:
             from motor import painel

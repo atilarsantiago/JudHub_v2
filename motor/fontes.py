@@ -669,12 +669,14 @@ def limpar_copias_antigas(agora=None):
 
 
 RODADAS_RECENTES, DIAS_RODADAS = 6, 14
+DIAS_ERROS_MOTOR = 7  # detalhes de falha do motor (dados\motor\erros): podem ter texto das bases
 
 
 def limpar_rodadas_antigas(agora=None):
     """Com o agendador, o motor pode rodar várias vezes por dia (cada rodada ~200 MB em dados\\motor). Ficam: as
     RODADAS_RECENTES rodadas terminadas (com resumo.json) mais recentes, a última de cada dia dos últimos DIAS_RODADAS dias
-    e sempre a que o painel serve. Rodada sem resumo.json só sai depois de 1 dia (pode estar rodando). Só em dados\\motor."""
+    e sempre a que o painel serve. Rodada sem resumo.json só sai depois de 1 dia (pode estar rodando). Os detalhes de falha
+    do motor (dados\\motor\\erros\\*.txt) saem depois de DIAS_ERROS_MOTOR dias. Só em dados\\motor."""
     from . import painel
     agora = agora or dt.datetime.now()
     raiz = Path(settings.PASTA_DADOS) / "motor"
@@ -700,6 +702,16 @@ def limpar_rodadas_antigas(agora=None):
         if p not in terminadas and dt.datetime.fromtimestamp(p.stat().st_mtime) > agora - dt.timedelta(days=1):
             continue
         shutil.rmtree(ex.pasta_gravavel(p), ignore_errors=True)
+        apagadas += 1
+    limite_erros = agora - dt.timedelta(days=DIAS_ERROS_MOTOR)
+    for e in sorted((raiz / "erros").glob("*.txt")) if (raiz / "erros").is_dir() else []:
+        if e.is_symlink() or not e.is_file() or dt.datetime.fromtimestamp(e.stat().st_mtime) >= limite_erros:
+            continue
+        ex.pasta_gravavel(e.parent)
+        try:
+            e.unlink(missing_ok=True)  # o próprio arquivo (nunca o destino de um link)
+        except OSError:
+            continue  # preso por outro programa: sai na próxima passada
         apagadas += 1
     return apagadas
 

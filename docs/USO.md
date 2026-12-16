@@ -135,7 +135,8 @@ Menu **Fontes de dados**: de onde vem cada base e de quanto em quanto tempo é c
 - Se faltar algum sistema nas bases do JudHub (ProJuris, PBL, planilha, deliberação), a tela de fontes avisa: o motor
   continua com as bases da consolidação e não roda sozinho até completar.
 - Rodadas antigas do motor (cerca de 200 MB cada) saem sozinhas: ficam as 6 mais recentes e a última de cada dia dos
-  últimos 14 dias.
+  últimos 14 dias. Os detalhes de falha do motor (pasta dados\motor\erros, que podem ter texto das bases) saem depois de
+  7 dias.
 
 ## Registro de auditoria
 
