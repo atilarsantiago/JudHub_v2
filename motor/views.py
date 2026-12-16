@@ -59,6 +59,9 @@ def painel_baixar(request):
     if pasta is None:
         return render(request, "motor/sem_rodada.html", status=404)
     versao = _versao(request.user)
+    if versao == "interna" and not request.user.has_perm("contas.exportar_com_nomes"):
+        # a versão interna tem textos livres que podem ter nome de pessoa: só com a permissão de exportar com nomes
+        raise PermissionDenied("Seu perfil não pode exportar o painel com casos identificados.")
     arq = _arquivo(pasta, versao)
     data = painel.resumo(pasta).get("resumo_do_motor", {}).get("bases", {}).get("projuris/andamentos", "")
     nome = f"Painel gerencial da Judicialização{' - versão externa só com totais' if versao == 'externa' else ''}" \

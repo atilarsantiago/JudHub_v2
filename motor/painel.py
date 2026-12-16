@@ -111,6 +111,7 @@ def rodada_completa(pasta: Path) -> bool:
     if not all((pasta / n).is_file() for n in ("resumo.json", ARQ_INTERNO, ARQ_EXTERNO, MARCA)):
         return False
     try:
+        json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))  # resumo legível
         return json.loads((pasta / MARCA).read_text(encoding="utf-8")).get("versao_montagem") == VERSAO_MONTAGEM
     except (OSError, ValueError):
         return False

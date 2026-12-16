@@ -316,6 +316,19 @@ class PainelTelaTest(TestCase):
         self.assertNotIn("Baixar HTML", self.client.get(reverse("motor:painel")).content.decode("utf-8"))
         self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.EXPORTACAO).exists())
 
+    def test_interna_so_baixa_com_permissao_de_exportar_com_nomes(self):
+        from django.contrib.auth.models import Permission
+        u = _usuario("sem_nomes", None)
+        for cod in ("ver_paineis", "ver_dados_pessoais", "exportar"):
+            u.user_permissions.add(Permission.objects.get(codename=cod))
+        self.client.force_login(u)
+        self.assertEqual(self.client.get(reverse("motor:painel_baixar")).status_code, 403)
+        self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.EXPORTACAO).exists())
+
+    def test_resumo_corrompido_nao_conta(self):
+        (self.pasta / "resumo.json").write_text("{pela metade", encoding="utf-8")
+        self.assertIsNone(painel.ultima_rodada())
+
     def test_conteudo_abre_em_quadro_so_no_proprio_site(self):
         self._entrar(ANALISTA)
         _, r = self._conteudo(reverse("motor:painel_conteudo"))
