@@ -1,7 +1,7 @@
 """Monta o Painel gerencial (HTML único) a partir de uma rodada do motor, do mesmo jeito que o gerencial.py original.
 
-- O modelo (templates/motor/gerencial_template.html) e o gerador de Excel (static/motor/gerencial_xlsx.js) são cópias
-  byte a byte do original (md5 em motor/ORIGEM.md). O modelo NÃO passa pelo motor de templates do Django: é lido como
+- O gerador de Excel (static/motor/gerencial_xlsx.js) é cópia byte a byte do original; o modelo
+  (templates/motor/gerencial_template.html) também, salvo um texto de exemplo (md5 e motivo em motor/ORIGEM.md). O modelo NÃO passa pelo motor de templates do Django: é lido como
   texto e recebe os dados por troca de marcadores, como no original.
 - Versão interna: dados.json da rodada, com o gerador de Excel e os blocos internos (casos, busca, exportação).
 - Versão externa: como no original, em dois passos. (1) dados_externo.json (o motor tira número de processo, pasta e textos
@@ -36,6 +36,9 @@ VERSAO_MONTAGEM = 2
 PROIBIDOS = ["00_DADOS", "brutas", "atualizar.py", "gerencial.py", "Downloads", "C:\\", "Users", "OneDrive", "disco C"]
 
 
+IA_SEM_PROCESSOS = {"__IA_A__": "", "__IA_B__": "", "__IA_NA__": "0", "__IA_NB__": "0", "__IA_BASES__": ""}
+
+
 class PainelInvalido(Exception):
     pass
 
@@ -55,6 +58,10 @@ def montar_html(dados_json: bytes, externo: bool) -> str:
     for proib in PROIBIDOS:
         if proib in tpl:
             raise PainelInvalido("o modelo do painel cita: " + proib)
+    # tabelas por processo para IA: o original só as preenche com --processos (lista única de processos x bases), que o
+    # JudHub não usa; sem ela, o original põe estes valores vazios (gerencial.py, 16/12/2026)
+    for marcador, valor in IA_SEM_PROCESSOS.items():
+        tpl = tpl.replace(marcador, valor)
     return (tpl.replace("__XLSX__", xl if not externo else "async function xlsxBook(){}").replace("__DADOS__", b)
             .replace("<!--INT-->", "").replace("<!--/INT-->", "").replace("/*INT*/", "").replace("/*/INT*/", ""))
 

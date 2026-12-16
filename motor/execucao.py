@@ -145,8 +145,10 @@ def totais(dados, historico):
     casos = len(dados.get("C", {}).get(foto, []))
     blq = meta.get("funil_blq", {}).get("2026", {}).get("final", [None, None])
     lib = meta.get("tot", {}).get("lib", {}).get("r", [])
-    # despesamento = grupo 'p' (pago ao adverso) das liberações; meses 24 a 35 = 2026; sem condenação (cond = 0)
-    desp = sum(x[5] for x in lib if x[1] == "Cível" and x[2] == "p" and 24 <= x[0] <= 35 and x[3] == 0)
+    # despesamento = grupo 'p' (pago ao adverso) das liberações em 2026, sem condenação (cond = 0). O mês 0 é janeiro do
+    # ano do corte (meta.y0: 2024 até 15/12/2026, 2022 desde 16/12/2026)
+    m26 = (2026 - int(meta.get("y0", 2024))) * 12
+    desp = sum(x[5] for x in lib if x[1] == "Cível" and x[2] == "p" and m26 <= x[0] <= m26 + 11 and x[3] == 0)
     civ = None
     try:
         import pandas as pd

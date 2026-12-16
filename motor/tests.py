@@ -217,8 +217,19 @@ class PainelCopiasTest(TestCase):
                           ("externo_estatico.py", painel.ESTATICO)):
             m = re.search(rf"\| `{re.escape(nome)}` \| `([0-9a-f]{{32}})` \| `([0-9a-f]{{32}})` \|", texto)
             self.assertIsNotNone(m, f"{nome} sem linha no ORIGEM.md")
-            self.assertEqual(m.group(1), m.group(2), f"{nome} deveria ser cópia exata")
+            if nome != "gerencial_template.html":
+                self.assertEqual(m.group(1), m.group(2), f"{nome} deveria ser cópia exata")
             self.assertEqual(_md5(arq), m.group(2), f"{nome} mudou sem atualizar o ORIGEM.md")
+
+    def test_modelo_so_difere_do_original_no_exemplo_documentado(self):
+        original = Path(settings.PASTA_BASES_CONSOLIDADAS) / "codigo" / "gerencial_template.html"
+        if not original.is_file():
+            self.skipTest("original da consolidação não está nesta máquina")
+        b = original.read_bytes()
+        if hashlib.md5(b).hexdigest() != "f956f02f26a0b52a6bf27be2e49326aa":
+            self.skipTest("o original da consolidação mudou depois da cópia (o CopiasTest acusa se a cópia ficar para trás)")
+        trocado = re.sub(rb'placeholder="ex\.: [^"]*"', 'placeholder="um número de processo por linha (com ou sem pontuação)"'.encode(), b)
+        self.assertEqual(trocado, painel.MODELO.read_bytes())
 
 
 class PainelMontagemTest(TestCase):
@@ -632,3 +643,14 @@ class AtualizacaoTest(TestCase):
                 self.assertIn(f'href="{reverse(n)}"', html, (perfil, n))
             for n in nao:
                 self.assertNotIn(f'href="{reverse(n)}"', html, (perfil, n))
+
+
+class TotaisTest(TestCase):
+    def test_despesamento_2026_segue_o_ano_do_corte(self):
+        from motor import execucao as ex
+        lib = [[24, "Cível", "p", 0, 0, 100.0], [48, "Cível", "p", 0, 0, 7e6], [59, "Cível", "p", 0, 0, 1e6],
+               [60, "Cível", "p", 0, 0, 5.0], [48, "Cível", "p", 1, 0, 9e6]]
+        dados = {"meta": {"y0": 2022, "tot": {"lib": {"r": lib}}}, "C": {}}
+        self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 8.0)
+        dados["meta"]["y0"] = 2024  # rodadas antigas: mês 24 = janeiro de 2026
+        self.assertEqual(ex.totais(dados, "inexistente.csv.gz")["despesamento_civel_2026_milhoes"], 0.0)
