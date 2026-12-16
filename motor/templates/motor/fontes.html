@@ -12,7 +12,7 @@
     {% else %}<span class="erro">Atualização automática <b>desligada</b>: abra o JudHub pelo ícone "Abrir JudHub" (ele liga o agendador).</span>{% endif %}
     {% if rodando %} · Agora: {{ rodando.usuario }} desde {{ rodando.desde|slice:"11:16" }}.{% endif %}
   </p>
-  {% if publicando %}<p class="aviso">Atualização das bases em andamento{% if publicando.nome %} ({{ publicando.nome }}){% endif %}: o motor espera terminar. Se o agendador parou no meio, ele desfaz e confere de novo na próxima passada.</p>{% endif %}
+  {% if publicando %}<p class="aviso">Atualização das bases em andamento{% if publicando.nome %} ({{ publicando.nome }}){% endif %}: o motor espera terminar. {% if publicando.concluida %}As bases novas já valem; falta só guardar as versões antigas (o agendador termina na próxima passada).{% else %}Se o agendador parou no meio, ele desfaz e confere de novo na próxima passada.{% endif %}</p>{% endif %}
   {% if not area.0 %}<p class="aviso">As bases do JudHub ainda não têm todos os sistemas (faltam: {{ area.1|join:", " }}). Enquanto isso o motor usa as bases da consolidação e as mudanças das fontes não entram no painel. Confira as fontes com erro abaixo.</p>{% endif %}
   <div style="overflow-x:auto"><table class="tabela">
     <thead><tr><th>Fonte</th><th>Tipo</th><th>Caminho</th><th>A cada</th><th>Última conferência</th><th>Última mudança</th><th>Situação</th><th></th></tr></thead>

@@ -60,6 +60,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **op):
         self._trava_presa = None
+        self._ultima_falha = (None, None)  # (mensagem, quando registrou): a mesma falha vai ao registro 1 vez por hora
         self._ocupar()
         try:
             while True:
@@ -67,11 +68,15 @@ class Command(BaseCommand):
                 try:
                     self.passada(esperar_s=0 if op["sem_espera"] else fontes.ESPERA_ESTAVEL_S)
                 except Exception as e:  # o agendador não pode morrer por uma falha: registra (se der) e segue
-                    try:
-                        registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome=QUEM, resultado="falhou",
-                                  erro=f"{type(e).__name__}: {e}"[:500])
-                    except Exception:
-                        self.stderr.write(f"{dt.datetime.now():%d/%m %H:%M} falha: {type(e).__name__}: {e}"[:500])
+                    msg, agora = f"{type(e).__name__}: {e}"[:500], time.monotonic()
+                    if msg != self._ultima_falha[0] or agora - self._ultima_falha[1] >= 3600:
+                        self._ultima_falha = (msg, agora)
+                        try:
+                            registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome=QUEM, resultado="falhou", erro=msg)
+                        except Exception:
+                            self.stderr.write(f"{dt.datetime.now():%d/%m %H:%M} falha: {msg}")
+                else:
+                    self._ultima_falha = (None, None)
                 try:
                     self._sinal()
                 except OSError:

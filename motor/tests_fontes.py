@@ -346,6 +346,74 @@ class ProntasTest(TestCase):
             self.assertEqual(alvo.read_bytes(), b"v1")
             self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "atualizada")
 
+    def test_origem_mudando_durante_a_copia_espera_e_desfaz(self):
+        with _Pastas() as t:
+            f, orig, alvo = self._pbl_publicada(t)
+            substituir = fontes.Publicacao.substituir
+
+            def muda_depois(pub, origem, rel):
+                substituir(pub, origem, rel)
+                _tocar(orig / "t" / "a.parquet", b"v3", time.time())  # alguém gravou de novo bem agora
+            with mock.patch.object(fontes.Publicacao, "substituir", muda_depois):
+                self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "aguardando")
+            self.assertEqual(alvo.read_bytes(), b"v1")
+            self.assertIsNone(fontes.publicacao_pendente())
+            f.refresh_from_db()
+            self.assertEqual(f.assinatura, {})
+
+    def test_conclusao_um_por_um_interrompida_termina_depois(self):
+        with _Pastas() as t:
+            f, orig, alvo = self._pbl_publicada(t)
+            _tocar(orig / "t" / "b.parquet", b"novo", time.time() - 1800)
+            troca = os.replace
+            vezes = {"n": 0}
+
+            def falha(a, b):
+                if Path(a).name == "reserva":
+                    raise PermissionError("pasta presa")
+                if "removidos" in str(b):
+                    vezes["n"] += 1
+                    if vezes["n"] == 2:
+                        raise PermissionError("arquivo preso")
+                return troca(a, b)
+            with mock.patch.object(fontes.os, "replace", side_effect=falha), self.assertRaises(OSError):
+                fontes.conferir(f, esperar_s=0)
+            self.assertEqual(fontes.recuperar_publicacao(), [])
+            self.assertEqual(alvo.read_bytes(), b"v2")  # não desfez
+            self.assertIsNone(fontes.publicacao_pendente())
+            self.assertFalse((t.dados / "consolidacao" / "reserva").exists())
+
+    def test_desfazer_nunca_desfaz_publicacao_concluida(self):
+        with _Pastas() as t:
+            f, orig, alvo = self._pbl_publicada(t)
+            with mock.patch.object(fontes, "_terminar_conclusao", side_effect=OSError("preso")), \
+                    self.assertRaises(OSError):
+                fontes.conferir(f, esperar_s=0)
+            fontes.desfazer()
+            self.assertEqual(alvo.read_bytes(), b"v2")
+            self.assertIsNone(fontes.publicacao_pendente())
+
+    def test_recuperacao_de_fonte_desativada_nao_publica_de_novo(self):
+        with _Pastas() as t:
+            f, orig, alvo = self._pbl_publicada(t)
+            pub = fontes.Publicacao(f)
+            pub.substituir(orig / "t" / "a.parquet", "pbl/t/a.parquet")  # parou aqui
+            Fonte.objects.filter(pk=f.pk).update(ativa=False)
+            self.assertEqual(fontes.recuperar_publicacao(), [])
+            self.assertEqual(alvo.read_bytes(), b"v1")
+
+    def test_pasta_renomeada_so_na_maiuscula_nao_tira_bases(self):
+        with _Pastas() as t:
+            orig = t.origem / "pbl"
+            _tocar(orig / "t" / "a.parquet", b"v1", time.time() - 3600)
+            f = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig))
+            fontes.conferir(f, esperar_s=0)
+            os.rename(orig / "t", orig / "T")
+            with mock.patch.object(fontes, "CONFIRMA_REMOCAO_S", 0):
+                fontes.conferir(f, esperar_s=0)
+                fontes.conferir(f, esperar_s=0)
+            self.assertTrue((t.dados / "consolidacao" / "prontas" / "pbl" / "t" / "a.parquet").is_file())
+
     def test_listagem_parcial_da_origem_nao_tira_bases(self):
         with _Pastas() as t:
             orig = t.origem / "pbl"
@@ -570,6 +638,25 @@ class RegrasTest(TestCase):
         self.assertTrue(FonteForm({k: v for k, v in d.items() if k != "ativa"}).is_valid())
 
 
+@mock.patch("motor.management.commands.agendador.close_old_connections")
+class AgendadorFalhaTest(TestCase):
+    def test_mesma_falha_vai_ao_registro_uma_vez(self, _fechar):
+        from motor.management.commands import agendador
+        with _Pastas():
+            dormidas = {"n": 0}
+
+            def dorme(_s):
+                dormidas["n"] += 1
+                if dormidas["n"] >= 3:
+                    raise KeyboardInterrupt
+            with mock.patch.object(agendador.Command, "passada", side_effect=RuntimeError("disco preso")), \
+                    mock.patch.object(agendador.time, "sleep", side_effect=dorme), self.assertRaises(KeyboardInterrupt):
+                call_command("agendador", "--sem-espera", stdout=open(os.devnull, "w"))
+            erros = [r for r in RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.CARGA)
+                     if "disco preso" in r.detalhe.get("erro", "")]
+            self.assertEqual(len(erros), 1)
+
+
 class TelaFontesMaisTest(TestCase):
     def test_trocar_o_tipo_confere_do_zero_e_nao_apaga_o_que_o_agendador_gravou(self):
         with _Pastas() as t:
@@ -625,6 +712,20 @@ class RodadasAntigasTest(TestCase):
             self.assertNotIn("2026-12-19_100000_1", ficaram)
             self.assertNotIn("2026-11-01_100000_1", ficaram)  # mais de 14 dias
             self.assertEqual(apagadas, 3 + 1 + 1)
+
+    def test_rodada_de_versao_antiga_nao_sai_so_por_ser_antiga(self):
+        with _Pastas() as t:
+            from motor import painel
+            raiz = t.dados / "motor"
+            agora = dt.datetime(2026, 12, 20, 12, 0)
+            nomes = ["2026-12-20_100000_1", "2026-12-19_100000_1"]
+            for n in nomes:
+                (raiz / n).mkdir(parents=True)
+                (raiz / n / "resumo.json").write_text("{}", encoding="utf-8")
+                os.utime(raiz / n, (agora.timestamp() - 3 * 86400,) * 2)
+            with mock.patch.object(painel, "rodada_completa", side_effect=lambda p: p.name == nomes[0]):
+                self.assertEqual(fontes.limpar_rodadas_antigas(agora), 0)
+            self.assertEqual(sorted(p.name for p in raiz.iterdir()), sorted(nomes))
 
 
 class FontesPadraoTest(TestCase):

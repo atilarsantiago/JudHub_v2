@@ -137,12 +137,18 @@ def _reserva():
     return ex.pasta_gravavel(Path(settings.AREA_FONTES) / "reserva")
 
 
-def publicacao_pendente():
+def publicacao_pendente(estrita=False):
+    """A marca da publicação em andamento, ou None. Com estrita=True, erro de leitura (arquivo preso por um instante)
+    sobe, para quem vai desfazer ou terminar não decidir com a marca ilegível."""
     try:
         return json.loads(arq_publicando().read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError):
+    except OSError:
+        if estrita:
+            raise
+        return {"fonte": None}
+    except ValueError:
         return {"fonte": None}
 
 
@@ -157,7 +163,7 @@ class Publicacao:
         if arq_publicando().exists():
             raise RuntimeError("há uma publicação anterior pendente (o agendador desfaz e confere de novo)")
         a = preparar_area()
-        self.fonte_pk = fonte.pk
+        self.fonte_pk, self.nome = fonte.pk, fonte.nome
         self.prontas = ex.pasta_gravavel(a / "prontas")
         self.reserva = _reserva()
         shutil.rmtree(self.reserva, ignore_errors=True)
@@ -207,8 +213,13 @@ class Publicacao:
     def concluir(self):
         """A conferência já está gravada: a publicação vale. Primeiro marca "concluída" (daqui em diante só se termina,
         nunca se desfaz), depois leva a reserva inteira para dados\\fontes\\removidos de uma vez e libera o motor."""
-        destino = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo())
-        _gravar_json(arq_publicando(), {"fonte": self.fonte_pk, "concluida": True, "destino": str(destino)})
+        base = Path(settings.PASTA_DADOS) / "fontes" / "removidos"
+        nome, n = f"{ex.carimbo()}_{os.getpid()}", 1
+        while (base / nome).exists():  # duas publicações no mesmo segundo não se misturam
+            nome, n = f"{ex.carimbo()}_{os.getpid()}_{n}", n + 1
+        destino = ex.pasta_gravavel(base / nome)
+        _gravar_json(arq_publicando(), {"fonte": self.fonte_pk, "nome": self.nome, "concluida": True,
+                                        "destino": str(destino)})
         _terminar_conclusao(destino)
 
 
@@ -234,7 +245,12 @@ def _terminar_conclusao(destino):
 
 
 def desfazer():
-    """Volta a área ao conjunto anterior à publicação interrompida (idempotente) e tira a marca."""
+    """Volta a área ao conjunto anterior à publicação interrompida (idempotente) e tira a marca. Publicação já
+    concluída nunca é desfeita: só termina de guardar a reserva."""
+    pend = publicacao_pendente(estrita=True)
+    if pend and pend.get("concluida"):
+        _terminar_conclusao(pend.get("destino") or Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo())
+        return
     prontas = ex.pasta_gravavel(Path(settings.AREA_FONTES) / "prontas")
     reserva = _reserva()
     try:
@@ -259,7 +275,7 @@ def desfazer():
 def recuperar_publicacao():
     """Publicação que parou no meio (agendador morto, máquina desligada): desfaz e devolve as fontes a conferir de novo,
     do zero. Chamar com a trava do motor."""
-    pend = publicacao_pendente()
+    pend = publicacao_pendente(estrita=True)
     if pend is None:
         return []
     if pend.get("concluida"):  # já estava valendo (conferência gravada): só termina de guardar a reserva
@@ -530,7 +546,8 @@ def espelhar(fonte, raiz, itens, faltando_antes=None):
     presentes = {f"{sistema}/{rel}".casefold() for rel, _, _ in itens}  # no Windows, maiúscula/minúscula não difere
     na_area = sorted(f"{sistema}/{a.relative_to(destino).as_posix()}" for a in destino.rglob("*.parquet")) \
         if destino.is_dir() else []
-    sumidos = [c for c in na_area if c.casefold() not in presentes and c not in ctrl["convertidos"]]
+    convertidos = {c.casefold() for c in ctrl["convertidos"]}
+    sumidos = [c for c in na_area if c.casefold() not in presentes and c.casefold() not in convertidos]
     faltando, confirmados = {}, []
     for c in sumidos:
         desde = float((faltando_antes or {}).get(c, agora))
@@ -652,8 +669,8 @@ RODADAS_RECENTES, DIAS_RODADAS = 6, 14
 
 def limpar_rodadas_antigas(agora=None):
     """Com o agendador, o motor pode rodar várias vezes por dia (cada rodada ~200 MB em dados\\motor). Ficam: as
-    RODADAS_RECENTES rodadas completas mais recentes e a última de cada dia dos últimos DIAS_RODADAS dias (o histórico do
-    acompanhamento fica no banco). Rodada incompleta só sai depois de 1 dia (pode estar rodando). Só em dados\\motor."""
+    RODADAS_RECENTES rodadas terminadas (com resumo.json) mais recentes, a última de cada dia dos últimos DIAS_RODADAS dias
+    e sempre a que o painel serve. Rodada sem resumo.json só sai depois de 1 dia (pode estar rodando). Só em dados\\motor."""
     from . import painel
     agora = agora or dt.datetime.now()
     raiz = Path(settings.PASTA_DADOS) / "motor"
