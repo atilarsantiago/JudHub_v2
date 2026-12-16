@@ -64,7 +64,8 @@ planilha:
 - Um ano mostra só os processos com data da liminar naquele ano.
 
 O que não segue o filtro tem a etiqueta **não segue o filtro de período**: o painel gerencial (que tem os próprios
-recortes por ano, desde 2022), a busca de processos, a situação das fontes e o histórico das rodadas.
+recortes por ano, desde 2022, e cujo filtro "Decisão de (mês)" abre em janeiro do ano corrente; para ver desde 2022, escolha
+"Desde jan/22" no filtro), a busca de processos, a situação das fontes e o histórico das rodadas.
 
 ## Acompanhamento da Judicialização
 
@@ -88,6 +89,9 @@ setor com o painel gerencial da mesma rodada e avisa se não baterem.
 - Menu **Painel gerencial**. O painel é o mesmo do arquivo HTML que já era usado, gerado pelo motor com as bases da última rodada.
 - **Baixar HTML** grava o arquivo no seu computador e fica no registro de auditoria. O botão baixa a mesma versão que você está vendo.
 - Os números são os mesmos do teste de ouro (comparação chave por chave com o script original).
+- O filtro "Decisão de (mês)" abre em janeiro do ano corrente (em janeiro, até chegar decisão do ano novo, fica em janeiro do
+  ano anterior); um aviso no topo diz o período. Na versão interna dá para mudar o filtro (por exemplo, "Desde jan/22"); a
+  versão só com totais da Gestão não tem filtros e mostra o período padrão da data da rodada.
 
 ## Busca e ficha do processo
 
