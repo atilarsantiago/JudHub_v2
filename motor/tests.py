@@ -121,7 +121,8 @@ class FalhaRegistradaTest(TestCase):
         with _pasta_teste() as d, override_settings(PASTA_DADOS=Path(d)):
             hist = Path(d) / "historico.csv.gz"
             hist.write_bytes(b"")
-            with mock.patch.object(ex, "rodar", side_effect=KeyError("valor secreto")), self.assertRaises(KeyError):
+            with mock.patch.object(ex, "rodar", side_effect=KeyError("valor secreto")), \
+                    mock.patch.object(ex, "retrato_das_bases", return_value=[]), self.assertRaises(KeyError):
                 call_command("rodar_motor", historico=str(hist), usuario="teste", stdout=io.StringIO())
         r = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.RODADA_MOTOR)
         self.assertEqual(r.detalhe["resultado"], "falhou")
@@ -319,6 +320,7 @@ class PainelTelaTest(TestCase):
         self._entrar(ANALISTA)
         _, r = self._conteudo(reverse("motor:painel_conteudo"))
         self.assertEqual(r["X-Frame-Options"], "SAMEORIGIN")
+        self.assertIn("sandbox", r["Content-Security-Policy"])
         self.assertIn("no-store", r["Cache-Control"])
 
     def test_interativo_externo_nunca_e_servido(self):
@@ -376,3 +378,26 @@ class EstaticoTest(TestCase):
             self.assertIn("Versão para leitura externa, só com totais", html)
             self.assertIsNone(painel.problema_da_externa(html))  # data e totais desenhados
             self.assertIsNone(re.search(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}", html))  # nenhum número de processo
+
+
+class RetratoTest(TestCase):
+    def test_bases_que_mudam_no_meio_fazem_a_rodada_falhar(self):
+        """Interna e externa têm que sair das mesmas bases: se o retrato mudar, a rodada falha e nada fica servível."""
+        from unittest import mock
+        retratos = iter([[("a", 1, 1)], [("a", 2, 2)]])
+        with _pasta_teste() as d, override_settings(PASTA_DADOS=Path(d)):
+            hist = Path(d) / "historico.csv.gz"
+            hist.write_bytes(b"")
+
+            def rodar(script, saida, historico, tmp, externo=False):
+                Path(saida).parent.mkdir(parents=True, exist_ok=True)
+                Path(saida).write_text("{}", encoding="utf-8")
+                return {}, 0.1
+            with mock.patch.object(ex, "rodar", side_effect=rodar), \
+                    mock.patch.object(ex, "retrato_das_bases", side_effect=lambda h=None: next(retratos)), \
+                    self.assertRaises(CommandError):
+                call_command("rodar_motor", historico=str(hist), usuario="teste", stdout=io.StringIO())
+            self.assertIsNone(painel.ultima_rodada())
+            self.assertEqual(list((Path(d) / "motor").glob("*/resumo.json")), [])
+        r = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.RODADA_MOTOR)
+        self.assertEqual(r.detalhe["resultado"], "falhou")

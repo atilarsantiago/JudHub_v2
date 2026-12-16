@@ -96,8 +96,10 @@ que a pessoa vê e fica no registro de auditoria como exportação.
 
 Travas da versão externa na hora de servir: o arquivo é conferido a cada pedido (sem scripts, sem dados embutidos, com a data da
 situação e os totais desenhados); se falhar, a Gestão recebe "acesso negado" e não o arquivo. Uma rodada só conta se tiver a
-marca `montagem.json` desta montagem. O navegador sem tela grava seus temporários em `C:\JudHub\dados\tmp`. O quadro do painel
-roda isolado (`sandbox`), sem acesso à sessão do JudHub.
+marca `montagem.json` desta montagem. O navegador sem tela grava seus temporários em `C:\JudHub\dados\tmp`. O painel roda isolado
+(`sandbox` no quadro e no cabeçalho da resposta), sem acesso à sessão do JudHub, também se aberto direto no navegador.
+No Windows, o `externo_estatico.py` grava a versão só com totais com fim de linha CRLF (o original roda no Linux, com LF);
+sem efeito no que aparece.
 
 Limite conhecido: quem vê a versão interna (Administrador e Analista) recebe o HTML completo, com o botão de Excel de casos do
 próprio painel. Salvar a página ou baixar o Excel por dentro do painel não passa pelo registro de auditoria; só o botão "Baixar

@@ -44,7 +44,10 @@ def painel_conteudo(request):
     pasta = painel.rodada_pedida(request.GET.get("rodada"))
     if pasta is None:
         return render(request, "motor/sem_rodada.html", status=404)
-    return FileResponse(open(_arquivo(pasta, _versao(request.user)), "rb"), content_type="text/html; charset=utf-8")
+    resposta = FileResponse(open(_arquivo(pasta, _versao(request.user)), "rb"), content_type="text/html; charset=utf-8")
+    # isolado também quando aberto direto no navegador (fora do quadro): sem acesso à sessão do JudHub
+    resposta["Content-Security-Policy"] = "sandbox allow-scripts allow-downloads allow-popups"
+    return resposta
 
 
 @never_cache

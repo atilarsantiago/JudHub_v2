@@ -71,7 +71,7 @@ def gravar_paineis(pasta: Path, tmp: Path) -> None:
 
 def _gravar(arq: Path, texto: str) -> None:
     parcial = arq.with_name(arq.name + ".parcial")
-    parcial.write_text(texto, encoding="utf-8")
+    parcial.write_text(texto, encoding="utf-8", newline="\n")  # fim de linha como no original (Linux)
     os.replace(parcial, arq)
 
 
