@@ -49,6 +49,14 @@ class UsuarioAdmin(_SoAdministradores, UserAdmin):
     )
     readonly_fields = ("last_login", "date_joined")
 
+    # usuários são criados e alterados só na tela "Usuários" do JudHub, que tem as travas (último Administrador,
+    # o próprio usuário, perfil único, senha provisória). Aqui fica só a consulta.
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
     def save_model(self, request, obj, form, change):
         antes = _situacao(User.objects.get(pk=obj.pk)) if change else {}
         super().save_model(request, obj, form, change)

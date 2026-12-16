@@ -64,3 +64,19 @@ class TentativasLogin(models.Model):
     @classmethod
     def limpar(cls, usuario_digitado):
         cls.objects.filter(usuario_digitado=cls.chave(usuario_digitado)).delete()
+
+
+class SenhaProvisoria(models.Model):
+    """Usuário com senha provisória (dada pelo administrador): a página inicial sugere trocar (não é obrigatório).
+    Some quando o próprio usuário troca a senha."""
+    usuario = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True,
+                                   related_name="senha_provisoria")
+    desde = models.DateTimeField(auto_now=True)
+
+    @staticmethod
+    def marcar(usuario):
+        SenhaProvisoria.objects.update_or_create(usuario=usuario)
+
+    @staticmethod
+    def tem(usuario):
+        return usuario.is_authenticated and SenhaProvisoria.objects.filter(usuario=usuario).exists()

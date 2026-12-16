@@ -70,4 +70,6 @@ def entrar_administracao(request):
 def inicio(request):
     perfis = list(request.user.groups.values_list("name", flat=True))
     from motor.views import situacao_dos_dados
-    return render(request, "inicio.html", {"perfis": perfis, "dados": situacao_dos_dados()})
+    from .models import SenhaProvisoria
+    return render(request, "inicio.html", {"perfis": perfis, "dados": situacao_dos_dados(),
+                                           "senha_provisoria": SenhaProvisoria.tem(request.user)})
