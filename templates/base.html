@@ -31,7 +31,7 @@
 <body>
 <header>
   <div><strong style="margin-right:20px">JudHub</strong>
-  {% if user.is_authenticated %}<nav class="menu" style="display:inline"><a href="{% url 'inicio' %}">Início</a>{% if perms.contas.ver_paineis %}<a href="{% url 'motor:painel' %}">Painel gerencial</a>{% endif %}{% if perms.contas.buscar_processos %}<a href="{% url 'motor:busca' %}">Busca de processos</a>{% endif %}{% block menu_extra %}{% endblock %}</nav>{% endif %}</div>
+  {% if user.is_authenticated %}<nav class="menu" style="display:inline"><a href="{% url 'inicio' %}">Início</a>{% if perms.contas.ver_paineis %}<a href="{% url 'motor:painel' %}">Painel gerencial</a>{% endif %}{% if perms.contas.buscar_processos %}<a href="{% url 'motor:busca' %}">Busca de processos</a>{% endif %}{% if perms.contas.carregar_bases %}<a href="{% url 'motor:atualizar' %}">Atualizar os dados</a>{% endif %}{% block menu_extra %}{% endblock %}</nav>{% endif %}</div>
   {% if user.is_authenticated %}
   <form method="post" action="{% url 'contas:sair' %}">{% csrf_token %}<span style="margin-right:12px;color:var(--suave)">{{ user.get_username }}</span><button type="submit">Sair</button></form>
   {% endif %}

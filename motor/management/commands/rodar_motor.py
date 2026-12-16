@@ -15,7 +15,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import consulta, painel
+from motor import atualizacao, consulta, painel
 
 
 class Command(BaseCommand):
@@ -30,7 +30,12 @@ class Command(BaseCommand):
         inicio = dt.datetime.now()
         detalhe = {"comando": "rodar_motor", "inicio": inicio.isoformat(timespec="seconds")}
         tmp = None
+        trava = None
         try:
+            try:
+                trava = atualizacao.assumir(quem)  # uma rodada de cada vez (tela ou linha de comando)
+            except atualizacao.JaRodando as e:
+                raise CommandError(str(e))
             hist = ex.achar_historico(op.get("historico"))
             detalhe["historico"] = {"arquivo": hist.name,
                                     "alterado_em": dt.datetime.fromtimestamp(hist.stat().st_mtime).isoformat(timespec="seconds")}
@@ -68,6 +73,8 @@ class Command(BaseCommand):
             registrar(None, RegistroAuditoria.Evento.RODADA_MOTOR, usuario_nome=quem, **detalhe)
             raise
         finally:
+            if trava is not None:
+                atualizacao.soltar(trava)
             if tmp is not None:
                 ex.apagar_tmp(tmp)
         self.stdout.write(self.style.SUCCESS(f"Motor rodou em {segundos} s. Saída: {saida}"))

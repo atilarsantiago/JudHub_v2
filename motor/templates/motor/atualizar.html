@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block titulo %}Atualizar os dados · JudHub{% endblock %}
+{% block conteudo %}
+{% if rodando %}<meta http-equiv="refresh" content="15">{% endif %}
+<div class="cartao">
+  <h2 style="margin-top:0">Atualizar os dados</h2>
+  <p>Roda o motor gerencial sobre as bases mais recentes da pasta das bases prontas e o histórico mais recente do painel de auditoria. Gera o painel (versões interna e externa) e a base da busca. Leva cerca de 4 minutos; o painel e a busca continuam mostrando a rodada anterior até a nova ficar pronta.</p>
+  {% if aviso %}<p class="aviso">{{ aviso }}</p>{% endif %}
+  {% if rodando %}
+    <p class="aviso"><b>Rodando</b>, pedida por {{ rodando.usuario }} em {{ rodando.desde|slice:"11:16" }}. Esta página se atualiza sozinha.</p>
+  {% else %}
+    <form method="post">{% csrf_token %}<button type="submit">Atualizar agora</button></form>
+  {% endif %}
+  <h3>Última tentativa</h3>
+  {% if ultima %}
+    <p>{{ ultima.quando|date:"d/m/Y H:i" }} · {{ ultima.quem }} ·
+      {% if ultima.resultado == "ok" %}<b style="color:#2e7d4f">terminou</b>{% if ultima.duracao %} em {{ ultima.duracao|floatformat:0 }} s{% endif %}
+      {% elif ultima.resultado == "falhou" %}<b class="erro">erro</b>{% if ultima.erro %}: {{ ultima.erro }}{% endif %}
+      {% else %}{{ ultima.resultado }}{% endif %}</p>
+  {% else %}<p class="suave">Nenhuma rodada registrada ainda.</p>{% endif %}
+  <h3>Dados em uso nas telas</h3>
+  {% if rodada %}
+    <p>Rodada concluída em {{ concluida|date:"d/m/Y H:i"|default:gerado }}. Data das bases: {% for nome, data in datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+  {% else %}<p class="suave">Ainda não há rodada pronta.</p>{% endif %}
+</div>
+{% endblock %}

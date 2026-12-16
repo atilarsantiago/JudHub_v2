@@ -1,14 +1,16 @@
-"""Telas do motor: Painel gerencial (versão interna ou externa, conforme o perfil) e download do HTML."""
+"""Telas do motor: Painel gerencial (versão interna ou externa, conforme o perfil), download do HTML e atualização dos dados."""
+import datetime as dt
+
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
 from django.http import FileResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from auditoria.models import RegistroAuditoria, registrar
 
-from . import painel
+from . import atualizacao, painel
 
 
 def _versao(user):
@@ -69,3 +71,41 @@ def painel_baixar(request):
     resposta = FileResponse(open(arq, "rb"), as_attachment=True, filename=nome, content_type="text/html; charset=utf-8")
     registrar(request, RegistroAuditoria.Evento.EXPORTACAO, relatorio="painel gerencial", versao=versao, rodada=pasta.name)
     return resposta
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Atualizar os dados (permissão carregar_bases)
+
+def situacao_dos_dados():
+    """Data das bases e da última rodada pronta, para a página inicial e a de atualização."""
+    pasta = painel.ultima_rodada()
+    if pasta is None:
+        return {"rodada": None}
+    r = painel.resumo(pasta)
+    concluida = r.get("concluida_em", "")
+    return {"rodada": pasta.name, "datas_bases": painel.datas_bases(r), "gerado": r.get("resumo_do_motor", {}).get("gerado", ""),
+            "concluida": dt.datetime.fromisoformat(concluida) if concluida else None}
+
+
+def _ultima_tentativa():
+    reg = RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.RODADA_MOTOR,
+                                           detalhe__comando="rodar_motor").order_by("-quando", "-id").first()
+    if reg is None:
+        return None
+    return {"quando": reg.quando, "quem": reg.usuario_nome, "resultado": reg.detalhe.get("resultado"),
+            "erro": reg.detalhe.get("erro", ""), "duracao": reg.detalhe.get("duracao_s")}
+
+
+@never_cache
+@permission_required("contas.carregar_bases", raise_exception=True)
+def atualizar(request):
+    aviso = None
+    if request.method == "POST":
+        try:
+            atualizacao.iniciar(request.user.get_username())
+            return redirect("motor:atualizar")
+        except atualizacao.JaRodando as e:
+            aviso = str(e)
+    trava = atualizacao.ler_trava()
+    return render(request, "motor/atualizar.html", {
+        "rodando": trava, "aviso": aviso, "ultima": _ultima_tentativa(), **situacao_dos_dados()})

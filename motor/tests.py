@@ -3,6 +3,7 @@ Os que leem as bases reais são pulados quando a pasta das bases não existe (no
 import hashlib
 import importlib
 import io
+import os
 import re
 import tempfile
 import unittest
@@ -534,3 +535,65 @@ class BuscaRealTest(TestCase):
         self.assertNotIn(self.autor, html)
         self.assertNotIn("Diagnóstico", html)
         self.assertIn("não mostra nomes", html)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Atualizar os dados pela tela (motor/atualizacao.py)
+from motor import atualizacao  # noqa: E402
+
+
+class AtualizacaoTest(TestCase):
+    def setUp(self):
+        self._t = _pasta_teste()
+        t = self._t.__enter__()
+        self._ov = override_settings(PASTA_DADOS=t)
+        self._ov.enable()
+
+    def tearDown(self):
+        self._ov.disable()
+        self._t.__exit__(None, None, None)
+
+    def test_uma_de_cada_vez_e_trava_abandonada_some(self):
+        import os
+        cod = atualizacao.assumir("a")  # este processo (vivo) é o dono
+        with self.assertRaises(atualizacao.JaRodando):
+            atualizacao.assumir("b")
+        atualizacao.soltar(cod)
+        self.assertIsNone(atualizacao.ler_trava())
+        # trava de processo que não existe mais é descartada
+        atualizacao.arq_trava().write_text(_json.dumps({"codigo": "x", "pid": 999999999}), encoding="utf-8")
+        self.assertIsNone(atualizacao.ler_trava())
+        cod = atualizacao.assumir("c")
+        self.assertEqual(atualizacao.ler_trava()["pid"], os.getpid())
+        atualizacao.soltar(cod)
+
+    def test_tela_inicia_uma_vez_e_so_quem_carrega_bases(self):
+        from unittest import mock
+        self.client.force_login(_usuario("a_gestao", GESTAO))
+        self.assertEqual(self.client.get(reverse("motor:atualizar")).status_code, 403)
+        self.assertEqual(self.client.post(reverse("motor:atualizar")).status_code, 403)
+        self.client.force_login(_usuario("a_analista", ANALISTA))
+        processo = mock.Mock(pid=os.getpid())  # "processo" vivo: a trava fica de pé
+        with mock.patch.object(atualizacao.subprocess, "Popen", return_value=processo) as popen:
+            self.assertEqual(self.client.post(reverse("motor:atualizar")).status_code, 302)
+            self.assertEqual(popen.call_count, 1)
+            comando, amb = popen.call_args.args[0], popen.call_args.kwargs["env"]
+            self.assertEqual(comando[2:5], ["rodar_motor", "--usuario", "a_analista"])
+            self.assertEqual(amb["JUDHUB_TRAVA"], atualizacao.ler_trava()["codigo"])
+            r = self.client.post(reverse("motor:atualizar"))
+            self.assertContains(r, "Já há uma atualização")
+            self.assertEqual(popen.call_count, 1)
+            self.assertContains(self.client.get(reverse("motor:atualizar")), "Rodando")
+
+    def test_inicio_mostra_atalhos_conforme_o_perfil(self):
+        _rodada_de_teste(settings.PASTA_DADOS)
+        casos = {GESTAO: ({"motor:painel"}, {"motor:busca", "motor:atualizar"}),
+                 ANALISTA: ({"motor:painel", "motor:busca", "motor:atualizar"}, set())}
+        for perfil, (tem, nao) in casos.items():
+            self.client.force_login(_usuario(f"i_{perfil}"[:30], perfil))
+            html = self.client.get(reverse("inicio")).content.decode("utf-8")
+            self.assertIn("15/12/2026", html)  # data das bases
+            for n in tem:
+                self.assertIn(f'href="{reverse(n)}"', html, (perfil, n))
+            for n in nao:
+                self.assertNotIn(f'href="{reverse(n)}"', html, (perfil, n))
