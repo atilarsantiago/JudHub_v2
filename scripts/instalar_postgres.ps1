@@ -1,0 +1,132 @@
+﻿# Instala o PostgreSQL só para o JudHub, sem precisar de administrador, e troca o banco da aplicação para ele.
+# Rodar dentro de C:\JudHub\app:  powershell -ExecutionPolicy Bypass -File scripts\instalar_postgres.ps1 [-Zip CAMINHO.zip]
+#   -Python: outro python.exe (padrão: o do .venv da pasta do código)
+#   -Zip: pacote oficial "postgresql-17.x-windows-x64-binaries.zip" (get.enterprisedb.com). Sem ele, o script baixa a versão abaixo.
+# O que faz (pode rodar de novo: cada passo pula o que já está feito):
+#   1. programas em C:\JudHub\postgres; banco em C:\JudHub\dados\postgres (só aceita conexão desta máquina);
+#   2. senha do superusuário "postgres" gerada e guardada só em C:\JudHub\dados\segredos (acesso só deste usuário do Windows);
+#   3. usuário e banco "judhub", com senha gerada e gravada só no arquivo de configuração em C:\JudHub\dados;
+#   4. guarda o banco provisório (SQLite) em C:\JudHub\dados\arquivo, sem apagar, e prepara o banco novo (migrate).
+# Nenhuma senha aparece na tela.
+param([string]$Zip = "", [string]$Python = "")
+$ErrorActionPreference = "Stop"
+$VERSAO = "17.12-1"
+function Falha($m) { Write-Host "Falhou: $m"; exit 1 }
+function Confere($passo) { if ($LASTEXITCODE -ne 0) { Falha $passo } }
+$app = Split-Path -Parent $PSScriptRoot
+$raiz = Split-Path -Parent $app
+$dados = Join-Path $raiz "dados"
+$pg = Join-Path $raiz "postgres"
+$pgdata = Join-Path $dados "postgres"
+$segredos = Join-Path $dados "segredos"
+$config = Join-Path $dados ".env"
+$py = if ($Python) { $Python } else { "$app\.venv\Scripts\python.exe" }
+if (-not (Test-Path $config)) { Falha "rode antes o scripts\instalar.ps1 (falta o arquivo de configuração em $dados)" }
+function Gera-Senha { (& $py -c "import secrets; print(secrets.token_urlsafe(32))").Trim() }
+function So-Este-Usuario($caminho) {
+    # tira a herança de permissões e deixa só o usuário atual (e o sistema)
+    & icacls $caminho /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" "SYSTEM:(OI)(CI)F" | Out-Null; Confere "proteger $caminho"
+}
+
+# 1. Programas
+if (-not (Test-Path "$pg\bin\pg_ctl.exe")) {
+    $tmp = Join-Path $dados "tmp\postgres_instalacao"
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    if (-not $Zip) {
+        $Zip = Join-Path $tmp "postgresql-$VERSAO-windows-x64-binaries.zip"
+        if (-not (Test-Path $Zip)) {
+            Write-Host "Baixando o PostgreSQL $VERSAO (cerca de 370 MB) do site oficial..."
+            & curl.exe -sSfL -o $Zip "https://get.enterprisedb.com/postgresql/postgresql-$VERSAO-windows-x64-binaries.zip"; Confere "baixar o PostgreSQL"
+        }
+    }
+    Write-Host "Descompactando..."
+    $ext = Join-Path $tmp "extraido"
+    if (Test-Path $ext) { Remove-Item -Recurse -Force $ext }
+    Expand-Archive -Path $Zip -DestinationPath $ext
+    if (-not (Test-Path "$ext\pgsql\bin\pg_ctl.exe")) { Falha "o pacote não tem pgsql\bin\pg_ctl.exe" }
+    Move-Item "$ext\pgsql" $pg
+    Remove-Item -Recurse -Force $tmp
+}
+
+# 2. Banco (cluster) com a senha do superusuário guardada só em dados\segredos
+New-Item -ItemType Directory -Force -Path $segredos | Out-Null
+So-Este-Usuario $segredos
+$arqSuper = Join-Path $segredos "postgres_superusuario.txt"
+if (-not (Test-Path "$pgdata\PG_VERSION")) {
+    if (Test-Path $pgdata) { Falha "$pgdata existe mas não é um banco do PostgreSQL; confira à mão" }
+    $super = Gera-Senha
+    Set-Content -Path $arqSuper -Value $super -NoNewline -Encoding ASCII
+    $pwfile = Join-Path $segredos "initdb_senha.tmp"
+    Set-Content -Path $pwfile -Value $super -NoNewline -Encoding ASCII
+    try {
+        & "$pg\bin\initdb.exe" -D $pgdata -U postgres "--pwfile=$pwfile" -E UTF8 --locale=C -A scram-sha-256 | Out-Null
+        Confere "criar o banco"
+    } finally { Remove-Item -Force $pwfile -ErrorAction SilentlyContinue }
+    So-Este-Usuario $pgdata
+    # só esta máquina
+    Add-Content -Path "$pgdata\postgresql.conf" -Value "`nlisten_addresses = '127.0.0.1'`nport = 5432" -Encoding ASCII
+}
+if (-not (Test-Path $arqSuper)) { Falha "falta a senha do superusuário em $arqSuper" }
+
+# 3. Ligar (se ainda não estiver ligado)
+& "$pg\bin\pg_ctl.exe" -D $pgdata status *> $null
+if ($LASTEXITCODE -ne 0) {
+    # sem "| Out-Null": o servidor herdaria a saída e o PowerShell esperaria por ele para sempre
+    $ini = Start-Process -FilePath "$pg\bin\pg_ctl.exe" -PassThru -WindowStyle Hidden `
+        -ArgumentList @("-D", "`"$pgdata`"", "-l", "`"$(Join-Path $dados 'postgres_registro.txt')`"", "-w", "start")
+    $null = $ini.Handle; $ini.WaitForExit()  # Handle: sem ele o ExitCode pode vir vazio
+    if ($ini.ExitCode -ne 0) { Falha "ligar o PostgreSQL (veja $dados\postgres_registro.txt)" }
+}
+
+# 4. Usuário e banco judhub
+$env:PGPASSWORD = (Get-Content -Raw $arqSuper).Trim()
+try {
+    $existe = "$(& "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'judhub'")".Trim()
+    Confere "consultar o PostgreSQL"
+    $linhas = @(Get-Content -Encoding UTF8 $config)
+    $temSenha = [bool]($linhas | Where-Object { $_ -match '^JUDHUB_BANCO_SENHA=.+' })
+    if ($existe -eq "1" -and -not $temSenha) { Falha "o usuário judhub já existe no PostgreSQL, mas a senha não está no arquivo de configuração" }
+    if ($existe -ne "1") {
+        $senha = Gera-Senha
+        # a senha vai pela entrada do psql (não aparece na linha de comando)
+        "CREATE ROLE judhub LOGIN PASSWORD '$senha';" | & "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -q -v ON_ERROR_STOP=1 | Out-Null
+        Confere "criar o usuário judhub"
+        $valores = @{ "JUDHUB_BANCO" = "postgres"; "JUDHUB_BANCO_NOME" = "judhub"; "JUDHUB_BANCO_USUARIO" = "judhub";
+                      "JUDHUB_BANCO_SENHA" = $senha; "JUDHUB_BANCO_ENDERECO" = "127.0.0.1"; "JUDHUB_BANCO_PORTA" = "5432" }
+        $novas = @(); $feitas = @{}
+        foreach ($l in $linhas) {
+            $k = ($l -split "=", 2)[0].Trim()
+            if ($valores.ContainsKey($k)) { $novas += "$k=$($valores[$k])"; $feitas[$k] = 1 } else { $novas += $l }
+        }
+        foreach ($k in $valores.Keys) { if (-not $feitas.ContainsKey($k)) { $novas += "$k=$($valores[$k])" } }
+        $parcial = "$config.parcial"
+        Set-Content -Path $parcial -Value $novas -Encoding UTF8
+        Move-Item -Force $parcial $config
+        Write-Host "Usuário judhub criado; senha gravada só no arquivo de configuração em $dados."
+    } else {
+        # garante que a aplicação usa o PostgreSQL
+        $novas = $linhas | ForEach-Object { if ($_ -match '^JUDHUB_BANCO=') { "JUDHUB_BANCO=postgres" } else { $_ } }
+        Set-Content -Path "$config.parcial" -Value $novas -Encoding UTF8; Move-Item -Force "$config.parcial" $config
+    }
+    $temBanco = "$(& "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'judhub'")".Trim()
+    Confere "consultar o PostgreSQL"
+    # CREATEDB: o "manage.py test" cria e apaga um banco de teste próprio (test_judhub)
+    & "$pg\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -q -c "ALTER ROLE judhub CREATEDB" | Out-Null; Confere "permitir o banco de teste"
+    if ($temBanco -ne "1") {
+        & "$pg\bin\createdb.exe" -h 127.0.0.1 -U postgres -O judhub -E UTF8 judhub; Confere "criar o banco judhub"
+    }
+} finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
+
+# 5. Banco provisório (SQLite) guardado, sem apagar
+$sqlite = Join-Path $dados "judhub.sqlite3"
+if (Test-Path $sqlite) {
+    $arquivo = Join-Path $dados "arquivo"
+    New-Item -ItemType Directory -Force -Path $arquivo | Out-Null
+    $destino = Join-Path $arquivo ("judhub_sqlite_ate_" + (Get-Date -Format "yyyy-MM-dd_HHmmss") + ".sqlite3")
+    Move-Item $sqlite $destino
+    Write-Host "Banco provisório guardado em $destino (não foi apagado)."
+}
+
+# 6. Estrutura do banco novo
+& $py "$app\manage.py" migrate; Confere "preparar o banco"
+Write-Host "Pronto: o JudHub usa o PostgreSQL em $pgdata. O scripts\iniciar.ps1 liga o PostgreSQL se ele estiver desligado."

@@ -1,3 +1,19 @@
-# Abre o JudHub só nesta máquina: http://127.0.0.1:8000  (fases 0 e 1; acesso externo só na fase 2)
+﻿# Abre o JudHub só nesta máquina: http://127.0.0.1:8000  (fases 0 e 1; acesso externo só na fase 2)
+# Liga antes o PostgreSQL instalado pelo scripts\instalar_postgres.ps1, se estiver desligado. Para fechar: Ctrl+C nesta janela.
 $app = Split-Path -Parent $PSScriptRoot
+$raiz = Split-Path -Parent $app
+$pg = Join-Path $raiz "postgres\bin\pg_ctl.exe"
+$pgdata = Join-Path $raiz "dados\postgres"
+if ((Test-Path $pg) -and (Test-Path "$pgdata\PG_VERSION")) {
+    & $pg -D $pgdata status *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Ligando o PostgreSQL..."
+        # sem "| Out-Null": o servidor herdaria a saída e o PowerShell esperaria por ele para sempre
+        $ini = Start-Process -FilePath $pg -PassThru -WindowStyle Hidden `
+            -ArgumentList @("-D", "`"$pgdata`"", "-l", "`"$(Join-Path $raiz 'dados\postgres_registro.txt')`"", "-w", "start")
+        $null = $ini.Handle; $ini.WaitForExit()  # Handle: sem ele o ExitCode pode vir vazio
+        if ($ini.ExitCode -ne 0) { Write-Host "Falhou: não consegui ligar o PostgreSQL. Veja $raiz\dados\postgres_registro.txt"; exit 1 }
+    }
+}
+Write-Host "JudHub em http://127.0.0.1:8000  (Ctrl+C para fechar)"
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" runserver 127.0.0.1:8000 --insecure  # --insecure: serve o visual da administração nesta máquina

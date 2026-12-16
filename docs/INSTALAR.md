@@ -5,16 +5,24 @@ Estrutura no disco:
 | Pasta | O que guarda | Vai para o GitHub? |
 | --- | --- | --- |
 | `C:\JudHub\app` | o código (cópia deste repositório) | sim, por PR |
-| `C:\JudHub\dados` | arquivo de configuração (`.env`), banco provisório, arquivos gerados, relatórios exportados | nunca |
+| `C:\JudHub\dados` | arquivo de configuração (`.env`), banco PostgreSQL (`postgres`), senhas geradas (`segredos`), rodadas do motor, banco provisório antigo (`arquivo`) | nunca |
+| `C:\JudHub\postgres` | programas do PostgreSQL | nunca |
 | `C:\00_DADOS_JUDICIALIZACAO` | bases consolidadas (já existe) | nunca |
 
 Passos (uma vez):
 
 1. `git clone https://github.com/atilarsantiago/JudHub_v2.git C:\JudHub\app`
 2. `cd C:\JudHub\app` e `powershell -ExecutionPolicy Bypass -File scripts\instalar.ps1`
-3. Se o PostgreSQL estiver instalado, preencha `JUDHUB_BANCO_SENHA` em `C:\JudHub\dados\.env` (o arquivo de configuração fica fora da pasta do código) e rode o passo 2 de novo. Sem PostgreSQL, a primeira partida usa um banco provisório em `C:\JudHub\dados`.
+3. Banco PostgreSQL: `powershell -ExecutionPolicy Bypass -File scripts\instalar_postgres.ps1`. Não precisa de administrador nem de instalador do Windows:
+   - baixa o pacote oficial do PostgreSQL 17 (cerca de 370 MB; ou use `-Zip CAMINHO` com o pacote já baixado) e descompacta em `C:\JudHub\postgres`;
+   - cria o banco em `C:\JudHub\dados\postgres`, que só aceita conexão desta máquina;
+   - gera as senhas sem mostrá-las: a do usuário `judhub` vai só para `C:\JudHub\dados\.env`, e a do administrador do banco só para `C:\JudHub\dados\segredos` (pasta só deste usuário do Windows);
+   - guarda o banco provisório (SQLite), se existir, em `C:\JudHub\dados\arquivo`, sem apagar, e prepara o banco novo.
+   Pode rodar de novo: cada passo pula o que já está feito. O PostgreSQL não fica como serviço do Windows: o `iniciar.ps1` liga o banco quando precisa.
 4. Criar o primeiro usuário: `.venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN "Seu Nome" --perfil Administrador`
-5. Abrir: `powershell -File scripts\iniciar.ps1` e acessar http://127.0.0.1:8000
+5. Abrir: `powershell -ExecutionPolicy Bypass -File scripts\iniciar.ps1` (liga o PostgreSQL, se estiver desligado, e a aplicação) e acessar http://127.0.0.1:8000. Para fechar, Ctrl+C na janela.
+
+Como usar as telas: `docs/USO.md`.
 
 Quem já tinha instalado antes da regra de segredos: depois de atualizar o código, rode `scripts\instalar.ps1` de novo. Ele move o `.env` para `C:\JudHub\dados\.env` e liga os ganchos; sem isso a aplicação não sobe.
 

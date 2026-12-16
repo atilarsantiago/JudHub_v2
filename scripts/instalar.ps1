@@ -60,4 +60,7 @@ if (-not (Test-Path $config)) {
 
 # 3. Banco e perfis
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" migrate; Confere "preparar o banco"
+if (-not (Select-String -Path $config -Pattern '^JUDHUB_BANCO=postgres' -Quiet)) {
+    Write-Host "Banco provisório (SQLite). Para usar o PostgreSQL, sem precisar de administrador:  powershell -ExecutionPolicy Bypass -File scripts\instalar_postgres.ps1"
+}
 Write-Host "Pronto. Crie o primeiro usuário:  .venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN `"Seu Nome`" --perfil Administrador"
