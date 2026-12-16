@@ -24,7 +24,10 @@ $regAg = Join-Path $raiz "dados\motor\agendador_registro.txt"
 New-Item -ItemType Directory -Force (Split-Path $regAg) | Out-Null
 $agVivo = $false
 try { $ag = Get-Content (Join-Path $raiz "dados\motor\agendador.json") -Raw -ErrorAction Stop | ConvertFrom-Json
-      if ($ag.pid -and (Get-Process -Id $ag.pid -ErrorAction SilentlyContinue)) { $agVivo = $true } } catch { }
+      # mesmo número de processo E mesma hora de início: depois de reiniciar, o Windows reaproveita números
+      $p = Get-Process -Id $ag.pid -ErrorAction Stop
+      $inicio = ([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds() / 1000.0
+      if ($ag.criado -and [Math]::Abs($inicio - [double]$ag.criado) -le 2) { $agVivo = $true } } catch { }
 if (-not $agVivo) {
     Start-Process -FilePath "$app\.venv\Scripts\python.exe" -WindowStyle Hidden -WorkingDirectory $app `
         -ArgumentList @("`"$app\manage.py`"", "agendador") -RedirectStandardOutput $regAg -RedirectStandardError "$regAg.erros"

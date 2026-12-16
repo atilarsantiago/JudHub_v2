@@ -56,6 +56,20 @@ def _tocar(p, conteudo, quando=None):
         os.utime(p, (quando, quando))
 
 
+def _conversao(*tabelas, conteudo=b"pq"):
+    """converter_planilha falso: monta a área de preparo com um .parquet por tabela, como a conversão de verdade."""
+    def conv(fonte, copia, data_base):
+        preparo = Path(settings.AREA_FONTES) / "preparo"
+        for t in tabelas:
+            _tocar(preparo / "prontas" / "planilha_judicializacao" / t / f"{data_base}.parquet", conteudo)
+        return [{"tabela": t, "linhas": 5} for t in tabelas], preparo
+    return conv
+
+
+def _publicada(tabela, data):
+    return Path(settings.AREA_FONTES) / "prontas" / "planilha_judicializacao" / tabela / f"{data}.parquet"
+
+
 class PlanilhaTest(TestCase):
     def test_sem_mudanca_mudanca_e_conteudo_igual(self):
         with _Pastas() as t:
@@ -63,11 +77,15 @@ class PlanilhaTest(TestCase):
             _tocar(arq, b"versao 1", time.time() - 3600)
             _tocar(t.origem / "~$Base V7.xlsx", b"trava do excel")  # temporário do Office é ignorado
             f = _fonte(caminho=str(t.origem))
-            with mock.patch.object(fontes, "converter_planilha", return_value=[{"tabela": "esteira_geral", "linhas": 5}]) as conv:
+            with mock.patch.object(fontes, "converter_planilha", side_effect=_conversao("esteira_geral", "kanban")) as conv:
                 c1 = fontes.conferir(f, esperar_s=0)
                 self.assertEqual(c1.resultado, "atualizada")
-                self.assertEqual(c1.detalhe["linhas"], 5)
+                self.assertEqual(c1.detalhe["linhas"], 10)
                 self.assertTrue(f.aguardando_rodada)
+                data = c1.detalhe["data_base"]
+                self.assertEqual(_publicada("kanban", data).read_bytes(), b"pq")  # publicada para o motor
+                self.assertFalse((t.dados / "consolidacao" / "preparo").exists())  # o preparo some
+                self.assertIsNone(fontes.publicacao_pendente())  # terminou: sem marca de publicação
                 copia = conv.call_args[0][1]
                 self.assertTrue(Path(copia).is_relative_to(t.dados / "fontes"))
                 self.assertEqual(Path(copia).read_bytes(), b"versao 1")
@@ -101,11 +119,47 @@ class PlanilhaTest(TestCase):
             self.assertIn("não encontrado", f.erro)
             _tocar(t.origem / "p.xlsx", b"x")
             f.caminho = str(t.origem)
+            f.save()
             with mock.patch.object(fontes, "converter_planilha", side_effect=RuntimeError("a conversão falhou")):
                 c = fontes.conferir(f, esperar_s=0)
             self.assertEqual(c.resultado, "erro")
             self.assertFalse(f.aguardando_rodada)
+            self.assertEqual(list((t.dados / "fontes" / str(f.pk)).iterdir()), [])  # cópia que não converteu sai
+            self.assertIsNone(fontes.publicacao_pendente())
             self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "erro")  # não marcou como copiada: tenta de novo
+
+    def test_conversao_que_falha_nao_mexe_nas_bases_do_motor(self):
+        with _Pastas() as t:
+            arq = t.origem / "p.xlsx"
+            _tocar(arq, b"v1", time.time() - 3600)
+            f = _fonte(caminho=str(t.origem))
+            with mock.patch.object(fontes, "converter_planilha", side_effect=_conversao("esteira_geral", "kanban")):
+                data = fontes.conferir(f, esperar_s=0).detalhe["data_base"]
+            _tocar(arq, b"v2 nova", time.time() - 3600)
+
+            def parcial(fonte, copia, data_base):  # converteu uma tabela e caiu na outra
+                _tocar(Path(settings.AREA_FONTES) / "preparo" / "prontas" / "planilha_judicializacao" / "kanban" /
+                       f"{data_base}.parquet", b"novo")
+                raise RuntimeError("a conversão falhou na esteira geral")
+            with mock.patch.object(fontes, "converter_planilha", side_effect=parcial):
+                self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "erro")
+            self.assertEqual(_publicada("kanban", data).read_bytes(), b"pq")  # o motor segue com o conjunto anterior
+
+    def test_caminho_trocado_durante_a_conferencia(self):
+        with _Pastas() as t:
+            _tocar(t.origem / "p.xlsx", b"v1", time.time() - 3600)
+            f = _fonte(caminho=str(t.origem))
+            conv = _conversao("kanban")
+
+            def mudar_no_meio(fonte, copia, data_base):
+                Fonte.objects.filter(pk=fonte.pk).update(caminho=str(t.origem / "nova"), intervalo_min=99, nome="Nova")
+                return conv(fonte, copia, data_base)
+            with mock.patch.object(fontes, "converter_planilha", side_effect=mudar_no_meio):
+                fontes.conferir(f, esperar_s=0)
+            f.refresh_from_db()
+            self.assertEqual((f.caminho, f.intervalo_min, f.nome), (str(t.origem / "nova"), 99, "Nova"))  # fica o do admin
+            self.assertEqual(f.assinatura, {})  # o caminho novo é conferido do zero, já
+            self.assertLessEqual(f.proxima, timezone.now())
 
     def test_escolhe_o_mais_recente_que_casa_com_o_padrao(self):
         with _Pastas() as t:
@@ -130,14 +184,69 @@ class ProntasTest(TestCase):
             _tocar(orig / "processos" / "2026-12-16.parquet", b"p2")
             c = fontes.conferir(f, esperar_s=0)
             self.assertEqual(c.detalhe["copiados"], 1)
-            # arquivo na área mais novo que o da origem (ex.: convertido agora da planilha nova): fica
-            pl = t.origem / "planilha_judicializacao"
-            _tocar(pl / "kanban" / "2026-12-15.parquet", b"da consolidacao", time.time() - 7200)
-            area = t.dados / "consolidacao" / "prontas" / "planilha_judicializacao" / "kanban" / "2026-12-15.parquet"
-            _tocar(area, b"convertido agora")
-            fp = _fonte(nome="Planilha prontas", formato=Fonte.Formato.PRONTAS, caminho=str(pl))
-            fontes.conferir(fp, esperar_s=0)
-            self.assertEqual(area.read_bytes(), b"convertido agora")
+            # a origem voltou um arquivo para uma versão mais antiga: copia de novo (vale a origem, não a data)
+            _tocar(orig / "processos" / "2026-12-10.parquet", b"p1 de volta", time.time() - 86400)
+            self.assertEqual(fontes.conferir(f, esperar_s=0).detalhe["copiados"], 1)
+            self.assertEqual(alvo.read_bytes(), b"p1 de volta")
+            # a origem tirou um arquivo: sai da área também (arquivado em dados\fontes\removidos, não apagado)
+            (orig / "processos" / "2026-12-16.parquet").unlink()
+            c = fontes.conferir(f, esperar_s=0)
+            self.assertEqual((c.resultado, c.detalhe["removidos"]), ("atualizada", 1))
+            self.assertFalse((alvo.parent / "2026-12-16.parquet").exists())
+            self.assertEqual(len(list((t.dados / "fontes" / "removidos").rglob("2026-12-16.parquet"))), 1)
+
+    def test_convertido_pelo_judhub_nao_e_substituido_nem_removido_pela_copia(self):
+        with _Pastas() as t:
+            _tocar(t.origem / "p.xlsx", b"v1", time.time() - 3600)
+            fp = _fonte(caminho=str(t.origem))
+            with mock.patch.object(fontes, "converter_planilha", side_effect=_conversao("kanban", conteudo=b"convertido")):
+                data = fontes.conferir(fp, esperar_s=0).detalhe["data_base"]
+            pl = t.origem / "consolidacao_planilha"
+            _tocar(pl / "kanban" / f"{data}.parquet", b"da consolidacao", time.time() - 7200)
+            _tocar(pl / "kanban" / "2026-01-01.parquet", b"antiga", time.time() - 7200)
+            f = _fonte(nome="Planilha prontas", formato=Fonte.Formato.PRONTAS, caminho=str(pl))
+            c = fontes.conferir(f, esperar_s=0)
+            self.assertEqual(c.detalhe["copiados"], 1)
+            self.assertEqual(_publicada("kanban", data).read_bytes(), b"convertido")
+            (pl / "kanban" / f"{data}.parquet").unlink()
+            fontes.conferir(f, esperar_s=0)
+            self.assertTrue(_publicada("kanban", data).is_file())
+
+    def test_espera_a_pasta_ficar_quieta(self):
+        with _Pastas() as t:
+            orig = t.origem / "pbl"
+            _tocar(orig / "liminares" / "2026-12-16.parquet", b"x")  # acabou de mudar
+            f = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig))
+            with mock.patch.object(fontes.time, "sleep"):
+                self.assertEqual(fontes.conferir(f, esperar_s=5).resultado, "aguardando")
+                _tocar(orig / "liminares" / "2026-12-16.parquet", b"x", time.time() - fontes.QUIETO_PRONTAS_S - 5)
+                self.assertEqual(fontes.conferir(f, esperar_s=5).resultado, "atualizada")
+
+    def test_publicacao_interrompida_bloqueia_o_motor_e_e_refeita(self):
+        with _Pastas() as t:
+            for s in ("projuris", "pbl", "planilha_judicializacao", "deliberacao"):
+                _tocar(t.origem / s / "t" / "2026-12-15.parquet", b"x", time.time() - 3600)
+                tipo = {"planilha_judicializacao": "planilha"}.get(s, s)
+                fontes.conferir(_fonte(nome=s, tipo=tipo, formato=Fonte.Formato.PRONTAS, caminho=str(t.origem / s)),
+                                esperar_s=0)
+            self.assertEqual(ex.pasta_prontas(), t.dados / "consolidacao" / "prontas")
+            f = Fonte.objects.get(nome="pbl")
+            f.aguardando_rodada = False
+            f.save()
+            # o agendador morreu depois de copiar e antes de gravar a conferência
+            _tocar(t.origem / "pbl" / "t" / "2026-12-16.parquet", b"y", time.time() - 3600)
+            fontes._iniciar_publicacao(f)
+            fontes.espelhar(f, t.origem / "pbl", fontes.listar_prontas(f)[1])
+            from django.core.management.base import CommandError
+            with self.assertRaises(CommandError):
+                ex.pasta_prontas()  # conjunto possivelmente incompleto: o motor não roda
+            with mock.patch.object(atualizacao, "iniciar"), \
+                    mock.patch("motor.management.commands.agendador.close_old_connections"):
+                call_command("agendador", "--uma-vez", "--sem-espera", stdout=open(os.devnull, "w"))
+            f.refresh_from_db()
+            self.assertTrue(f.aguardando_rodada)  # a mudança não se perdeu
+            self.assertIsNone(fontes.publicacao_pendente())
+            self.assertEqual(ex.pasta_prontas(), t.dados / "consolidacao" / "prontas")
 
     def test_motor_so_le_a_area_com_todos_os_sistemas(self):
         with _Pastas() as t:
@@ -179,14 +288,26 @@ class AgendadorTest(TestCase):
             orig = t.origem / "pbl"
             _tocar(orig / "liminares" / "2026-12-15.parquet", b"x")
             f = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig), intervalo_min=60)
+            nulo = open(os.devnull, "w")
             with mock.patch.object(atualizacao, "iniciar") as iniciar:
-                call_command("agendador", "--uma-vez", "--sem-espera", stdout=open(os.devnull, "w"))
+                call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
                 iniciar.assert_called_once_with("agendador")
                 f.refresh_from_db()
-                self.assertFalse(f.aguardando_rodada)
+                self.assertTrue(f.aguardando_rodada)  # só deixa de aguardar quando a rodada termina bem
                 self.assertEqual(f.situacao, Fonte.Situacao.ATUALIZADA)
-                call_command("agendador", "--uma-vez", "--sem-espera", stdout=open(os.devnull, "w"))
-                self.assertEqual(iniciar.call_count, 1)  # não venceu de novo, nada mudou: não roda
+                call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
+                self.assertEqual(iniciar.call_count, 1)  # a rodada acabou de começar: não começa outra
+                # a rodada falhou (a fonte segue aguardando): depois de NOVA_TENTATIVA_MIN, tenta de novo
+                Conferencia.objects.filter(resultado="rodada_iniciada").update(
+                    quando=timezone.now() - dt.timedelta(minutes=61))
+                call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
+                self.assertEqual(iniciar.call_count, 2)
+                # a rodada terminou bem: o rodar_motor desmarca as fontes que mudaram até o início dela
+                self.assertEqual(fontes.rodada_concluida(timezone.now()), 1)
+                Conferencia.objects.filter(resultado="rodada_iniciada").update(
+                    quando=timezone.now() - dt.timedelta(minutes=61))
+                call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
+                self.assertEqual(iniciar.call_count, 2)
             self.assertIsNone(atualizacao.ler_trava())  # a trava da conferência foi solta
             self.assertTrue(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.CARGA,
                                                              usuario_nome="agendador").exists())
@@ -212,10 +333,16 @@ class AgendadorTest(TestCase):
         with _Pastas() as t:
             a = t.dados / "motor" / "agendador.json"
             a.parent.mkdir(parents=True)
-            a.write_text('{"pid": %d}' % os.getpid(), encoding="utf-8")
+            import psutil
             from django.core.management.base import CommandError
+            criado = psutil.Process().create_time()
+            a.write_text('{"pid": %d, "criado": %r}' % (os.getpid(), criado), encoding="utf-8")
             with self.assertRaises(CommandError):
                 call_command("agendador", "--uma-vez", stdout=open(os.devnull, "w"))
+            # mesmo número, outro processo (o Windows reaproveitou o número depois de reiniciar): não conta
+            a.write_text('{"pid": %d, "criado": %r}' % (os.getpid(), criado - 3600), encoding="utf-8")
+            from motor.management.commands.agendador import agendador_vivo
+            self.assertIsNone(agendador_vivo())
             a.write_text('{"pid": 999999999}', encoding="utf-8")  # sobra de um agendador que morreu
             call_command("agendador", "--uma-vez", stdout=open(os.devnull, "w"))
             self.assertFalse(a.exists())
@@ -265,6 +392,34 @@ class TelaFontesTest(TestCase):
                              .detalhe["acao"], "pediu conferência agora")
 
 
+class RegrasTest(TestCase):
+    def test_rodada_concluida_so_desmarca_o_que_mudou_antes_do_inicio(self):
+        inicio = timezone.now()
+        antes = _fonte(nome="a", caminho="C:/a", aguardando_rodada=True, ultima_mudanca=inicio - dt.timedelta(minutes=5))
+        depois = _fonte(nome="b", tipo="pbl", caminho="C:/b", aguardando_rodada=True,
+                        ultima_mudanca=inicio + dt.timedelta(minutes=1))
+        fontes.rodada_concluida(inicio)
+        antes.refresh_from_db()
+        depois.refresh_from_db()
+        self.assertEqual((antes.aguardando_rodada, depois.aguardando_rodada), (False, True))
+
+    def test_caminho_de_rede_para_esta_maquina_e_recusado(self):
+        with _Pastas() as t:
+            self.assertFalse(fontes.caminho_permitido(str(t.dados / "x")))
+            self.assertFalse(fontes.caminho_permitido(r"\\localhost\C$\JudHub\dados"))
+            self.assertFalse(fontes.caminho_permitido(r"\\127.0.0.1\c$\qualquer"))
+            self.assertTrue(fontes.caminho_permitido(str(t.origem)))
+
+    def test_uma_fonte_ativa_por_tipo_e_formato(self):
+        from motor.fontes_views import FonteForm
+        _fonte(caminho="C:/a")
+        d = {"nome": "Outra", "tipo": "planilha", "formato": "planilha", "caminho": "C:/b", "padrao": "*.xlsx",
+             "intervalo_min": 30, "ativa": "on"}
+        self.assertFalse(FonteForm(d).is_valid())
+        self.assertTrue(FonteForm({**d, "formato": "prontas"}).is_valid())
+        self.assertTrue(FonteForm({k: v for k, v in d.items() if k != "ativa"}).is_valid())
+
+
 class FontesPadraoTest(TestCase):
     def test_cria_uma_vez(self):
         call_command("criar_fontes_padrao", stdout=open(os.devnull, "w"))
@@ -302,9 +457,11 @@ class ConversaoRealTest(TestCase):
             self.skipTest("a consolidação não tem a esteira geral dessa data")
         with _Pastas() as t:
             f = _fonte(caminho=str(arq))
-            tabelas = fontes.converter_planilha(f, arq, data)
+            tabelas, preparo = fontes.converter_planilha(f, arq, data)
             nomes = {x["tabela"] for x in tabelas}
             self.assertTrue({"esteira_geral", "kanban"} <= nomes, nomes)
+            self.assertFalse((t.dados / "consolidacao" / "prontas" / "planilha_judicializacao").exists())  # só no preparo
+            fontes.publicar_conversao(f, preparo)
             novo = t.dados / "consolidacao" / "prontas" / "planilha_judicializacao" / "esteira_geral" / f"{data}.parquet"
             c = duckdb.connect()
             q = "SELECT count(*), count(DISTINCT chave_processo), sum(hash(chave_processo)) FROM '{}'"

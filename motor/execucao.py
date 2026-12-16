@@ -36,6 +36,10 @@ def pasta_prontas():
     """Bases prontas que o motor lê: as da área das fontes (C:\\JudHub\\dados\\consolidacao\\prontas), quando o
     agendador já as montou (marca 'pronta.json'); senão, as da consolidação."""
     area = Path(settings.AREA_FONTES) / "prontas"
+    if (area / "publicando.json").exists():
+        # o agendador está copiando bases para a área (ou parou no meio e vai conferir de novo): conjunto incompleto
+        raise CommandError("As bases do JudHub estão sendo atualizadas pelo agendador (ou a última atualização parou no "
+                           "meio e será refeita em até 1 minuto). A rodada fica para quando terminar.")
     p = area if (area / "pronta.json").is_file() else prontas_da_consolidacao()
     if not p.is_dir():
         raise CommandError(f"Pasta das bases prontas não encontrada: {p}")

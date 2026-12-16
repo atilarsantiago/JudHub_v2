@@ -84,7 +84,14 @@ Menu **Fontes de dados**: de onde vem cada base e de quanto em quanto tempo é c
 - **Formato bases prontas:** uma pasta de bases já convertidas (as `prontas` da consolidação: ProJuris, PBL, deliberação).
 - Intervalo de 5 minutos a 7 dias; fonte inativa não é conferida. A tela mostra a última conferência, a última mudança, erros e
   as últimas rodadas disparadas, e se a atualização automática está ligada.
-- Toda mudança de fonte fica no registro de auditoria. As cópias de planilha ficam 7 dias em `C:\JudHub\dados\fontes`.
+- Só uma fonte ativa de cada tipo e formato. Toda mudança de fonte fica no registro de auditoria. As cópias de planilha
+  ficam 7 dias em `C:\JudHub\dados\fontes`.
+- O motor nunca lê um conjunto pela metade: a planilha é convertida à parte e só entra inteira; se a conversão falhar, o
+  painel continua com as bases anteriores e a fonte mostra o erro. Se a atualização parar no meio (computador desligado),
+  ela é refeita na próxima passada e o motor espera.
+- Uma fonte só deixa de "aguardar a rodada do motor" quando uma rodada termina bem. Se a rodada falhar, o agendador tenta
+  de novo depois de 1 hora (ou use **Atualizar agora**).
+- Base que sai de uma pasta de bases prontas também sai do JudHub (fica guardada 7 dias em `C:\JudHub\dados\fontes\removidos`).
 
 ## Registro de auditoria
 

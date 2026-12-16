@@ -12,10 +12,11 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import atualizacao, consulta, painel
+from motor import atualizacao, consulta, fontes, painel
 
 
 class Command(BaseCommand):
@@ -28,6 +29,7 @@ class Command(BaseCommand):
     def handle(self, *args, **op):
         quem = op.get("usuario") or f"linha de comando ({getpass.getuser()})"
         inicio = dt.datetime.now()
+        inicio_tz = timezone.now()  # fontes que mudaram até aqui entram nesta rodada
         detalhe = {"comando": "rodar_motor", "inicio": inicio.isoformat(timespec="seconds")}
         tmp = None
         trava = None
@@ -67,6 +69,11 @@ class Command(BaseCommand):
                                            "concluida_em": dt.datetime.now().isoformat(timespec="seconds"),
                                            "duracao_s": segundos}, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(parcial, pasta / "resumo.json")
+            # rodada completa: as fontes que mudaram até o início dela não aguardam mais (falha não chega aqui)
+            try:
+                fontes.rodada_concluida(inicio_tz)
+            except Exception as e:  # não desfaz a rodada; no pior caso o agendador roda de novo
+                self.stderr.write(f"aviso: não consegui marcar as fontes como atualizadas: {e}")
         except BaseException as e:  # toda falha (inclusive Ctrl+C) vai para o registro
             if detalhe.get("resultado") == "ok":  # falhou depois do registro de sucesso: o registro fica, a falha é anotada
                 detalhe["registro_anterior"] = "ok"

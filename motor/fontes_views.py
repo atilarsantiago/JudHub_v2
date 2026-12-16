@@ -29,6 +29,18 @@ class FonteForm(forms.ModelForm):
             raise forms.ValidationError("Use de 5 minutos a 7 dias.")
         return v
 
+    def clean(self):
+        d = super().clean()
+        # duas fontes ativas do mesmo tipo e formato gravariam no mesmo lugar e uma desfaria a outra
+        if d.get("ativa") and d.get("tipo") and d.get("formato"):
+            outras = Fonte.objects.filter(ativa=True, tipo=d["tipo"], formato=d["formato"])
+            if self.instance.pk:
+                outras = outras.exclude(pk=self.instance.pk)
+            if outras.exists():
+                raise forms.ValidationError(f"Já há uma fonte ativa desse tipo e formato ({outras.first().nome}). "
+                                            "Desative aquela ou altere o caminho dela.")
+        return d
+
     def clean_caminho(self):
         c = self.cleaned_data["caminho"].strip().strip('"')
         if not fontes.caminho_permitido(c):
