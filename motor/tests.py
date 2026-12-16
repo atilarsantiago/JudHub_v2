@@ -99,6 +99,8 @@ class BasesReaisTest(TestCase):
         with tempfile.TemporaryDirectory(dir=base) as d, override_settings(PASTA_DADOS=Path(d)):
             call_command("rodar_motor", usuario="teste", stdout=io.StringIO())
             self.assertEqual(len(list((Path(d) / "motor").glob("*/dados.json"))), 1)
+            from motor import painel as _p
+            self.assertIsNotNone(_p.ultima_rodada())  # completa: painéis, versão externa conferida e base de consulta
             self.assertEqual(list((Path(d) / "tmp").iterdir()), [])  # temporários apagados
         r = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.RODADA_MOTOR)
         self.assertEqual(r.detalhe["resultado"], "ok")
@@ -198,6 +200,7 @@ def _rodada_de_teste(raiz, nome="2026-12-16_090000_1", completa=True):
     (pasta / painel.ARQ_EXTERNO).write_text(_EXTERNA_FIXA, encoding="utf-8")
     (pasta / painel.ARQ_EXTERNO_INTERATIVO).write_text(painel.montar_html(b'{"x": 1}', externo=True), encoding="utf-8")
     (pasta / painel.MARCA).write_text(_json.dumps({"versao_montagem": painel.VERSAO_MONTAGEM}), encoding="utf-8")
+    _consulta_vazia(pasta)
     if completa:
         (pasta / "resumo.json").write_text(_json.dumps({"resumo_do_motor": {"gerado": "16/12/2026 09:00", "bases": {
             "projuris/andamentos": "2026-12-15", "pbl/liminares": "2026-12-11", "planilha": "2026-12-15"}}}), encoding="utf-8")
@@ -414,3 +417,120 @@ class RetratoTest(TestCase):
             self.assertEqual(list((Path(d) / "motor").glob("*/resumo.json")), [])
         r = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.RODADA_MOTOR)
         self.assertEqual(r.detalhe["resultado"], "falhou")
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Busca e ficha (motor/consulta.py e motor/busca_views.py)
+from motor import consulta  # noqa: E402
+
+
+def _consulta_vazia(pasta):
+    """Base de consulta só com a estrutura (sem nenhuma linha): testa permissões e validações sem dado de processo."""
+    import duckdb
+    c = duckdb.connect(str(Path(pasta) / consulta.ARQUIVO))
+    c.execute("CREATE TABLE indice (chave VARCHAR, numero VARCHAR, pastas VARCHAR, projuris BOOLEAN, pbl BOOLEAN, "
+              "planilha BOOLEAN, motor BOOLEAN)")
+    c.execute("CREATE TABLE processos (chave VARCHAR, pasta VARCHAR, numero VARCHAR)")
+    c.execute("CREATE TABLE motor_liminares (cnj VARCHAR, pasta VARCHAR, liminar_n INTEGER)")
+    c.execute("CREATE TABLE motor_meta AS SELECT '2026-12-15' AS foto, '15/12/2026 21:51' AS gerado")
+    c.execute("CREATE TABLE planilha (chave VARCHAR, aba VARCHAR)")
+    c.execute("CREATE TABLE fontes (base VARCHAR, data VARCHAR)")
+    c.close()
+
+
+class TermoTest(TestCase):
+    def test_so_numero_e_pontuacao(self):
+        mascara = "%07d-%02d.%04d.%d.%02d.%04d" % (0, 0, 0, 0, 0, 0)  # só o formato, com zeros (nenhum processo real)
+        for ok in (mascara, "123456", "12.345", "1234/2026"):
+            self.assertTrue(consulta.termo_valido(ok), ok)
+        for ruim in ("", "12", "Maria", "123 Silva", "1" * 41, "12%34", "'; drop"):
+            self.assertFalse(consulta.termo_valido(ruim), ruim)
+
+
+class BuscaTelaTest(TestCase):
+    def setUp(self):
+        self._t = _pasta_teste()
+        t = self._t.__enter__()
+        self._ov = override_settings(PASTA_DADOS=t)
+        self._ov.enable()
+        self.pasta = _rodada_de_teste(t)
+
+    def tearDown(self):
+        self._ov.disable()
+        self._t.__exit__(None, None, None)
+
+    def test_gestao_e_sem_perfil_nao_buscam(self):
+        for perfil in (GESTAO, None):
+            self.client.force_login(_usuario(f"b_{perfil or 'sem'}"[:30], perfil))
+            self.assertEqual(self.client.get(reverse("motor:busca") + "?q=12345").status_code, 403)
+            self.assertEqual(self.client.get(reverse("motor:ficha", args=["12345678"])).status_code, 403)
+        self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.BUSCA).exists())
+
+    def test_busca_por_nome_recusada_sem_registro(self):
+        self.client.force_login(_usuario("b_analista", ANALISTA))
+        r = self.client.get(reverse("motor:busca") + "?q=Maria")
+        self.assertContains(r, "Nomes não são aceitos")
+        self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.BUSCA).exists())
+
+    def test_busca_registra_so_os_digitos(self):
+        self.client.force_login(_usuario("b_analista", ANALISTA))
+        r = self.client.get(reverse("motor:busca") + "?q=0001234-56.2026")
+        self.assertContains(r, "Nenhum processo encontrado")
+        reg = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.BUSCA)
+        self.assertEqual(reg.detalhe["termo"], "0001234562026")
+        self.assertEqual(reg.detalhe["resultados"], 0)
+
+    def test_ficha_inexistente_e_chave_invalida(self):
+        self.client.force_login(_usuario("b_analista", ANALISTA))
+        self.assertEqual(self.client.get(reverse("motor:ficha", args=["12345678"])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("motor:ficha", args=["12ab"])).status_code, 404)
+        self.assertFalse(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.FICHA).exists())
+
+    def test_sem_base_de_consulta(self):
+        (self.pasta / consulta.ARQUIVO).unlink()
+        self.client.force_login(_usuario("b_analista", ANALISTA))
+        self.assertContains(self.client.get(reverse("motor:busca") + "?q=12345"), "Ainda não há rodada")
+
+
+RODADA_CONSULTA = RODADA_REAL if RODADA_REAL is not None and (RODADA_REAL / consulta.ARQUIVO).is_file() else None
+
+
+@unittest.skipUnless(RODADA_CONSULTA is not None, "sem rodada real com base de consulta nesta máquina (no GitHub não há)")
+class BuscaRealTest(TestCase):
+    """Com a última rodada real: busca rápida, ficha completa e dados pessoais só para quem pode. Nada é impresso."""
+
+    def setUp(self):
+        con = consulta.abrir(RODADA_CONSULTA)
+        try:
+            self.chave = con.execute("""SELECT m.cnj FROM motor_liminares m JOIN processos p ON p.chave = m.cnj
+                                        WHERE p.autor IS NOT NULL AND m.cnj <> '' ORDER BY m.cnj LIMIT 1""").fetchone()[0]
+            self.autor = con.execute("SELECT autor FROM processos WHERE chave = ? AND autor IS NOT NULL LIMIT 1",
+                                     [self.chave]).fetchone()[0]
+        finally:
+            con.close()
+
+    def test_busca_rapida_e_acha(self):
+        import time
+        self.client.force_login(_usuario("r_analista", ANALISTA))
+        for termo in (self.chave, self.chave[-9:], self.chave[:7]):
+            t = time.monotonic()
+            r = self.client.get(reverse("motor:busca") + "?q=" + termo)
+            self.assertLess(time.monotonic() - t, 2.0)
+            self.assertContains(r, reverse("motor:ficha", args=[self.chave]) if termo == self.chave else "<table")
+
+    def test_ficha_e_dados_pessoais(self):
+        from django.contrib.auth.models import Permission
+        self.client.force_login(_usuario("r_analista", ANALISTA))
+        r = self.client.get(reverse("motor:ficha", args=[self.chave]))
+        self.assertEqual(r.status_code, 200)
+        html = r.content.decode("utf-8")
+        for secao in ("ProJuris", "Liminares no painel", "Bloqueios e garantias", "Últimos andamentos", "PBL", "Planilha"):
+            self.assertIn(secao, html)
+        self.assertIn(self.autor, html)
+        self.assertTrue(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.FICHA, usuario_nome="r_analista").exists())
+        so_busca = _usuario("r_so_busca", None)
+        so_busca.user_permissions.add(Permission.objects.get(codename="buscar_processos"))
+        self.client.force_login(so_busca)
+        html = self.client.get(reverse("motor:ficha", args=[self.chave])).content.decode("utf-8")
+        self.assertNotIn(self.autor, html)
+        self.assertNotIn("Diagnóstico", html)
+        self.assertIn("não mostra nomes", html)

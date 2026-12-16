@@ -15,7 +15,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import painel
+from motor import consulta, painel
 
 
 class Command(BaseCommand):
@@ -47,6 +47,10 @@ class Command(BaseCommand):
             dados = json.loads(saida.read_text(encoding="utf-8"))
             tot = ex.totais(dados, hist)
             painel.gravar_paineis(pasta, tmp)
+            # base de consulta da busca e da ficha (só leitura das bases; números do motor desta mesma rodada)
+            consulta.construir(ex.pasta_prontas(), saida, pasta / consulta.ARQUIVO, tmp / "duckdb")
+            if ex.retrato_das_bases(hist) != bases_antes:
+                raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             detalhe.update(resultado="ok", duracao_s=segundos, bases=resumo.get("bases", {}), saida=str(saida), totais=tot)
             # resumo.json por último: é ele que marca a rodada como completa para as telas
             # o registro vem antes: rodada que não ficou registrada não é servida

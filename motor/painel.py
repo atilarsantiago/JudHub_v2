@@ -108,7 +108,7 @@ def problema_da_externa(html: str):
 
 
 def rodada_completa(pasta: Path) -> bool:
-    if not all((pasta / n).is_file() for n in ("resumo.json", ARQ_INTERNO, ARQ_EXTERNO, MARCA)):
+    if not all((pasta / n).is_file() for n in ("resumo.json", ARQ_INTERNO, ARQ_EXTERNO, MARCA, "consulta.duckdb")):
         return False
     try:
         json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))  # resumo legível
