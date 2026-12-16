@@ -14,7 +14,7 @@
   <p class="suave" style="font-size:13px;margin-bottom:0">
     {% if export %}Gerado em {{ agora|date:"d/m/Y H:i" }} pelo JudHub. {% endif %}
     O período vale pela data da liminar do processo na planilha.
-    {% if notas.sem_data_incluidos is not None %}{{ notas.sem_data_incluidos|intcomma }} processos sem data da liminar (por exemplo, os que só estão no Kanban ou no Acervo) entram em "Desde 2022"{% if notas.antes_de_2022_fora %}; {{ notas.antes_de_2022_fora|intcomma }} com data anterior a 2022 (provável erro de digitação) ficam de fora{% endif %}.{% endif %}
+    {% if notas.sem_data_incluidos is not None %}{{ notas.sem_data_incluidos|intcomma }} processos sem data da liminar (por exemplo, os que só estão no Kanban ou no Acervo) entram em "Desde 2022"{% if notas.antes_de_2022_fora %}; {{ notas.antes_de_2022_fora|intcomma }} com data anterior a 2022 (provável erro de digitação) ficam de fora{% endif %}{% if notas.futuro_incluidos %}; {{ notas.futuro_incluidos|intcomma }} com data depois deste ano (provável erro de digitação) entram em "Desde 2022", mas em nenhum ano{% endif %}.{% endif %}
     {% if notas.sem_data_fora %}{{ notas.sem_data_fora|intcomma }} processos sem data da liminar não entram nos recortes por ano (só em "Desde 2022").{% endif %}
   </p>
 </div>
@@ -25,7 +25,7 @@
   <tbody>{% for f in fontes %}<tr><td>{{ f.nome }}</td><td>{{ f.ultima_conferencia|date:"d/m H:i"|default:"—" }}</td><td>{{ f.ultima_mudanca|date:"d/m H:i"|default:"—" }}</td><td>{{ f.get_situacao_display }}{% if f.aguardando_rodada %} · aguardando a rodada do motor{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Nenhuma fonte configurada.</td></tr>{% endfor %}</tbody></table>
   {% if tem %}
   <p style="font-size:13px">Rodada {{ rodada }} · planilha de {{ info.datas.esteira_geral|default:"?" }} ·
-    {% if info.conferencia.ok %}<b>confere</b> com o painel gerencial desta rodada (processos e em aberto por setor){% else %}<span class="erro"><b>não confere</b> com o painel gerencial: {{ info.conferencia.motivo|default:"totais por setor diferentes" }}</span>{% endif %}</p>
+    {% if info.conferencia.ok %}<b>confere</b> com o painel gerencial desta rodada (todos os processos, sem o filtro de período: processos, em aberto, ProJuris e PBL por setor){% else %}<span class="erro"><b>não confere</b> com o painel gerencial: {{ info.conferencia.motivo|default:"totais por setor diferentes" }}</span>{% endif %}</p>
   {% endif %}
 </div>
 

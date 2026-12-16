@@ -186,7 +186,7 @@ class PeriodoTest(TestCase):
         df = pd.DataFrame({"k": list("abcd"), "dlim": [dt.date(2019, 1, 1), None, dt.date(2022, 3, 1), dt.date(2026, 1, 1)]})
         f, n = av.filtrar(df, "desde2022")
         self.assertEqual(list(f.k), ["b", "c", "d"])
-        self.assertEqual(n, {"sem_data_incluidos": 1, "antes_de_2022_fora": 1})
+        self.assertEqual(n, {"sem_data_incluidos": 1, "antes_de_2022_fora": 1, "futuro_incluidos": 0})
         f, n = av.filtrar(df, "2026")
         self.assertEqual(list(f.k), ["d"])
         self.assertEqual(n, {"sem_data_fora": 1})

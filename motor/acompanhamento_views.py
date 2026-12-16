@@ -60,7 +60,9 @@ def filtrar(df, p, coluna="dlim"):
     antes = d.dt.year < PRIMEIRO_ANO
     if p == "desde2022":
         m = sem | ~antes
-        notas = {"sem_data_incluidos": int(sem.sum()), "antes_de_2022_fora": int(antes.sum())}
+        futuro = d.dt.year > timezone.localdate().year
+        notas = {"sem_data_incluidos": int(sem.sum()), "antes_de_2022_fora": int(antes.sum()),
+                 "futuro_incluidos": int(futuro.sum())}
     else:
         m = d.dt.year == int(p)
         notas = {"sem_data_fora": int(sem.sum())}
@@ -202,7 +204,10 @@ def _contexto(request, export=False):
         ctx["tem"] = False
     else:
         r, mud, info = lido
-        ctx.update(info=info, **calcular(r, mud, info, p, ver_equipe, ver_processos))
+        try:
+            ctx.update(info=info, **calcular(r, mud, info, p, ver_equipe, ver_processos))
+        except Exception:  # a tela mostra "sem acompanhamento" em vez de erro
+            ctx["tem"] = False
     return ctx
 
 
