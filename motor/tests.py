@@ -123,7 +123,8 @@ class DeterministaTest(TestCase):
 class FalhaRegistradaTest(TestCase):
     def test_qualquer_falha_vai_ao_registro_sem_valores(self):
         from unittest import mock
-        with _pasta_teste() as d, override_settings(PASTA_DADOS=Path(d)):
+        with _pasta_teste() as d, override_settings(PASTA_DADOS=Path(d), PASTA_BASES_CONSOLIDADAS=Path(d) / "bases"):
+            (Path(d) / "bases" / "prontas").mkdir(parents=True)  # sem bases reais (também roda no GitHub)
             hist = Path(d) / "historico.csv.gz"
             hist.write_bytes(b"")
             with mock.patch.object(ex, "rodar", side_effect=KeyError("valor secreto")), \
