@@ -42,7 +42,7 @@ class Command(BaseCommand):
             # os dois lados leem as mesmas bases: as prontas da consolidação (o original sempre lê as dele)
             res_app, seg_app = ex.rodar(ex.SCRIPT_APP, tmp / "judhub.json", hist, tmp, prontas=ex.prontas_da_consolidacao())
             self.stdout.write(f"  {seg_app} s. Rodando o script original...")
-            res_ori, seg_ori = ex.rodar(original, tmp / "original.json", hist, tmp)
+            res_ori, seg_ori = ex.rodar(original, tmp / "original.json", hist, tmp, prontas=ex.prontas_da_consolidacao())
             self.stdout.write(f"  {seg_ori} s. Comparando...")
             app = json.loads((tmp / "judhub.json").read_text(encoding="utf-8"))
             ori = json.loads((tmp / "original.json").read_text(encoding="utf-8"))

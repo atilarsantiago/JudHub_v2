@@ -284,6 +284,68 @@ class ProntasTest(TestCase):
             self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "atualizada")  # na próxima, entra inteiro
             self.assertEqual((area / "projuris" / "a" / "2026-12-10.parquet").read_bytes(), b"a2 nova")
 
+    def _pbl_publicada(self, t):
+        orig = t.origem / "pbl"
+        _tocar(orig / "t" / "a.parquet", b"v1", time.time() - 3600)
+        f = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig))
+        fontes.conferir(f, esperar_s=0)
+        _tocar(orig / "t" / "a.parquet", b"v2", time.time() - 1800)
+        return f, orig, t.dados / "consolidacao" / "prontas" / "pbl" / "t" / "a.parquet"
+
+    def test_conclusao_interrompida_e_terminada_e_nao_desfeita(self):
+        with _Pastas() as t:
+            f, orig, alvo = self._pbl_publicada(t)
+            with mock.patch.object(fontes, "_terminar_conclusao", side_effect=OSError("antivírus segurando a pasta")):
+                with self.assertRaises(OSError):
+                    fontes.conferir(f, esperar_s=0)  # gravou a conferência; parou ao guardar a reserva
+            f.refresh_from_db()
+            self.assertTrue(f.aguardando_rodada)
+            self.assertTrue(fontes.publicacao_pendente()["concluida"])
+            self.assertEqual(fontes.recuperar_publicacao(), [])  # termina, não desfaz, não confere de novo
+            self.assertEqual(alvo.read_bytes(), b"v2")
+            self.assertIsNone(fontes.publicacao_pendente())
+            self.assertFalse((t.dados / "consolidacao" / "reserva").exists())
+            self.assertEqual(len(list((t.dados / "fontes" / "removidos").rglob("a.parquet"))), 1)  # v1 guardada
+            f.refresh_from_db()
+            self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "sem_mudanca")
+
+    def test_erro_depois_da_copia_desfaz_e_confere_de_novo(self):
+        with _Pastas() as t:
+            f, orig, alvo = self._pbl_publicada(t)
+            reg = fontes._registrar
+            chamadas = []
+
+            def falha_ao_registrar_atualizada(fonte, resultado, *a, **k):
+                chamadas.append(resultado)
+                if resultado == "atualizada":
+                    raise RuntimeError("banco caiu por um instante")
+                return reg(fonte, resultado, *a, **k)
+            with mock.patch.object(fontes, "_registrar", side_effect=falha_ao_registrar_atualizada):
+                self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "erro")
+            self.assertEqual(alvo.read_bytes(), b"v1")  # desfeito
+            f.refresh_from_db()
+            self.assertEqual(f.assinatura, {})  # e a próxima confere do zero: a mudança não se perde
+            self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "atualizada")
+            self.assertEqual(alvo.read_bytes(), b"v2")
+
+    def test_copia_para_a_reserva_pela_metade_nao_estraga_o_controle(self):
+        with _Pastas() as t:
+            f, orig, alvo = self._pbl_publicada(t)
+            controle = t.dados / "consolidacao" / "prontas" / "controle.json"
+            bom = controle.read_bytes()
+            copia = shutil.copy2
+
+            def trunca(o, d, *a, **k):
+                if str(o).endswith("controle.json"):
+                    Path(d).write_bytes(b"{pela met")
+                    raise OSError("disco cheio")
+                return copia(o, d, *a, **k)
+            with mock.patch.object(fontes.shutil, "copy2", side_effect=trunca):
+                self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "erro")
+            self.assertEqual(controle.read_bytes(), bom)
+            self.assertEqual(alvo.read_bytes(), b"v1")
+            self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "atualizada")
+
     def test_listagem_parcial_da_origem_nao_tira_bases(self):
         with _Pastas() as t:
             orig = t.origem / "pbl"
@@ -549,6 +611,7 @@ class RodadasAntigasTest(TestCase):
                                                                            "2026-11-01_100000_1"]
             for n in nomes:
                 (raiz / n).mkdir(parents=True)
+                (raiz / n / "resumo.json").write_text("{}", encoding="utf-8")
             incompleta = raiz / "2026-12-20_110000_9"
             incompleta.mkdir()
             os.utime(incompleta, (agora.timestamp(), agora.timestamp()))  # começou há pouco

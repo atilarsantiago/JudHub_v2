@@ -428,12 +428,12 @@ class RetratoTest(TestCase):
             hist = Path(d) / "historico.csv.gz"
             hist.write_bytes(b"")
 
-            def rodar(script, saida, historico, tmp, externo=False):
+            def rodar(script, saida, historico, tmp, **k):
                 Path(saida).parent.mkdir(parents=True, exist_ok=True)
                 Path(saida).write_text("{}", encoding="utf-8")
                 return {}, 0.1
             with mock.patch.object(ex, "rodar", side_effect=rodar), \
-                    mock.patch.object(ex, "retrato_das_bases", side_effect=lambda h=None: next(retratos)), \
+                    mock.patch.object(ex, "retrato_das_bases", side_effect=lambda *a, **k: next(retratos)), \
                     self.assertRaises(CommandError):
                 call_command("rodar_motor", historico=str(hist), usuario="teste", stdout=io.StringIO())
             self.assertIsNone(painel.ultima_rodada())

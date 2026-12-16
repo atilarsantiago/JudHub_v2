@@ -50,6 +50,10 @@ class FonteIndisponivel(Exception):
     pass
 
 
+class FonteMudando(Exception):
+    """A origem mudou durante a cópia: a publicação é desfeita e a fonte é conferida de novo em 1 minuto."""
+
+
 def area():
     return ex.pasta_gravavel(Path(settings.AREA_FONTES))
 
@@ -153,6 +157,7 @@ class Publicacao:
         if arq_publicando().exists():
             raise RuntimeError("há uma publicação anterior pendente (o agendador desfaz e confere de novo)")
         a = preparar_area()
+        self.fonte_pk = fonte.pk
         self.prontas = ex.pasta_gravavel(a / "prontas")
         self.reserva = _reserva()
         shutil.rmtree(self.reserva, ignore_errors=True)
@@ -167,17 +172,19 @@ class Publicacao:
         alvo = self.prontas / rel
         if rel in self.guardados:
             return alvo
-        self.guardados.add(rel)
         if alvo.exists():
             r = self.reserva / rel
             r.parent.mkdir(parents=True, exist_ok=True)
             if mover:
-                shutil.move(str(alvo), str(r))
+                os.replace(alvo, r)  # mesmo disco: ou moveu inteiro, ou não moveu
             else:
-                shutil.copy2(alvo, r)
+                parcial = r.with_name(r.name + ".parcial")  # cópia pela metade nunca vira a reserva
+                shutil.copy2(alvo, parcial)
+                os.replace(parcial, r)
         else:
             self.novos.append(rel)
             _gravar_json(self.reserva / "novos.json", self.novos)
+        self.guardados.add(rel)
         return alvo
 
     def substituir(self, origem, rel):
@@ -198,16 +205,32 @@ class Publicacao:
         alvo.unlink(missing_ok=True)
 
     def concluir(self):
-        """A conferência já está gravada: guarda o que saiu (dados\\fontes\\removidos) e libera o motor."""
-        guardar = [p for p in self.reserva.rglob("*") if p.is_file() and p.name != "novos.json"]
-        if guardar:
-            destino = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo())
-            for p in guardar:
-                d = destino / p.relative_to(self.reserva)
-                d.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(p), str(d))
-        shutil.rmtree(self.reserva, ignore_errors=True)
-        arq_publicando().unlink(missing_ok=True)
+        """A conferência já está gravada: a publicação vale. Primeiro marca "concluída" (daqui em diante só se termina,
+        nunca se desfaz), depois leva a reserva inteira para dados\\fontes\\removidos de uma vez e libera o motor."""
+        destino = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo())
+        _gravar_json(arq_publicando(), {"fonte": self.fonte_pk, "concluida": True, "destino": str(destino)})
+        _terminar_conclusao(destino)
+
+
+def _terminar_conclusao(destino):
+    """Leva a reserva para dados\\fontes\\removidos. Pode ser repetida: com a marca "concluida", só se anda para a
+    frente (o que já foi levado fica lá; o resto vai agora)."""
+    reserva = _reserva()
+    destino = ex.pasta_gravavel(Path(destino))
+    if reserva.is_dir():
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if destino.exists():
+                raise OSError("destino já começado")
+            os.replace(reserva, destino)  # a pasta inteira, de uma vez (mesmo disco)
+        except OSError:  # Windows recusa renomear pasta com arquivo recém-gravado aberto (antivírus): um por um
+            for f in sorted(reserva.rglob("*")):
+                if f.is_file() and f.name != "novos.json":
+                    d = destino / f.relative_to(reserva)
+                    d.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(f, d)
+            shutil.rmtree(reserva, ignore_errors=True)
+    arq_publicando().unlink(missing_ok=True)
 
 
 def desfazer():
@@ -239,6 +262,9 @@ def recuperar_publicacao():
     pend = publicacao_pendente()
     if pend is None:
         return []
+    if pend.get("concluida"):  # já estava valendo (conferência gravada): só termina de guardar a reserva
+        _terminar_conclusao(pend.get("destino") or Path(settings.PASTA_DADOS) / "fontes" / "removidos" / ex.carimbo())
+        return []
     desfazer()
     f = Fonte.objects.filter(pk=pend.get("fonte")).first()
     if f is None:  # marca ilegível ou de fonte que não existe mais: todas conferem de novo
@@ -246,7 +272,7 @@ def recuperar_publicacao():
         return list(Fonte.objects.filter(ativa=True))
     f.assinatura = {}
     f.save(update_fields=["assinatura"])
-    return [f]
+    return [f] if f.ativa else []  # desativada no meio: a área já voltou ao conjunto anterior; não publica de novo
 
 
 def _ler_controle():
@@ -284,6 +310,9 @@ def conferir(fonte, esperar_s=ESPERA_ESTAVEL_S):
     except FonteIndisponivel as e:
         fonte.situacao, fonte.erro = Fonte.Situacao.ERRO, str(e)
         conf = _registrar(fonte, "erro", erro=str(e))
+    except FonteMudando as e:
+        fonte.situacao, fonte.erro = Fonte.Situacao.AGUARDANDO, ""
+        conf = _registrar(fonte, "aguardando", motivo=str(e))
     except Exception as e:  # o erro fica na fonte e no registro; o agendador segue com as outras
         fonte.situacao, fonte.erro = Fonte.Situacao.ERRO, f"{type(e).__name__}: {e}"[:2000]
         conf = _registrar(fonte, "erro", erro=fonte.erro)
@@ -291,6 +320,7 @@ def conferir(fonte, esperar_s=ESPERA_ESTAVEL_S):
     if pub is not None and conf.resultado not in ("atualizada", "sem_mudanca"):
         desfazer()  # publicação que não terminou bem: a área volta ao conjunto anterior, inteiro
         fonte.aguardando_rodada = Fonte.objects.filter(pk=fonte.pk).values_list("aguardando_rodada", flat=True).first() or False
+        fonte.assinatura = {}  # o que foi conferido não entrou: a próxima conferência começa do zero
         pub = None
     _agendar(fonte, agora)
     if conf.resultado == "aguardando":  # tenta de novo logo (o arquivo estava mudando)
@@ -497,10 +527,10 @@ def espelhar(fonte, raiz, itens, faltando_antes=None):
     destino = preparar_area() / "prontas" / sistema
     ctrl = _ler_controle()
     agora = time.time()
-    presentes = {f"{sistema}/{rel}" for rel, _, _ in itens}
+    presentes = {f"{sistema}/{rel}".casefold() for rel, _, _ in itens}  # no Windows, maiúscula/minúscula não difere
     na_area = sorted(f"{sistema}/{a.relative_to(destino).as_posix()}" for a in destino.rglob("*.parquet")) \
         if destino.is_dir() else []
-    sumidos = [c for c in na_area if c not in presentes and c not in ctrl["convertidos"]]
+    sumidos = [c for c in na_area if c.casefold() not in presentes and c not in ctrl["convertidos"]]
     faltando, confirmados = {}, []
     for c in sumidos:
         desde = float((faltando_antes or {}).get(c, agora))
@@ -529,7 +559,10 @@ def espelhar(fonte, raiz, itens, faltando_antes=None):
         chave = f"{sistema}/{rel}"
         if chave in ctrl["convertidos"]:
             continue
-        if (destino / rel).is_file() and ctrl["espelhados"].get(chave) == [tam, mt]:
+        alvo = destino / rel
+        # já copiado: o controle E o próprio arquivo da área têm o tamanho e a data da origem (copy2 guarda a data)
+        if alvo.is_file() and ctrl["espelhados"].get(chave) == [tam, mt] \
+                and (alvo.stat().st_size, alvo.stat().st_mtime_ns) == (tam, mt):
             continue
         copiar.append((rel, tam, mt))
     if not copiar and not remover:
@@ -539,6 +572,9 @@ def espelhar(fonte, raiz, itens, faltando_antes=None):
     for rel, tam, mt in copiar:
         chave = f"{sistema}/{rel}"
         pub.substituir(raiz / rel, chave)
+        s = (raiz / rel).stat()
+        if (s.st_size, s.st_mtime_ns) != (tam, mt):
+            raise FonteMudando(f"{rel} mudou durante a cópia")
         ctrl["espelhados"][chave] = [tam, mt]
         copiados.append(rel)
     for chave in remover:
@@ -626,9 +662,13 @@ def limpar_rodadas_antigas(agora=None):
     pastas = sorted((p for p in raiz.iterdir() if p.is_dir() and painel.NOME_RODADA.fullmatch(p.name)),
                     key=lambda p: p.name, reverse=True)
     completas = [p for p in pastas if painel.rodada_completa(p)]
+    # rodada sem resumo.json não terminou (ou está rodando); a com resumo de uma versão antiga da montagem conta como
+    # rodada normal para a retenção (não sai só porque o JudHub foi atualizado)
+    terminadas = [p for p in pastas if (p / "resumo.json").is_file()]
     ficam = set(completas[:RODADAS_RECENTES])
     dias = {}
-    for p in completas:  # do mais recente para o mais antigo: a primeira de cada dia é a última daquele dia
+    ficam |= set(terminadas[:RODADAS_RECENTES])
+    for p in terminadas:  # do mais recente para o mais antigo: a primeira de cada dia é a última daquele dia
         dias.setdefault(p.name[:10], p)
     limite_dia = (agora - dt.timedelta(days=DIAS_RODADAS)).strftime("%Y-%m-%d")
     ficam |= {p for d, p in dias.items() if d >= limite_dia}
@@ -636,7 +676,7 @@ def limpar_rodadas_antigas(agora=None):
     for p in pastas:
         if p in ficam:
             continue
-        if p not in completas and dt.datetime.fromtimestamp(p.stat().st_mtime) > agora - dt.timedelta(days=1):
+        if p not in terminadas and dt.datetime.fromtimestamp(p.stat().st_mtime) > agora - dt.timedelta(days=1):
             continue
         shutil.rmtree(ex.pasta_gravavel(p), ignore_errors=True)
         apagadas += 1
