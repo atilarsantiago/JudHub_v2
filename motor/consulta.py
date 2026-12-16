@@ -157,11 +157,15 @@ def _planilha(c, prontas, ult):
         if not arq:
             continue
         tem = _colunas(c, arq)
-        # mesma ligação do motor: chave_processo; se vazia, o número da liminar ou o processo principal
-        reserva = [x for x in ("numero_do_processo_liminar", "processo_principal") if x in tem]
-        alt = f"coalesce({', '.join(f'NULLIF(TRIM(CAST({x} AS VARCHAR)), {chr(39)}{chr(39)})' for x in reserva)}, '')" if reserva else "''"
-        cols = [f"{_q(t.replace('esteira_', '').replace('aba_', ''))} AS aba",
-                f"regexp_replace(coalesce(NULLIF(TRIM(CAST(chave_processo AS VARCHAR)), ''), {alt}), '[^0-9]', '', 'g') AS chave"]
+        dig = lambda x: f"regexp_replace(coalesce(CAST({x} AS VARCHAR), ''), '[^0-9]', '', 'g')"  # noqa: E731
+        if nova and {"numero_do_processo_liminar", "processo_principal"} <= set(tem):
+            # mesma ligação do motor (gerencial_dados.py, abas de esteira): o número da liminar quando tem 20 dígitos;
+            # senão, o processo principal
+            chave = (f"CASE WHEN length({dig('numero_do_processo_liminar')}) = 20 THEN {dig('numero_do_processo_liminar')} "
+                     f"ELSE {dig('processo_principal')} END")
+        else:
+            chave = dig("chave_processo")
+        cols = [f"{_q(t.replace('esteira_', '').replace('aba_', ''))} AS aba", f"{chave} AS chave"]
         for col in PLANILHA_COLS[2:]:
             orig = col if nova else ANTIGA.get(col, col)
             cols.append(f"CAST({orig} AS VARCHAR) AS {col}" if orig in tem else f"CAST(NULL AS VARCHAR) AS {col}")

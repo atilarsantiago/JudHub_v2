@@ -3,6 +3,7 @@ import datetime as dt
 import re
 
 from django.contrib.auth.decorators import permission_required
+from django.core.exceptions import PermissionDenied
 from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -81,7 +82,7 @@ def _fmt(v, tipo=""):
     return str(v)
 
 
-# O que aparece para quem NÃO tem ver_dados_pessoais: lista fechada de campos de categoria, data e valor. Qualquer outro campo
+# Segunda barreira (a ficha já exige ver_dados_pessoais): o que apareceria para quem NÃO tem a permissão: lista fechada de campos de categoria, data e valor. Qualquer outro campo
 # (nomes, saúde, juízo, pendências, observações, setor, motivos, objeto digitado...) só com a permissão. Campo novo fica
 # escondido até entrar aqui.
 SEM_DADOS_PESSOAIS = {
@@ -191,6 +192,10 @@ NOMES_FONTES = {"projuris/processos": "ProJuris (processos)", "projuris/andament
 @never_cache
 @permission_required("contas.buscar_processos", raise_exception=True)
 def ficha(request, chave):
+    if not request.user.has_perm("contas.ver_dados_pessoais"):
+        # a ficha é por processo: até as categorias (objeto, área, tipo de solicitação) podem revelar a condição de saúde,
+        # então só quem pode ver dados pessoais abre (como no painel, que para os outros só tem totais)
+        raise PermissionDenied("A ficha do processo exige a permissão de ver dados pessoais.")
     if not re.fullmatch(r"\d{1,80}", chave):
         raise Http404
     pasta = _rodada()

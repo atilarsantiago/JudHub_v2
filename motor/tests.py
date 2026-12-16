@@ -7,6 +7,8 @@ import os
 import re
 import tempfile
 import unittest
+
+from django.utils.html import escape
 from pathlib import Path
 
 from django.conf import settings
@@ -528,25 +530,15 @@ class BuscaRealTest(TestCase):
         html = r.content.decode("utf-8")
         for secao in ("ProJuris", "Liminares no painel", "Bloqueios e garantias", "Últimos andamentos", "PBL", "Planilha"):
             self.assertIn(secao, html)
-        self.assertTrue(self.autor in html, "o nome do autor não aparece para quem pode ver")
+        self.assertTrue(escape(self.autor) in html, "o nome do autor não aparece para quem pode ver")
         self.assertTrue(RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.FICHA, usuario_nome="r_analista").exists())
         so_busca = _usuario("r_so_busca", None)
         so_busca.user_permissions.add(Permission.objects.get(codename="buscar_processos"))
         self.client.force_login(so_busca)
-        html = self.client.get(reverse("motor:ficha", args=[self.chave])).content.decode("utf-8")
-        self.assertFalse(self.autor in html, "o nome do autor aparece para quem não pode ver")  # sem imprimir o nome
-        from motor import busca_views as bv
-        rotulos = {rot for spec in (bv.PROCESSO, bv.MOTOR, bv.ANDAMENTOS, bv.GARANTIAS, bv.LIBERACOES, bv.PBL_LIM, bv.PBL_BLQ,
-                                    bv.PBL_PROC, bv.PLANILHA, bv.ACERVO) for k, rot, _ in spec
-                   if k not in bv.SEM_DADOS_PESSOAIS}
-        todos = [rot for spec in (bv.PROCESSO, bv.MOTOR, bv.ANDAMENTOS, bv.GARANTIAS, bv.LIBERACOES, bv.PBL_LIM, bv.PBL_BLQ,
-                                  bv.PBL_PROC, bv.PLANILHA, bv.ACERVO) for _, rot, _ in spec]
-        rotulos = {r for r in rotulos if todos.count(r) == 1}  # rótulo repetido em campo liberado não serve de prova
-        self.assertGreater(len(rotulos), 10)
-        for rot in rotulos:  # só a lista fechada de campos aparece sem a permissão
-            self.assertFalse(f"<dt>{rot}</dt>" in html, rot)
-            self.assertFalse(f"<th>{rot}</th>" in html, rot)
-        self.assertIn("não mostra nomes", html)
+        r = self.client.get(reverse("motor:ficha", args=[self.chave]))
+        self.assertEqual(r.status_code, 403)  # a ficha exige ver_dados_pessoais
+        self.assertFalse(self.autor in r.content.decode("utf-8") or escape(self.autor) in r.content.decode("utf-8"),
+                         "o nome do autor aparece para quem não pode ver")  # sem imprimir o nome
 
 
 # ----------------------------------------------------------------------------------------------------------------------
