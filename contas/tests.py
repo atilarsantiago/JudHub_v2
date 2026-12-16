@@ -390,3 +390,10 @@ class UsuariosTravasTest(TestCase):
         r = self.client.post(reverse("contas:trocar_senha"), {"old_password": SENHA, "new_password1": nova,
                                                               "new_password2": nova}, follow=True)
         self.assertContains(r, "Senha trocada.")
+
+    def test_login_com_letras_largas_conta_como_o_mesmo(self):
+        _usuario("ana", GESTAO)
+        r = self.client.post(reverse("contas:usuario_novo"), {"login": "\uff21\uff2e\uff21", "nome": "Ana B",
+                                                              "perfil": GESTAO, "senha": SENHA_NOVA, "senha2": SENHA_NOVA})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(User.objects.filter(username__iexact="ana").count(), 1)

@@ -4,7 +4,7 @@ Uso interno, só nesta máquina. Instalação: `docs/INSTALAR.md`.
 
 ## Abrir e fechar
 
-1. Abrir: dois cliques no ícone **Abrir JudHub** da área de trabalho. Ele liga o banco (PostgreSQL) e a aplicação, se estiverem desligados, e abre o navegador em http://127.0.0.1:8000. Sem o ícone: `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\iniciar.ps1`.
+1. Abrir: dois cliques no ícone **Abrir JudHub** da área de trabalho. Ele liga o banco (PostgreSQL) e a aplicação, se estiverem desligados, e abre o navegador em http://127.0.0.1:8000. Os ícones são criados na instalação da máquina e ficam fora do código. Sem o ícone: `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\iniciar.ps1`.
 2. Entrar com seu usuário e senha.
 3. Fechar: fechar a janela minimizada do JudHub na barra de tarefas (ou Ctrl+C nela). O banco continua ligado até desligar o computador; não atrapalha.
 
@@ -23,7 +23,8 @@ Os demais usuários são criados pelo Administrador em **Usuários** (menu do al
 - **Criar usuário:** login (sem espaços), nome, perfil e uma senha provisória de no mínimo 8 caracteres. Passe a senha pessoalmente.
 - **Alterar:** trocar o perfil, desativar ou ativar e redefinir a senha (nova senha provisória).
 - Usuário não é apagado, só desativado: o registro de auditoria continua mostrando o que ele fez.
-- O Administrador não pode desativar a si mesmo nem tirar o perfil Administrador do último Administrador ativo.
+- O Administrador não pode desativar a si mesmo nem tirar o próprio perfil Administrador, e ninguém tira o último Administrador ativo. A própria senha ele troca em **Trocar minha senha**. Contas técnicas do sistema não são alteradas nessa tela.
+- A tela **Administração** só consulta os usuários e o registro de auditoria; alterações são feitas em **Usuários**.
 - A senha nunca aparece na tela nem no registro de auditoria; a mudança (criou, ativou, trocou o perfil, redefiniu a senha) fica registrada.
 
 ## Minha senha

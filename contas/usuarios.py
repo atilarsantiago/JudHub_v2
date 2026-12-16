@@ -10,7 +10,7 @@ from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
@@ -71,7 +71,9 @@ class NovoUsuario(SenhaDupla):
     field_order = ["login", "nome", "perfil", "senha", "senha2"]
 
     def clean_login(self):
-        login = self.cleaned_data["login"].strip()
+        login = User.normalize_username(self.cleaned_data["login"].strip())  # mesma forma que será gravada
+        if len(login) > 150:
+            raise ValidationError("Login longo demais.")
         try:
             User.username_validator(login)
         except ValidationError:
@@ -97,13 +99,17 @@ def novo(request):
     if request.method == "POST" and form.is_valid():
         d = form.cleaned_data
         partes = d["nome"].strip().split(" ", 1)
-        with transaction.atomic():
+        try:
+          with transaction.atomic():
             u = User.objects.create_user(d["login"], password=d["senha"], first_name=partes[0],
                                          last_name=partes[1] if len(partes) > 1 else "")
             _aplicar_perfil(u, d["perfil"])
             SenhaProvisoria.marcar(u)
             registrar(request, RegistroAuditoria.Evento.USUARIO_PERFIL, alvo=u.username, acao="criou",
                       depois=_situacao(u))
+        except IntegrityError:  # outro administrador criou o mesmo login ao mesmo tempo
+            form.add_error("login", "Já existe um usuário com esse login.")
+            return render(request, "contas/usuario_novo.html", {"form": form})
         messages.success(request, f"Usuário {u.username} criado. Passe a senha provisória pessoalmente.")
         return redirect("contas:usuarios")
     return render(request, "contas/usuario_novo.html", {"form": form})

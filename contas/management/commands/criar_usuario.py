@@ -20,6 +20,7 @@ class Command(BaseCommand):
         parser.add_argument("--perfil", required=True, choices=list(PERMISSOES_POR_PERFIL))
 
     def handle(self, login, nome, perfil, **opcoes):
+        login = User.normalize_username(login.strip())  # mesma forma que será gravada
         if User.objects.filter(username__iexact=login).exists():
             raise CommandError(f"Já existe o usuário {login}.")
         senha = getpass.getpass("Senha (mínimo 8 caracteres): ")
