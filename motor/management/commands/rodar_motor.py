@@ -1,7 +1,8 @@
 """python manage.py rodar_motor [--historico ARQ_OU_PASTA] [--usuario LOGIN]
 
 Roda o motor gerencial (motor/nucleo) sobre as bases prontas mais recentes e o histórico do painel de auditoria mais
-recente. Grava em JUDHUB_PASTA_DADOS/motor/<data_hora>/dados.json e registra a rodada na auditoria.
+recente. Grava em JUDHUB_PASTA_DADOS/motor/<data_hora>/: dados.json (interno), dados_externo.json (sem casos
+identificados), painel_interno.html, painel_externo.html e resumo.json (por último). Registra a rodada na auditoria.
 """
 import datetime as dt
 import getpass
@@ -14,6 +15,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
+from motor import painel
 
 
 class Command(BaseCommand):
@@ -35,11 +37,18 @@ class Command(BaseCommand):
             pasta = ex.pasta_gravavel(Path(settings.PASTA_DADOS) / "motor" / f"{ex.carimbo()}_{os.getpid()}")
             saida = pasta / "dados.json"
             tmp = ex.criar_tmp("motor")
-            resumo, segundos = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp)
+            resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp)
+            # versão externa (sem casos identificados), em seguida e não ao mesmo tempo: a máquina tem pouca memória livre
+            _, seg_ext = ex.rodar(ex.SCRIPT_APP, pasta / "dados_externo.json", hist, tmp, externo=True)
+            segundos = round(seg_int + seg_ext, 1)
             dados = json.loads(saida.read_text(encoding="utf-8"))
             tot = ex.totais(dados, hist)
+            painel.gravar_paineis(pasta)
             detalhe.update(resultado="ok", duracao_s=segundos, bases=resumo.get("bases", {}), saida=str(saida), totais=tot)
-            (pasta / "resumo.json").write_text(json.dumps({"resumo_do_motor": resumo, "totais": tot}, ensure_ascii=False, indent=1),
+            # resumo.json por último: é ele que marca a rodada como completa para as telas
+            (pasta / "resumo.json").write_text(json.dumps({"resumo_do_motor": resumo, "totais": tot, "historico": detalhe["historico"],
+                                                          "concluida_em": dt.datetime.now().isoformat(timespec="seconds"),
+                                                          "duracao_s": segundos}, ensure_ascii=False, indent=1),
                                               encoding="utf-8")
             registrar(None, RegistroAuditoria.Evento.RODADA_MOTOR, usuario_nome=quem, **detalhe)
         except BaseException as e:  # toda falha (inclusive Ctrl+C) vai para o registro

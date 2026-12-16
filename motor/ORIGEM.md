@@ -11,9 +11,13 @@ Copiados em 15/12/2026.
 | `regras.py` | `d6030c83deb0f115977753a3e1fa9b00` | `d6030c83deb0f115977753a3e1fa9b00` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
 | `gerencial_dados.py` | `bd41eb681e167e2b32d7c3a6dbf938c3` | `635ec82f81fbddbfdcfd44cb143799ef` | 4 mudanças de encaixe (abaixo) |
+| `gerencial_template.html` | `bf563cff1acb3fd2e4c9ff35d7cd3896` | `bf563cff1acb3fd2e4c9ff35d7cd3896` | cópia exata, em `motor/templates/motor/` |
+| `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
 
-`gerencial_dados.py` só importa, além das bibliotecas (duckdb, pandas, numpy), `areas` e `regras`. Os outros arquivos da
-pasta `codigo` (montagem do HTML, conversão das bases, versão externa) não fazem parte do motor de dados.
+`gerencial_dados.py` só importa, além das bibliotecas (duckdb, pandas, numpy), `areas` e `regras`. O modelo do painel
+(`gerencial_template.html`) e o gerador de Excel (`gerencial_xlsx.js`), copiados em 16/12/2026, são usados por
+`motor/painel.py`, que monta o HTML do mesmo jeito que o `gerencial.py` original (veja abaixo). Os outros arquivos da pasta
+`codigo` (conversão das bases, versão externa só com totais) não fazem parte do JudHub.
 `motor/nucleo/__init__.py` é novo e vazio.
 
 O md5 da cópia é conferido pelo teste `motor.tests.CopiasTest`. Se um arquivo mudar sem atualizar esta tabela, o teste falha.
@@ -68,3 +72,18 @@ geração.
 antes da velocidade). Com vários núcleos, além da ordem, valores escolhidos por `any_value` e somas com casas decimais podem
 variar levemente entre rodadas. Com 1 núcleo, duas rodadas sobre as mesmas bases dão o mesmo JSON, e esse JSON é o mesmo que o
 teste de ouro conferiu com o original. Não há opção, na tela ou na linha de comando, para rodar de outro jeito.
+
+## Montagem do painel (motor/painel.py)
+
+Igual ao `gerencial.py` original, sem mudar o modelo:
+- os dados da rodada (`dados.json`) vão comprimidos (gzip) e em base64 no marcador `__DADOS__`; o gerador de Excel vai no
+  marcador `__XLSX__`;
+- versão externa: o motor roda com `--externo` (gera `dados_externo.json`, sem número de processo, pasta ou textos livres) e o
+  modelo perde os blocos marcados `<!--INT-->...<!--/INT-->` e `/*INT*/.../*/INT*/` (casos, busca, exportação de casos), sem
+  o gerador de Excel;
+- as mesmas travas do original: o modelo não pode citar pasta local nem rotina, e a versão externa não cita o painel de
+  auditoria.
+
+O `rodar_motor` grava as duas versões a cada rodada (interna e externa, uma depois da outra). Quem tem a permissão de ver dados
+pessoais (Administrador e Analista) vê a interna; Gestão vê a externa. O botão "Baixar HTML" entrega o mesmo arquivo da versão
+que a pessoa vê e fica no registro de auditoria como exportação.

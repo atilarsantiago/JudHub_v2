@@ -10,6 +10,7 @@ admin.site.site_title = "JudHub"
 urlpatterns = [
     path("", contas_views.inicio, name="inicio"),
     path("contas/", include("contas.urls")),
+    path("", include("motor.urls")),
     # a entrada da administração passa pela mesma tela de login (com bloqueio de tentativas)
     path("administracao/login/", login_not_required(contas_views.entrar_administracao)),
     path("administracao/", admin.site.urls),

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block titulo %}Painel gerencial · JudHub{% endblock %}
+{% block main_classe %} class="largo"{% endblock %}
+{% block conteudo %}
+<div style="padding:0 20px 10px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between">
+  <div>
+    <h2 style="margin:0">Painel gerencial da Judicialização</h2>
+    {% if rodada %}
+    <div class="suave" style="font-size:13px;margin-top:4px">
+      Versão {% if versao == "interna" %}interna (com casos){% else %}externa (sem casos identificados){% endif %}
+      · gerado em {{ gerado }}
+      · data das bases: {% for nome, data in datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% if rodada and perms.contas.exportar %}<a class="botao" href="{% url 'motor:painel_baixar' %}">Baixar HTML</a>{% endif %}
+</div>
+{% if rodada %}
+<iframe src="{% url 'motor:painel_conteudo' %}" title="Painel gerencial" style="width:100%;height:calc(100vh - 170px);min-height:600px;border:0;border-top:1px solid var(--linha);background:#fff"></iframe>
+{% else %}
+<div class="cartao" style="margin:0 20px"><p class="aviso">Ainda não há rodada do motor pronta. Quem tem o perfil de carga atualiza os dados na página inicial.</p></div>
+{% endif %}
+{% endblock %}

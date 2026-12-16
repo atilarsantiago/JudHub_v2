@@ -3,3 +3,5 @@
 *.sh text eol=lf
 # Cópias do motor: guardadas byte a byte (o md5 é conferido contra o original)
 motor/nucleo/*.py -text
+motor/templates/motor/gerencial_template.html -text
+motor/static/motor/gerencial_xlsx.js -text
