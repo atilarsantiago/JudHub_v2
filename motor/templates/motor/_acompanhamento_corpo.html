@@ -1,0 +1,89 @@
+{% load humanize %}
+<div class="cartao" style="margin-bottom:14px">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <h2 style="margin:0">Acompanhamento da Judicialização · {{ rotulo_periodo }}</h2>
+    {% if not export %}
+    <form method="get" style="display:flex;gap:8px;align-items:center">
+      <label for="periodo" class="suave">Período</label>
+      <select id="periodo" name="periodo" onchange="this.form.submit()" style="padding:6px">{% for v, n in opcoes %}<option value="{{ v }}"{% if v == periodo %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>
+      <noscript><button type="submit">Aplicar</button></noscript>
+      {% if perms.contas.exportar %}<a class="botao" href="{% url 'motor:acompanhamento_baixar' %}?periodo={{ periodo }}{% if rodada %}&rodada={{ rodada }}{% endif %}">Baixar HTML</a>{% endif %}
+    </form>
+    {% endif %}
+  </div>
+  <p class="suave" style="font-size:13px;margin-bottom:0">
+    {% if export %}Gerado em {{ agora|date:"d/m/Y H:i" }} pelo JudHub. {% endif %}
+    O período vale pela data da liminar do processo na planilha.
+    {% if notas.sem_data_incluidos is not None %}{{ notas.sem_data_incluidos|intcomma }} processos sem data da liminar (por exemplo, os que só estão no Kanban ou no Acervo) entram em "Desde 2022"{% if notas.antes_de_2022_fora %}; {{ notas.antes_de_2022_fora|intcomma }} com data anterior a 2022 (provável erro de digitação) ficam de fora{% endif %}.{% endif %}
+    {% if notas.sem_data_fora %}{{ notas.sem_data_fora|intcomma }} processos sem data da liminar não entram nos recortes por ano (só em "Desde 2022").{% endif %}
+  </p>
+</div>
+
+<div class="cartao" style="margin-bottom:14px">
+  <h3 style="margin-top:0">Fontes e rodada <span class="etiqueta">não segue o filtro de período: é a situação atual das fontes</span></h3>
+  <table class="tabela"><thead><tr><th>Fonte</th><th>Última conferência</th><th>Última mudança</th><th>Situação</th></tr></thead>
+  <tbody>{% for f in fontes %}<tr><td>{{ f.nome }}</td><td>{{ f.ultima_conferencia|date:"d/m H:i"|default:"—" }}</td><td>{{ f.ultima_mudanca|date:"d/m H:i"|default:"—" }}</td><td>{{ f.get_situacao_display }}{% if f.aguardando_rodada %} · aguardando a rodada do motor{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Nenhuma fonte configurada.</td></tr>{% endfor %}</tbody></table>
+  {% if tem %}
+  <p style="font-size:13px">Rodada {{ rodada }} · planilha de {{ info.datas.esteira_geral|default:"?" }} ·
+    {% if info.conferencia.ok %}<b>confere</b> com o painel gerencial desta rodada (processos e em aberto por setor){% else %}<span class="erro"><b>não confere</b> com o painel gerencial: {{ info.conferencia.motivo|default:"totais por setor diferentes" }}</span>{% endif %}</p>
+  {% endif %}
+</div>
+
+{% if not tem %}
+<div class="cartao aviso">Esta rodada do motor ainda não tem o acompanhamento (ele passa a existir a partir da próxima rodada).</div>
+{% else %}
+<div class="cartoes" style="margin-bottom:14px">{% for nome, n, extra in cartoes %}<div><span class="suave" style="font-size:12px">{{ nome }}</span><b>{{ n|intcomma }}</b>{% if extra %}<span class="suave" style="font-size:12px">{{ extra }}</span>{% endif %}</div>{% endfor %}</div>
+
+<div class="cartao" style="margin-bottom:14px">
+  <h3 style="margin-top:0">Distribuição e tratamento por esteira</h3>
+  <p class="suave" style="font-size:12px">Esteira = aba da planilha onde o processo aparece por último. "Distribuído" = tem responsável ou data de distribuição. Concluído como no painel: o setor diz Jurídico/Concluído.</p>
+  <div style="overflow-x:auto"><table class="tabela"><thead><tr><th>Esteira</th><th class="n">Processos</th><th class="n">Concluídos</th><th class="n">% concluído</th><th class="n">Em aberto</th><th class="n">Em aberto distribuídos</th><th class="n">Em aberto sem distribuição</th></tr></thead>
+  <tbody>{% for a in por_aba %}<tr><td>{{ a.aba }}</td><td class="n">{{ a.n|intcomma }}</td><td class="n">{{ a.conc|intcomma }}</td><td class="n">{{ a.pct }}</td><td class="n">{{ a.ab|intcomma }}</td><td class="n">{{ a.dist|intcomma }}</td><td class="n">{{ a.sem_dist|intcomma }}</td></tr>{% endfor %}</tbody></table></div>
+</div>
+
+<div class="cartao" style="margin-bottom:14px">
+  <h3 style="margin-top:0">Em aberto por setor <span class="etiqueta">setor segundo a planilha, como no painel</span></h3>
+  <div style="overflow-x:auto"><table class="tabela"><thead><tr><th>Setor</th><th class="n">Em aberto</th><th class="n">Distribuídos</th><th class="n">Sem responsável</th><th>Input mais antigo</th><th>Pendências mais comuns</th></tr></thead>
+  <tbody>{% for s in por_setor %}<tr><td>{{ s.setor }}</td><td class="n">{{ s.ab|intcomma }}</td><td class="n">{{ s.dist|intcomma }}</td><td class="n">{{ s.sem_resp|intcomma }}</td><td>{{ s.velho }}</td><td style="font-size:12px">{{ s.pend }}</td></tr>{% empty %}<tr><td colspan="6">Nada em aberto no período.</td></tr>{% endfor %}</tbody></table></div>
+</div>
+
+<div class="cartao" style="margin-bottom:14px">
+  <h3 style="margin-top:0">Pessoas{% if not ver_equipe %} <span class="etiqueta">nomes ocultos para o seu perfil{% if export %} ou neste arquivo{% endif %}</span>{% endif %}</h3>
+  {% if pessoas %}
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px">
+    <div><h4>Responsável pelo monitoramento</h4><table class="tabela"><thead><tr><th>Pessoa</th><th class="n">Em aberto</th><th class="n">Concluídos</th></tr></thead><tbody>{% for x in pessoas.monitoramento %}<tr><td>{{ x.nome }}</td><td class="n">{{ x.ab|intcomma }}</td><td class="n">{{ x.conc|intcomma }}</td></tr>{% empty %}<tr><td colspan="3">—</td></tr>{% endfor %}</tbody></table></div>
+    <div><h4>Responsável pela distribuição</h4><table class="tabela"><thead><tr><th>Pessoa</th><th class="n">Distribuídos</th><th class="n">Ainda em aberto</th></tr></thead><tbody>{% for x in pessoas.distribuicao %}<tr><td>{{ x.nome }}</td><td class="n">{{ x.n|intcomma }}</td><td class="n">{{ x.ab|intcomma }}</td></tr>{% empty %}<tr><td colspan="3">—</td></tr>{% endfor %}</tbody></table></div>
+    <div><h4>Analista de qualidade (JC)</h4><table class="tabela"><thead><tr><th>Pessoa</th><th class="n">Processos</th><th class="n">Cadastrados no ProJuris</th></tr></thead><tbody>{% for x in pessoas.qualidade %}<tr><td>{{ x.nome }}</td><td class="n">{{ x.n|intcomma }}</td><td class="n">{{ x.cad|intcomma }}</td></tr>{% empty %}<tr><td colspan="3">—</td></tr>{% endfor %}</tbody></table></div>
+  </div>
+  {% else %}<p class="suave">A distribuição por pessoa aparece para quem tem a permissão "ver nomes da equipe".</p>{% endif %}
+</div>
+
+<div class="cartao" style="margin-bottom:14px">
+  <h3 style="margin-top:0">Cadastro na PBL e no ProJuris: onde as bases não concordam</h3>
+  <table class="tabela"><thead><tr><th>O que</th><th class="n">Processos</th></tr></thead>
+  <tbody>{% for d in divergencias %}<tr><td>{{ d.nome }}{% if d.processos %}<details style="font-size:12px"><summary>ver processos{% if d.n > d.processos|length %} (primeiros {{ d.processos|length }}){% endif %}</summary>{% for k in d.processos %}{% if export %}{{ k }}{% else %}<a href="{% url 'motor:ficha' k %}">{{ k }}</a>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</details>{% endif %}</td><td class="n">{{ d.n|intcomma }}</td></tr>{% endfor %}</tbody></table>
+  {% if not ver_processos %}<p class="suave" style="font-size:12px">As listas de processos aparecem para quem pode ver dados de processos.</p>{% endif %}
+</div>
+
+<div class="cartao" style="margin-bottom:14px">
+  <h3 style="margin-top:0">Kanban: etapa da esteira</h3>
+  <table class="tabela"><thead><tr><th>Etapa</th><th class="n">Processos</th><th class="n">Em aberto</th></tr></thead>
+  <tbody>{% for e in por_etapa %}<tr><td>{{ e.etapa }}</td><td class="n">{{ e.n|intcomma }}</td><td class="n">{{ e.ab|intcomma }}</td></tr>{% empty %}<tr><td colspan="3">—</td></tr>{% endfor %}</tbody></table>
+</div>
+
+<div class="cartao" style="margin-bottom:14px">
+  <h3 style="margin-top:0">O que mudou desde a rodada anterior</h3>
+  {% if mudancas is None %}<p class="suave">Primeira rodada com acompanhamento: as mudanças aparecem a partir da próxima.</p>
+  {% else %}
+  <p class="suave" style="font-size:12px">Comparado com a rodada {{ info.anterior }}.</p>
+  <table class="tabela"><thead><tr><th>Mudança</th><th class="n">Processos</th></tr></thead>
+  <tbody>{% for m in mudancas %}<tr><td>{{ m.nome }}{% if m.itens %}<details style="font-size:12px"><summary>ver processos{% if m.n > m.itens|length %} (primeiros {{ m.itens|length }}){% endif %}</summary>{% for x in m.itens %}<div>{% if export %}{{ x.k }}{% else %}<a href="{% url 'motor:ficha' x.k %}">{{ x.k }}</a>{% endif %}{% if x.antes or x.depois %} · {{ x.antes|default:"" }}{% if x.antes and x.depois %} → {% endif %}{{ x.depois|default:"" }}{% endif %}</div>{% endfor %}</details>{% endif %}</td><td class="n">{{ m.n|intcomma }}</td></tr>{% endfor %}</tbody></table>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="cartao" style="margin-bottom:14px">
+  <h3 style="margin-top:0">Histórico das rodadas <span class="etiqueta">não segue o filtro de período: totais de toda a planilha em cada rodada</span></h3>
+  <div style="overflow-x:auto"><table class="tabela"><thead><tr><th>Rodada</th><th>Planilha de</th><th class="n">Processos</th><th class="n">Concluídos</th><th class="n">Em aberto</th><th class="n">Sem distribuição</th><th class="n">Entraram</th><th class="n">Concluídos na rodada</th><th>Confere com o painel</th></tr></thead>
+  <tbody>{% for h in historico %}<tr><td>{{ h.concluida_em|date:"d/m H:i" }}</td><td>{{ h.data_planilha }}</td><td class="n">{{ h.totais.processos|intcomma }}</td><td class="n">{{ h.totais.concluidos|intcomma }}</td><td class="n">{{ h.totais.em_aberto|intcomma }}</td><td class="n">{{ h.totais.em_aberto_sem_distribuicao|intcomma }}</td><td class="n">{{ h.mudancas.entrou|default:0|intcomma }}</td><td class="n">{{ h.mudancas.concluiu|default:0|intcomma }}</td><td>{% if h.conferencia_ok %}sim{% else %}<span class="erro">não</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="9">Nenhuma rodada com acompanhamento ainda.</td></tr>{% endfor %}</tbody></table></div>
+</div>

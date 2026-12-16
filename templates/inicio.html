@@ -10,8 +10,23 @@
   {% else %}
     <p class="aviso">Ainda não há rodada do motor pronta.{% if perms.contas.carregar_bases %} Use "Atualizar os dados" abaixo.{% endif %}</p>
   {% endif %}
+  {% if acomp %}
+  {% load humanize %}
+  {% if acomp.tem %}
+  <h3 style="margin-bottom:6px">Judicialização · {{ acomp.rotulo_periodo }} <span class="etiqueta">planilha de {{ acomp.data_planilha }}</span></h3>
+  <div class="cartoes" style="margin-bottom:10px">
+    <div><span class="suave" style="font-size:12px">Processos na planilha</span><b>{{ acomp.processos|intcomma }}</b></div>
+    <div><span class="suave" style="font-size:12px">Concluídos</span><b>{{ acomp.concluidos|intcomma }}</b></div>
+    <div><span class="suave" style="font-size:12px">Em aberto</span><b>{{ acomp.em_aberto|intcomma }}</b></div>
+    <div><span class="suave" style="font-size:12px">Em aberto sem distribuição</span><b>{{ acomp.sem_distribuicao|intcomma }}</b></div>
+    {% if acomp.mudancas is not None %}<div><span class="suave" style="font-size:12px">Mudanças desde a rodada anterior <span class="etiqueta">sem filtro</span></span><b>{{ acomp.mudancas|intcomma }}</b></div>{% endif %}
+  </div>
+  {% if acomp.conferencia_ok is False %}<p class="erro">O acompanhamento desta rodada não confere com o painel gerencial. Veja a tela Acompanhamento.</p>{% endif %}
+  {% endif %}
+  <p class="suave" style="font-size:13px">Fontes <span class="etiqueta">não segue o filtro de período</span>: {% for f in acomp.fontes %}{{ f.nome }} — {% if f.ultima_mudanca %}mudou em {{ f.ultima_mudanca|date:"d/m H:i" }}{% else %}sem mudança registrada{% endif %}{% if f.situacao == "erro" %} (<span class="erro">erro</span>){% endif %}{% if not forloop.last %}; {% endif %}{% endfor %}.</p>
+  {% endif %}
   <p style="display:flex;gap:10px;flex-wrap:wrap">
-    {% if perms.contas.ver_paineis %}<a class="botao" href="{% url 'motor:painel' %}">Painel gerencial</a>{% endif %}
+    {% if perms.contas.ver_paineis %}<a class="botao" href="{% url 'motor:painel' %}">Painel gerencial</a><a class="botao" href="{% url 'motor:acompanhamento' %}">Acompanhamento</a>{% endif %}
     {% if perms.contas.buscar_processos %}<a class="botao" href="{% url 'motor:busca' %}">Busca de processos</a>{% endif %}
     {% if perms.contas.carregar_bases %}<a class="botao" href="{% url 'motor:atualizar' %}">Atualizar os dados</a>{% endif %}
     {% if perms.contas.administrar_usuarios %}<a class="botao" href="{% url 'contas:usuarios' %}">Usuários</a>{% endif %}
