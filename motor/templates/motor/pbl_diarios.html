@@ -11,7 +11,7 @@
   {% else %}
   <p>Atualizado em {{ r.gerado_em|slice:"8:10" }}/{{ r.gerado_em|slice:"5:7" }} às {{ r.gerado_em|slice:"11:16" }}.{% for a in r.avisos %}<br><span class="aviso">Aviso: {{ a }}</span>{% endfor %}</p>
   {% for t in r.tipos %}
-  <h3>{{ t.rotulo }}: {{ t.n }} nova{{ t.n|pluralize:"s" }}{% if t.tipo == "bloqueio" and t.n %} · R$ {{ t.valor|floatformat:"2g" }} bloqueados{% endif %}</h3>
+  <h3>{{ t.rotulo }}: {{ t.n }} {% if t.tipo == "bloqueio" %}novo{% else %}nova{% endif %}{{ t.n|pluralize:"s" }}{% if t.tipo == "bloqueio" and t.n %} · R$ {{ t.valor|floatformat:"2g" }} bloqueados{% endif %}</h3>
   <p class="suave">Extração completa em uso: {{ t.extracao_data|default:"(não encontrada)" }}, maior ID {{ t.extracao_maior_id|default:"?" }}{% if t.ids %} · IDs novos {{ t.ids.0 }} a {{ t.ids.1 }}{% endif %}</p>
   {% if t.n %}
   <div style="display:flex;flex-wrap:wrap;gap:24px">
