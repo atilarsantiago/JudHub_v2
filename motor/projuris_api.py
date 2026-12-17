@@ -159,6 +159,54 @@ def arq_sessao():
     return pasta() / "sessao.json"
 
 
+# ---- pausa (botão "Pausar ProJuris" na tela Atualizar) ------------------------------------------------------------------
+# Enquanto pausado, o FarolJud não chama o ProJuris por nenhum caminho (busca de hora em hora, antes da rodada, Atualizar,
+# releitura de madrugada, comandos): a conferência fica no Cliente (criação, entrar, cada página) e no livre() de cada
+# busca, então uma releitura já em andamento para na página seguinte e encerra a sessão. O resto do FarolJud segue.
+
+FATIA_ESPERA_S = 5  # espera entre tentativas conferida a cada 5 s (pausa ou extração da outra frente)
+
+
+def arq_pausa():
+    return pasta() / "pausa.json"
+
+
+def pausa():
+    """{"por", "desde"} se o ProJuris está pausado; senão None. Arquivo ilegível conta como pausado (na dúvida, não chama)."""
+    a = arq_pausa()
+    if not a.exists():
+        return None
+    try:
+        d = json.loads(a.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"por": "?", "desde": "", "ilegivel": True}
+    if not isinstance(d, dict):
+        return {"por": "?", "desde": "", "ilegivel": True}
+    return d if d.get("pausado", True) else None
+
+
+def pausar(pausado, quem):
+    pasta().mkdir(parents=True, exist_ok=True)
+    tmp = arq_pausa().with_name(f"pausa.json.{os.getpid()}_{random.randrange(10**9)}.parcial")  # dois cliques juntos
+    tmp.write_text(json.dumps({"pausado": bool(pausado), "por": quem, "desde": dt.datetime.now().isoformat(timespec="seconds")},
+                              ensure_ascii=False), encoding="utf-8")
+    for tentativa in range(10):  # no Windows, trocar o arquivo falha enquanto outro processo o lê: tenta de novo
+        try:
+            os.replace(tmp, arq_pausa())
+            return
+        except PermissionError:
+            if tentativa == 9:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.1)
+
+
+def _nao_pausado():
+    p = pausa()
+    if p:
+        raise ApiIndisponivel(f"ProJuris pausado na tela Atualizar (por {p.get('por', '?')} em {str(p.get('desde', ''))[:16]})")
+
+
 def _inicio(pid):
     try:
         import psutil
@@ -233,6 +281,7 @@ class Cliente:
         import sys
         if abrir is urllib.request.urlopen and sys.argv[1:2] == ["test"]:
             raise ApiIndisponivel("os testes nunca chamam o ProJuris de verdade")
+        _nao_pausado()
         if self.base and not self.base.lower().startswith("https://"):
             raise ApiIndisponivel("PROJURIS_ENDERECO precisa começar com https://")
         if not (self.base and self._usuario and self._senha):
@@ -265,9 +314,13 @@ class Cliente:
             fila = fora if status == 503 else cf if status in (520, 524) else rede
             if not fila or (status == 503 and not repetir_fora_do_ar):
                 raise FalhaApi(f"rede/HTTP {status}: desisti depois de {self.chamadas} chamada(s)")
-            self._dormir(fila.pop(0) + random.uniform(0, 1))
-            if self.antes_de_repetir:
-                self.antes_de_repetir()  # na espera (até 40 min no 503) a outra frente pode ter começado: não entra por cima
+            espera = fila.pop(0) + random.uniform(0, 1)
+            while espera > 0:  # em fatias: na espera (até 40 min no 503) a outra frente pode ter começado, ou o
+                fatia = min(FATIA_ESPERA_S, espera)  # ProJuris pode ter sido pausado na tela: não espera à toa nem entra por cima
+                self._dormir(fatia)
+                espera -= fatia
+                if self.antes_de_repetir:
+                    self.antes_de_repetir()
         try:
             root = ET.fromstring(xml)
         except ET.ParseError:
@@ -289,6 +342,7 @@ class Cliente:
         return tag.split("}")[-1]
 
     def entrar(self):
+        _nao_pausado()
         corpo = ("<impl:IniciarSessaoRequest><usuario>%s</usuario><senha>%s</senha></impl:IniciarSessaoRequest>"
                  % (escape(self._usuario), escape(self._senha)))
         body = self._chama("ProcessoWS", corpo, repetir_fora_do_ar=False)  # login: no 503 desiste (não espera 40 min)
@@ -312,6 +366,7 @@ class Cliente:
         """Uma página (até 50) da tabela inteira, em ordem crescente de ID, a partir da posição start.
         Teste ao vivo (17/12/2026): os serviços financeiros IGNORAM o filtro por ID (como os eventos), mas respeitam a
         ordem; o <total> é o da tabela inteira e vem dentro de cada registro."""
+        _nao_pausado()  # pausado no meio de uma busca: para aqui (o trecho deste serviço vem de novo na próxima busca)
         self.ultimo_total = None
         ws, ctx, campo, el = SERVICOS[servico]
         filtro = '{gA:[{c:{ctx:"%s",o:">",f:"%s",v1:"0",vc:"0"}}]}' % (ctx, campo)
@@ -432,6 +487,7 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
         raise ApiIndisponivel("sem carga inicial (importe a extração completa antes): " + ", ".join(sem_base))
 
     def livre():
+        _nao_pausado()
         ocupado = extracao_rodando()
         if ocupado:
             raise ApiIndisponivel(f"não chamei o ProJuris: {ocupado}")
@@ -544,6 +600,7 @@ def releitura(servicos=None, cliente=None, prazo_s=None):
         raise ApiIndisponivel("sem carga inicial (importe a extração completa antes): " + ", ".join(sem_base))
 
     def livre():
+        _nao_pausado()
         ocupado = extracao_rodando()
         if ocupado:
             raise ApiIndisponivel(f"não chamei o ProJuris: {ocupado}")
@@ -747,8 +804,8 @@ def atualizar_antes_do_motor(cliente=None, max_paginas=PAGINAS_POR_VEZ, prazo_s=
     """Busca o incremental antes de uma rodada do motor. Nunca impede a rodada: ProJuris ocupado (a extração da outra
     frente) ou fora do ar vira aviso e o motor segue com a última base. Registra a conferência e devolve-a."""
     from .models import Conferencia
-    if not tem_carga_inicial():
-        return None  # sem carga inicial: nada a fazer (o comando projuris_api importar faz a carga)
+    if not tem_carga_inicial() or pausa():
+        return None  # sem carga inicial (o comando projuris_api importar faz a carga) ou pausado: nada a fazer
     try:
         r = incremental(cliente=cliente, max_paginas=max_paginas, prazo_s=prazo_s, curto=True)
         recebidos = sum(v["recebidos"] for v in r.values())
@@ -799,7 +856,7 @@ def releitura_pendente(agora=None):
     from django.utils import timezone
 
     from .models import Conferencia
-    if not tem_carga_inicial():
+    if not tem_carga_inicial() or pausa():  # pausado: nem tenta (nem registra adiamento)
         return None
     agora = agora or timezone.now()
     if not (HORAS_RELEITURA[0] <= timezone.localtime(agora).hour < HORAS_RELEITURA[1]):
@@ -899,7 +956,7 @@ def incremental_devido(agora=None):
     from django.utils import timezone
 
     from .models import Conferencia
-    if not tem_carga_inicial():
+    if not tem_carga_inicial() or pausa():
         return False
     ultima = Conferencia.objects.filter(fonte_nome=NOME_FONTE).order_by("-quando").first()
     agora = agora or timezone.now()
@@ -927,6 +984,6 @@ def situacao():
     adiada = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA, resultado="adiada", **depois) \
         .order_by("-quando").first()
     parou = iniciada is not None and iniciada.quando < timezone.now() - dt.timedelta(seconds=PRAZO_RELEITURA_S + 3600)
-    return {"carga_inicial": tem_carga_inicial(), "ultima": ultima, "ultima_ok": ok, "usa_no_motor": usa,
+    return {"carga_inicial": tem_carga_inicial(), "pausa": pausa(), "ultima": ultima, "ultima_ok": ok, "usa_no_motor": usa,
             "motivo": motivo, "releitura": releitura_, "releitura_adiada": adiada, "releitura_iniciada": iniciada,
             "releitura_parou": parou, "releitura_hora_fim": HORAS_RELEITURA[1]}

@@ -144,6 +144,21 @@ def _situacao_api():
 
 @never_cache
 @permission_required("contas.administrar_fontes", raise_exception=True)
+def projuris_api_pausa(request):
+    """Pausa ou retoma toda chamada do FarolJud ao ProJuris (busca de hora em hora, antes da rodada, Atualizar e releitura
+    de madrugada). O resto do FarolJud (planilha, PBL, motor) segue; o motor usa a última base."""
+    from auditoria.models import RegistroAuditoria, registrar
+
+    from . import projuris_api
+    if request.method == "POST" and request.POST.get("pausar") in ("1", "0"):
+        pausar = request.POST["pausar"] == "1"
+        projuris_api.pausar(pausar, request.user.get_username())
+        registrar(request, RegistroAuditoria.Evento.FONTE, acao="projuris_api_pausa", pausado=pausar)
+    return redirect("motor:atualizar")
+
+
+@never_cache
+@permission_required("contas.administrar_fontes", raise_exception=True)
 def projuris_api_no_motor(request):
     """Liga ou desliga o uso da base da API do ProJuris (garantias e liberações) no motor. Vale a partir da próxima
     rodada; a cada rodada a conversão é conferida com as prontas e, se falhar, o motor usa as prontas."""

@@ -10,6 +10,7 @@ urlpatterns = [
     path("painel/baixar/", views.painel_baixar, name="painel_baixar"),
     path("atualizar/", views.atualizar, name="atualizar"),
     path("atualizar/projuris-api-no-motor/", views.projuris_api_no_motor, name="projuris_api_no_motor"),
+    path("atualizar/projuris-api-pausa/", views.projuris_api_pausa, name="projuris_api_pausa"),
     path("acompanhamento/", acompanhamento_views.acompanhamento, name="acompanhamento"),
     path("pbl-diarios/", pbl_diarios_views.novas, name="pbl_diarios"),
     path("acompanhamento/baixar/", acompanhamento_views.acompanhamento_baixar, name="acompanhamento_baixar"),
