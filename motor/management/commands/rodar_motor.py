@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import acompanhamento, atualizacao, consulta, fontes, painel
+from motor import acompanhamento, atualizacao, consulta, fontes, painel, projuris_api_motor
 from motor.models import AcompanhamentoRodada
 
 
@@ -47,6 +47,9 @@ class Command(BaseCommand):
             tmp = ex.criar_tmp("motor")
             prontas = ex.pasta_prontas()  # fixada no início: a rodada inteira lê das mesmas bases
             detalhe["origem_das_bases"] = "área das fontes" if prontas != ex.prontas_da_consolidacao() else "consolidação"
+            # ProJuris pela API (quando ligado): garantias e liberações da API numa cópia das bases (links); se a
+            # conferência com as prontas falhar, a rodada segue com as prontas e a tela avisa
+            prontas, detalhe["projuris_api"] = projuris_api_motor.preparar_para_rodada(prontas, tmp)
             bases_antes = ex.retrato_das_bases(hist, prontas)
             resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp, prontas=prontas)
             # versão externa (sem casos identificados), em seguida e não ao mesmo tempo: a máquina tem pouca memória livre

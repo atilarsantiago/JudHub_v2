@@ -48,7 +48,13 @@
   {% elif projuris_api.releitura_iniciada %}<p class="aviso">Releitura em andamento desde {{ projuris_api.releitura_iniciada.quando|date:"d/m/Y H:i" }}.</p>{% endif %}
   {% if projuris_api.releitura_adiada %}<p><span class="aviso">A releitura de {{ projuris_api.releitura_adiada.quando|date:"d/m/Y" }} ainda não rodou: {{ projuris_api.releitura_adiada.detalhe.motivo }} (última tentativa às {{ projuris_api.releitura_adiada.detalhe.ultima_tentativa }}). Tenta de novo a cada minuto até as {{ projuris_api.releitura_hora_fim }}h; se não der, na madrugada seguinte.</span></p>{% endif %}
   {% endwith %}
-  {% if not projuris_api.usa_no_motor %}<p class="suave">O motor ainda usa as bases prontas do ProJuris: a base da API só as substitui quando a conferência bater ({{ projuris_api.motivo }}).</p>{% endif %}
+  {% with m=projuris_api.no_motor %}
+  {% if m.ligado %}
+    <p>Garantias e liberações no motor: <b>pela API</b> (ligado por {{ m.chave.por }} em {{ m.chave.quando|slice:":10" }}).
+    {% if m.ultima %}Última rodada ({{ m.ultima.quando|date:"d/m/Y H:i" }}): {% if m.ultima.resultado == "atualizada" %}<b style="color:#2e7d4f">usou a base da API</b>{% else %}<span class="aviso">usou as bases prontas, porque a conferência com elas não passou: {{ m.ultima.detalhe.motivo }}</span>{% endif %}{% endif %}</p>
+  {% else %}<p class="suave">Garantias e liberações no motor: pelas bases prontas do ProJuris (a base da API não está ligada no motor).</p>{% endif %}
+  {% if perms.contas.administrar_fontes %}<form method="post" action="{% url 'motor:projuris_api_no_motor' %}">{% csrf_token %}<input type="hidden" name="ligar" value="{% if m.ligado %}0{% else %}1{% endif %}"><button type="submit">{% if m.ligado %}Voltar às bases prontas{% else %}Usar a base da API no motor{% endif %}</button> <span class="suave">vale a partir da próxima rodada; a cada rodada a conversão é conferida com as prontas e, se não bater, o motor usa as prontas e avisa aqui</span></form>{% endif %}
+  {% endwith %}
   {% endif %}
   <h3>Dados em uso nas telas</h3>
   {% if rodada %}
