@@ -6,14 +6,14 @@ com teste de ouro e explicação de qualquer número que mudar.
 
 Copiados em 15/12/2026. `gerencial_dados.py` e `gerencial_template.html` foram trocados em 16/12/2026 pela versão com
 histórico desde 2022 e, no mesmo dia, junto com `regras.py`, pela versão com os conceitos do jurídico e a nova leitura do número
-do processo (veja as atualizações de 16/12/2026 no fim).
+do processo; à noite, pela versão com o "ainda preso" em dois números (veja as atualizações de 16/12/2026 no fim).
 
 | Arquivo | md5 do original | md5 da cópia | Situação |
 | --- | --- | --- | --- |
 | `regras.py` | `ac2e6819301a7c77404aa7edb126bc4e` | `ac2e6819301a7c77404aa7edb126bc4e` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
-| `gerencial_dados.py` | `bba25cd2212e93f20fe9af87877973fa` | `b2c7b8fe1a26bf98ac58023502611251` | 4 mudanças de encaixe (abaixo) |
-| `gerencial_template.html` | `afc28115ce5f882529d06150f947e614` | `85efa18840277d216e4a469144c44ea2` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
+| `gerencial_dados.py` | `f775db6bb9fb22e6bce8170060acbf03` | `5b38790033dda8d0bfde6fdff11f3c8b` | 4 mudanças de encaixe (abaixo) |
+| `gerencial_template.html` | `ef95618b1a889331a698eca92b5cbbc1` | `eb653abd81a5b56e71f5291d3c6d743a` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
 | `externo_estatico.py` | `8c0603d0b71e03a4f150e2c7cb662374` | `8c0603d0b71e03a4f150e2c7cb662374` | cópia exata, em `motor/` |
 
@@ -184,3 +184,18 @@ JudHub.
 No JudHub, se a conferência parar o motor, a rodada fica registrada como falha ("O motor parou na conferência da leitura do
 número do processo"), nada é publicado e o painel continua na rodada anterior; o detalhe (que pode ter texto das bases) fica
 só em `C:\JudHub\dados\motor\erros`. O teste `motor.tests.LeituraNumeroTest` roda a conferência também no GitHub, sem dados.
+
+## Atualização de 16/12/2026 (noite): "ainda preso" com dois números
+
+A consolidação publicou o "ainda preso" também pela movimentação judicial (versão anterior guardada por ela em
+`codigo\versoes_antes_preso_movimentacao`, igual à cópia anterior do JudHub). Trocadas as cópias de `gerencial_dados.py` e de
+`gerencial_template.html`, com as mesmas 4 mudanças de encaixe e o mesmo texto de exemplo trocado; `regras.py`, `areas.py`,
+`gerencial_xlsx.js` e `externo_estatico.py` não mudaram. Os trechos que o `painel.py` troca na montagem (filtro "Decisão de")
+continuam no modelo, uma vez cada.
+
+- `gerencial_dados.py`: grava `TOT.mov.desp` (despesamento ligado a processo, por mês e natureza) e `TOT.mov.bx` (baixa
+  contábil mensal do depósito judicial cível, título BX DEP, de ago/26 em diante, e quanto ela passa do ligado a processo);
+  imprime esse excedente por mês. A baixa contábil ainda está a confirmar com a área (comentário do original);
+- modelo: o quadro 1 e o cartão "Ainda preso (pelas garantias)" mostram também o número pela movimentação ("ainda fora da
+  empresa" = bloqueado sem excesso + depósito sem bloqueio antes − desbloqueado − resgatado − despesamento); cartão novo "Ainda
+  fora da empresa" na seção 4; "não calculável" quando dá zero ou menos, ou na natureza Outras.
