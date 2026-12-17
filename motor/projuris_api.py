@@ -195,6 +195,9 @@ class Cliente:
         self.base = (endereco or os.environ.get("PROJURIS_ENDERECO", "")).rstrip("/")
         self._usuario = usuario if usuario is not None else os.environ.get("PROJURIS_USUARIO", "")
         self._senha = senha if senha is not None else os.environ.get("PROJURIS_SENHA", "")
+        import sys
+        if abrir is urllib.request.urlopen and sys.argv[1:2] == ["test"]:
+            raise ApiIndisponivel("os testes nunca chamam o ProJuris de verdade")
         if self.base and not self.base.lower().startswith("https://"):
             raise ApiIndisponivel("PROJURIS_ENDERECO precisa começar com https://")
         if not (self.base and self._usuario and self._senha):
@@ -202,6 +205,7 @@ class Cliente:
         self._abrir, self._dormir = abrir, dormir
         self.sessao = None
         self.chamadas = 0
+        self.curto = False  # True (agendador): sem esperas longas; 503/520/524 e rede insistente = desiste já
         self.antes_de_repetir = None  # conferência antes de cada nova tentativa (a extração da outra frente começou?)
         self.ultimo_total = None
 
@@ -210,11 +214,12 @@ class Cliente:
                f'<soapenv:Body>{corpo}</soapenv:Body></soapenv:Envelope>')
         req = urllib.request.Request(f"{self.base}/{ws}", data=env.encode("utf-8"),
                                      headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '""'})
-        rede, cf, fora = [2, 4, 8, 16, 32], [20, 40], [1200, 1200]
+        # curto (antes da rodada do motor): uma tentativa só; o que falhar fica para a próxima vez
+        rede, cf, fora = ([], [], []) if self.curto else ([2, 4, 8, 16, 32], [20, 40], [1200, 1200])
         while True:
             self.chamadas += 1
             try:
-                with self._abrir(req, timeout=90, context=ssl.create_default_context()) as resp:
+                with self._abrir(req, timeout=45 if self.curto else 90, context=ssl.create_default_context()) as resp:
                     xml, status = resp.read(), 200
             except urllib.error.HTTPError as e:
                 status, xml = e.code, e.read()
@@ -368,12 +373,15 @@ def importar_extracao(servico):
             "repetidos_no_csv": lidas - int(df[chave(servico)].nunique()), "maior_id": maior_id(servico, base)}
 
 
-def incremental(servicos=None, cliente=None, max_paginas=200):
+def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curto=False):
     """Busca no ProJuris o que é novo (ID acima do maior guardado) e junta à base. Recusa se a extração da outra frente
     estiver rodando (confere antes de entrar e antes de cada página). Devolve o resumo por serviço.
     Limite desta fase: só registros NOVOS; mudança em registro antigo (liberada, pago, estornado) e exclusão não chegam
-    por aqui. Por isso o motor ainda não usa esta base."""
+    por aqui. Por isso o motor ainda não usa esta base.
+    prazo_s: tempo máximo (confere antes de cada página; o que já chegou é gravado e o resto fica para a próxima vez).
+    curto: sem as esperas longas do guia (503 de 20 min etc.): desiste e tenta na próxima vez."""
     servicos = list(servicos or SERVICOS)
+    fim = time.monotonic() + prazo_s if prazo_s else None
     sem_base = [s for s in servicos if not arq_base(s).is_file()]
     if sem_base:
         raise ApiIndisponivel("sem carga inicial (importe a extração completa antes): " + ", ".join(sem_base))
@@ -383,19 +391,28 @@ def incremental(servicos=None, cliente=None, max_paginas=200):
         if ocupado:
             raise ApiIndisponivel(f"não chamei o ProJuris: {ocupado}")
     livre()
+    cli = cliente or Cliente()  # sem configuração: recusa antes de criar a trava (que faria a outra frente ceder)
+    cli.curto = cli.curto or curto
     _pegar_trava("FarolJud (incremental da API)")
-    resumo, cli = {}, None
+    resumo = {}
     try:
-        cli = cliente or Cliente()
         cli.antes_de_repetir = livre
         livre()
         cli.entrar()
         for s in servicos:
+            if fim is not None and time.monotonic() > fim:
+                resumo[s] = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0,
+                             "maior_id": None, "completo": False}  # sem tempo: fica para a próxima vez
+                continue
             base = carregar(s)
             antes, ultimo, novos, paginas = len(base), maior_id(s, base), [], 0
             k = chave(s)
             esperado = None
+            no_prazo = True
             while paginas < max_paginas:
+                if fim is not None and time.monotonic() > fim:
+                    no_prazo = False  # acabou o tempo: grava o que veio; o resto na próxima vez
+                    break
                 livre()
                 _renovar_trava()
                 regs = cli.pagina(s, ultimo, start=0)  # sempre do começo, depois do último ID recebido
@@ -415,18 +432,18 @@ def incremental(servicos=None, cliente=None, max_paginas=200):
                 ultimo = max(ids)
                 if len(regs) < POR_PAGINA:
                     break
-            terminou = paginas < max_paginas or not novos
+            terminou = no_prazo and (paginas < max_paginas or not novos)
             if terminou and esperado is not None and len(novos) < esperado:
                 raise FalhaApi(f"{s}: o ProJuris informou {esperado} registros novos e chegaram {len(novos)}; não "
                                "gravei (conferir antes de seguir)")
-            base = upsert(s, base, novos)
-            _gravar(s, base)
+            if novos:
+                base = upsert(s, base, novos)
+                _gravar(s, base)
             resumo[s] = {"antes": antes, "recebidos": len(novos), "esperados": esperado, "depois": len(base),
                          "paginas": paginas, "maior_id": maior_id(s, base), "completo": terminou}
     finally:
         try:
-            if cli is not None:
-                cli.sair()
+            cli.sair()
         finally:
             _soltar_trava()  # sempre: a outra frente espera este arquivo sumir
     return resumo
@@ -451,3 +468,80 @@ def conferir_com_prontas(prontas):
         out[s] = {"api": n_api, "prontas": n_pr, "prontas_data": arqs[-1].stem if arqs else None,
                   "diferenca": None if n_api is None or n_pr is None else n_api - n_pr}
     return out
+
+
+# ---- no Atualizar e no agendador -----------------------------------------------------------------------------------------
+
+NOME_FONTE = "ProJuris (API)"
+INTERVALO_MIN = 60  # fora dos pedidos, o agendador busca o incremental de hora em hora
+PAGINAS_POR_VEZ = 40  # por serviço, a cada vez (o resto vem na vez seguinte): a passada do agendador não fica presa
+PRAZO_S = 120  # busca de hora em hora: no máximo ~2 min (mais uma chamada em curso)
+PRAZO_ANTES_DA_RODADA_S = 45  # antes de uma rodada: curto; o que faltar vem na busca de hora em hora
+
+
+def pode_substituir_prontas():
+    """A base da API só substitui as prontas do ProJuris no motor quando a conferência por processo bater (e com o OK
+    do Átila). Até lá, o motor segue com as prontas."""
+    return False, "a conferência por processo com as prontas ainda não foi feita"
+
+
+def tem_carga_inicial():
+    return all(arq_base(s).is_file() for s in SERVICOS)
+
+
+def atualizar_antes_do_motor(cliente=None, max_paginas=PAGINAS_POR_VEZ, prazo_s=PRAZO_S):
+    """Busca o incremental antes de uma rodada do motor. Nunca impede a rodada: ProJuris ocupado (a extração da outra
+    frente) ou fora do ar vira aviso e o motor segue com a última base. Registra a conferência e devolve-a."""
+    from .models import Conferencia
+    if not tem_carga_inicial():
+        return None  # sem carga inicial: nada a fazer (o comando projuris_api importar faz a carga)
+    try:
+        r = incremental(cliente=cliente, max_paginas=max_paginas, prazo_s=prazo_s, curto=True)
+        recebidos = sum(v["recebidos"] for v in r.values())
+        if not all(v["completo"] for v in r.values()):
+            resultado = "incompleto"  # acabou o tempo: o resto vem na próxima vez
+        else:
+            resultado = "atualizada" if recebidos else "sem_mudanca"
+        detalhe = {"recebidos": recebidos, "servicos": {s: {k: v[k] for k in ("recebidos", "depois", "completo")}
+                                                       for s, v in r.items()}}
+    except ApiIndisponivel as e:
+        sem_config = "PROJURIS_" in str(e) or "https" in str(e)
+        resultado, detalhe = ("sem_config" if sem_config else "ocupado"), {"motivo": str(e)[:300]}
+    except Exception as e:  # FalhaApi, rede, disco: vira aviso; a rodada segue com a última base
+        resultado, detalhe = "erro", {"erro": f"{type(e).__name__}: {e}"[:300]}
+    return Conferencia.objects.create(fonte_nome=NOME_FONTE, resultado=resultado, detalhe=detalhe)
+
+
+def buscou_ha_pouco():
+    """Houve busca há pouco (qualquer resultado nos últimos 10 min, ou erro nos últimos 15): antes de uma rodada, não busca
+    de novo. O motor não espera um ProJuris lento ou travado; a busca de hora em hora segue tentando."""
+    from django.utils import timezone
+
+    from .models import Conferencia
+    u = Conferencia.objects.filter(fonte_nome=NOME_FONTE).order_by("-quando").first()
+    if u is None:
+        return False
+    idade = timezone.now() - u.quando
+    return idade < dt.timedelta(minutes=10) or (u.resultado == "erro" and idade < dt.timedelta(minutes=15))
+
+
+def incremental_devido(agora=None):
+    from django.utils import timezone
+
+    from .models import Conferencia
+    if not tem_carga_inicial():
+        return False
+    ultima = Conferencia.objects.filter(fonte_nome=NOME_FONTE).order_by("-quando").first()
+    agora = agora or timezone.now()
+    return ultima is None or ultima.quando < agora - dt.timedelta(minutes=INTERVALO_MIN)
+
+
+def situacao():
+    """Para as telas: a última busca do incremental, se a base substitui as prontas e por quê."""
+    from .models import Conferencia
+    ultima = Conferencia.objects.filter(fonte_nome=NOME_FONTE).order_by("-quando").first()
+    usa, motivo = pode_substituir_prontas()
+    ok = Conferencia.objects.filter(fonte_nome=NOME_FONTE, resultado__in=("atualizada", "sem_mudanca")) \
+        .order_by("-quando").first()
+    return {"carga_inicial": tem_carga_inicial(), "ultima": ultima, "ultima_ok": ok, "usa_no_motor": usa,
+            "motivo": motivo}

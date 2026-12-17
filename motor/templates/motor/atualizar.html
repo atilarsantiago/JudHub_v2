@@ -22,6 +22,21 @@
       {% elif ultima.resultado == "falhou" %}<b class="erro">erro</b>{% if ultima.erro %}: {{ ultima.erro }}{% endif %}
       {% else %}{{ ultima.resultado }}{% endif %}</p>
   {% else %}<p class="suave">Nenhuma rodada registrada ainda.</p>{% endif %}
+  {% if projuris_api and projuris_api.carga_inicial %}
+  <h3>ProJuris pela API</h3>
+  {% with u=projuris_api.ultima %}
+  <p>{% if u %}Última busca {{ u.quando|date:"d/m/Y H:i" }}:
+    {% if u.resultado == "atualizada" %}<b style="color:#2e7d4f">{{ u.detalhe.recebidos }} registro{{ u.detalhe.recebidos|pluralize }} novo{{ u.detalhe.recebidos|pluralize }}</b>
+    {% elif u.resultado == "sem_mudanca" %}nada novo
+    {% elif u.resultado == "incompleto" %}em parte ({{ u.detalhe.recebidos }} novo{{ u.detalhe.recebidos|pluralize }}); o resto vem na próxima busca
+    {% elif u.resultado == "sem_config" %}<span class="erro">falta configurar o acesso ({{ u.detalhe.motivo }})</span>
+    {% elif u.resultado == "ocupado" %}<span class="aviso">o ProJuris estava ocupado ({{ u.detalhe.motivo }}); o motor seguiu com a última base</span>
+    {% else %}<span class="erro">não foi possível buscar ({{ u.detalhe.erro }}); o motor seguiu com a última base</span>{% endif %}
+    {% if u.resultado != "atualizada" and u.resultado != "sem_mudanca" and projuris_api.ultima_ok %}· última busca que deu certo: {{ projuris_api.ultima_ok.quando|date:"d/m/Y H:i" }}{% endif %}
+  {% else %}Ainda não buscou: busca antes da próxima rodada do motor.{% endif %}</p>
+  {% endwith %}
+  {% if not projuris_api.usa_no_motor %}<p class="suave">O motor ainda usa as bases prontas do ProJuris: a base da API só as substitui quando a conferência bater ({{ projuris_api.motivo }}).</p>{% endif %}
+  {% endif %}
   <h3>Dados em uso nas telas</h3>
   {% if rodada %}
     <p>Rodada concluída em {{ concluida|date:"d/m/Y H:i"|default:gerado }}. Data das bases: {% for nome, data in datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>

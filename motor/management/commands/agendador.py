@@ -18,7 +18,7 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
-from motor import atualizacao, fontes
+from motor import atualizacao, fontes, projuris_api
 from motor.models import Conferencia, Fonte
 
 PASSO_S = 60
@@ -102,9 +102,15 @@ class Command(BaseCommand):
         if (vencidas or fontes.publicacao_pendente() is not None) and atualizacao.ler_trava() is None:
             conferiu = self._conferir(vencidas, esperar_s)
         if pedido and (conferiu or not vencidas) and atualizacao.ler_trava() is None:
+            if not projuris_api.buscou_ha_pouco():
+                self._projuris_api(projuris_api.PRAZO_ANTES_DA_RODADA_S)  # incremental do ProJuris antes (nunca impede)
             self._rodar_pedido(pedido)
         elif self._rodada_devida(agora) and atualizacao.ler_trava() is None:
+            if not projuris_api.buscou_ha_pouco():
+                self._projuris_api(projuris_api.PRAZO_ANTES_DA_RODADA_S)
             self._rodar_motor()
+        elif not pedido and projuris_api.incremental_devido(agora) and atualizacao.ler_trava() is None:
+            self._projuris_api()  # de hora em hora, para a base da API não ficar para trás
         if agora.minute < 2:  # uma vez por hora, mais ou menos
             fontes.limpar_copias_antigas()
             if atualizacao.ler_trava() is None:  # nunca durante uma rodada
@@ -154,6 +160,22 @@ class Command(BaseCommand):
             if (atualizacao.ler_trava() or {}).get("codigo") == codigo:
                 self._trava_presa = codigo
         return True
+
+    def _projuris_api(self, prazo_s=None):
+        """Incremental do ProJuris pela API. Ocupado (a extração da outra frente) ou fora do ar: aviso, e segue."""
+        try:
+            conf = projuris_api.atualizar_antes_do_motor(prazo_s=prazo_s or projuris_api.PRAZO_S)
+        except Exception as e:  # nunca impede a rodada
+            self.stdout.write(f"{timezone.localtime():%d/%m %H:%M} ProJuris (API): falhou ({type(e).__name__})")
+            return
+        if conf is not None:
+            self.stdout.write(f"{timezone.localtime(conf.quando):%d/%m %H:%M} {conf.fonte_nome}: {conf.resultado}")
+            if conf.resultado in ("atualizada", "erro", "sem_config"):
+                try:
+                    registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome=QUEM, fonte=conf.fonte_nome,
+                              resultado=conf.resultado, **{k: v for k, v in conf.detalhe.items() if k in ("recebidos", "erro")})
+                except Exception:
+                    pass
 
     def _rodar_pedido(self, pedido):
         """Pedido da tela: as fontes acabaram de ser conferidas; roda o motor em nome de quem pediu, mesmo sem mudança
