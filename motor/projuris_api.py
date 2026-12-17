@@ -1,0 +1,453 @@
+"""ProJuris pela API (web service SOAP), SOMENTE LEITURA: IniciarSessao, LazyLista paginada, EncerrarSessao.
+
+Fase 1 (este módulo): base própria do FarolJud, à parte, em JUDHUB_PASTA_DADOS/projuris_api/<servico>.parquet.
+- carga inicial: importa a extração completa feita pela outra frente (C:\\JudHub\\dados\\projuris\\extracao\\<servico>.csv),
+  só das tabelas que ela terminou, sem duplicidade (um registro por chave);
+- incremental: pede ao ProJuris só os registros com ID acima do maior ID já guardado e faz upsert pela chave;
+- conferência: compara as contagens com as bases prontas do ProJuris que o motor usa.
+O motor NÃO lê esta base ainda: as prontas seguem valendo até a conferência bater número a número (e com o OK do Átila).
+
+Regras do ProJuris (guia da API, dez/2026): uma sessão por usuário (duas se derrubam: PJ002), até 50 registros por
+página, resposta "Consulta não retornou registros." é lista vazia, Fault pode vir com HTTP 200, o servidor corta em ~40 s.
+Protocolo combinado com a outra frente (a extração completa, extrair_projuris.py):
+- ela grava projuris/extraindo.json {pid, inicio, etapa} enquanto roda: o FarolJud não chama a API se o pid estiver vivo
+  (nem se houver processo extrair_projuris vivo);
+- o FarolJud grava projuris_api/sessao.json enquanto usa a API (renova a hora a cada página e apaga ao terminar, também
+  em erro): antes de cada página ela confere esse arquivo, encerra a sessão dela e espera; parado há mais de 2 h conta
+  como abandonado.
+Usuário e senha vêm do arquivo de configuração (PROJURIS_*); nunca vão para log, registro ou tela.
+"""
+import datetime as dt
+import json
+import os
+import random
+import re
+import ssl
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+import pandas as pd
+from django.conf import settings
+
+NS = "http://webservices.projurisweb.virtuem.com.br"
+ENV = "http://schemas.xmlsoap.org/soap/envelope/"
+POR_PAGINA = 50
+META = {"by", "key", "filtro", "total", "where", "alias", "paginate", "start", "dir", "limit", "sort", "multipleid"}
+
+# serviço: (endpoint, ctx do filtro, campo do filtro/ordem, elemento do pedido)
+SERVICOS = {
+    "garantia": ("GarantiaWS", "PR", "ID_PROCESSO_GARANTIA", "garantia"),
+    "liberacao-garantia": ("LiberacaoGarantiaWS", "PR", "ID_PROCESSO_GARANTIA_LIBERACAO", "liberacao-garantia"),
+    "quitacao": ("QuitacaoWS", "PR", "ID_PROCESSO_QUITACAO", "quitacao"),
+    "lancamento": ("LancamentoWS", "PR", "ID_PROCESSO_LANCAMENTO", "lancamento"),
+    "requisicao-garantia": ("RequisicaoGarantiaWS", "RQ", "ID_REQUISICAO_GARANTIA", "requisicao-garantia"),
+    "requisicao-quitacao": ("RequisicaoQuitacaoWS", "RQ", "ID_REQUISICAO_QUITACAO", "requisicao-quitacao"),
+    "requisicao-lancamento": ("RequisicaoLancamentoWS", "RQ", "ID_REQUISICAO_LANCAMENTO", "requisicao-lancamento"),
+}
+# a base pronta que cada serviço corresponde (para a conferência de contagens)
+PRONTAS = {"garantia": "garantias", "liberacao-garantia": "liberacoes", "quitacao": "quitacoes"}
+
+
+class ApiIndisponivel(Exception):
+    """Não é hora de chamar a API (a extração da outra frente está rodando) ou falta configuração."""
+
+
+class FalhaApi(Exception):
+    pass
+
+
+def chave(servico):
+    """Nome da coluna-chave no XML/CSV: ID_PROCESSO_GARANTIA -> id-processo-garantia."""
+    return SERVICOS[servico][2].lower().replace("_", "-")
+
+
+def pasta():
+    return Path(settings.PASTA_DADOS) / "projuris_api"
+
+
+def pasta_extracao():
+    return Path(settings.PASTA_DADOS) / "projuris" / "extracao"
+
+
+def arq_base(servico):
+    return pasta() / f"{servico}.parquet"
+
+
+def _limpa(txt, segredos=()):
+    for s in segredos:
+        if s:
+            txt = txt.replace(s, "***")
+    txt = re.sub(r"https?://[^\s'\"<>]+", "<endereco>", txt)
+    return re.sub(r"[0-9a-fA-F-]{20,}", "***", txt)[:200]
+
+
+# ---- trava: uma sessão por usuário no ProJuris ---------------------------------------------------------------------------
+
+def extracao_rodando():
+    """Descrição do que está usando o ProJuris agora (a extração da outra frente), ou None. Na dúvida (um processo Python
+    cuja linha de comando não dá para ler), considera ocupado: derrubar a sessão da outra frente custa horas."""
+    try:
+        import psutil
+    except ImportError:
+        return "não foi possível conferir os processos (psutil ausente)"
+    # protocolo combinado com a outra frente: enquanto roda, ela grava projuris/extraindo.json {pid, inicio, etapa}
+    trava = Path(settings.PASTA_DADOS) / "projuris" / "extraindo.json"
+    if trava.exists():
+        try:
+            d = json.loads(trava.read_text(encoding="utf-8"))
+            pid = int(d.get("pid"))
+        except (OSError, ValueError, TypeError):
+            return "trava da extração ilegível (extraindo.json)"
+        if psutil.pid_exists(pid):
+            return f"extração do ProJuris em andamento (extraindo.json, processo {pid}, etapa {d.get('etapa', '?')})"
+        # pid morto: trava órfã; segue conferindo os processos
+    for p in psutil.process_iter(["name", "cmdline"]):
+        try:
+            nome = (p.info.get("name") or "").lower()
+            cmd = p.info.get("cmdline")
+        except Exception:
+            continue
+        if p.pid == os.getpid():
+            continue
+        if cmd is None and nome.startswith("python"):
+            return f"processo Python que não consegui conferir ({p.pid})"
+        if "extrair_projuris" in " ".join(cmd or []):
+            return f"extração do ProJuris em andamento (processo {p.pid})"
+    return None
+
+
+def arq_sessao():
+    return pasta() / "sessao.json"
+
+
+def _inicio(pid):
+    try:
+        import psutil
+        return psutil.Process(pid).create_time()
+    except Exception:
+        return None
+
+
+def _trava_viva(d):
+    """A trava gravada é de um processo que ainda existe (mesmo número E mesma hora de início)?"""
+    try:
+        pid, criado = int(d["pid"]), float(d["criado"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    ini = _inicio(pid)
+    return ini is not None and abs(ini - criado) < 2
+
+
+def _pegar_trava(quem):
+    """Uma consulta do FarolJud ao ProJuris por vez (criação exclusiva do arquivo). A outra frente pode conferir este
+    arquivo para não entrar ao mesmo tempo. Trava de processo que já morreu é descartada."""
+    pasta().mkdir(parents=True, exist_ok=True)
+    a = arq_sessao()
+    dados = json.dumps({"pid": os.getpid(), "criado": _inicio(os.getpid()), "quem": quem,
+                        "desde": dt.datetime.now().isoformat(timespec="seconds")})
+    for _ in range(2):
+        try:
+            fd = os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                d = json.loads(a.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                d = {}
+            if _trava_viva(d):
+                raise ApiIndisponivel(f"outra consulta do FarolJud ao ProJuris em andamento (processo {d.get('pid')})")
+            try:
+                a.unlink()  # trava de processo que já morreu
+            except OSError:
+                pass
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(dados)
+        return
+    raise ApiIndisponivel("não consegui pegar a trava do ProJuris")
+
+
+def _renovar_trava():
+    """A outra frente considera abandonado um sessao.json parado há mais de 2 h: renova a hora enquanto usa a API."""
+    try:
+        os.utime(arq_sessao())
+    except OSError:
+        pass
+
+
+def _soltar_trava():
+    """Solta só a trava deste processo."""
+    try:
+        d = json.loads(arq_sessao().read_text(encoding="utf-8"))
+        if int(d.get("pid", -1)) == os.getpid():
+            arq_sessao().unlink()
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+# ---- cliente SOAP ---------------------------------------------------------------------------------------------------------
+
+class Cliente:
+    def __init__(self, endereco=None, usuario=None, senha=None, abrir=urllib.request.urlopen, dormir=time.sleep):
+        self.base = (endereco or os.environ.get("PROJURIS_ENDERECO", "")).rstrip("/")
+        self._usuario = usuario if usuario is not None else os.environ.get("PROJURIS_USUARIO", "")
+        self._senha = senha if senha is not None else os.environ.get("PROJURIS_SENHA", "")
+        if self.base and not self.base.lower().startswith("https://"):
+            raise ApiIndisponivel("PROJURIS_ENDERECO precisa começar com https://")
+        if not (self.base and self._usuario and self._senha):
+            raise ApiIndisponivel("faltam PROJURIS_ENDERECO, PROJURIS_USUARIO ou PROJURIS_SENHA na configuração")
+        self._abrir, self._dormir = abrir, dormir
+        self.sessao = None
+        self.chamadas = 0
+        self.antes_de_repetir = None  # conferência antes de cada nova tentativa (a extração da outra frente começou?)
+        self.ultimo_total = None
+
+    def _chama(self, ws, corpo, repetir_fora_do_ar=True):
+        env = (f'<soapenv:Envelope xmlns:soapenv="{ENV}" xmlns:impl="{NS}"><soapenv:Header/>'
+               f'<soapenv:Body>{corpo}</soapenv:Body></soapenv:Envelope>')
+        req = urllib.request.Request(f"{self.base}/{ws}", data=env.encode("utf-8"),
+                                     headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '""'})
+        rede, cf, fora = [2, 4, 8, 16, 32], [20, 40], [1200, 1200]
+        while True:
+            self.chamadas += 1
+            try:
+                with self._abrir(req, timeout=90, context=ssl.create_default_context()) as resp:
+                    xml, status = resp.read(), 200
+            except urllib.error.HTTPError as e:
+                status, xml = e.code, e.read()
+            except Exception as e:  # rede, tempo esgotado
+                status, xml = type(e).__name__, b""
+            if b"Fault" in xml or status == 200 or (isinstance(status, int) and status < 500 and status not in (408, 429)):
+                break
+            fila = fora if status == 503 else cf if status in (520, 524) else rede
+            if not fila or (status == 503 and not repetir_fora_do_ar):
+                raise FalhaApi(f"rede/HTTP {status}: desisti depois de {self.chamadas} chamada(s)")
+            self._dormir(fila.pop(0) + random.uniform(0, 1))
+            if self.antes_de_repetir:
+                self.antes_de_repetir()  # na espera (até 40 min no 503) a outra frente pode ter começado: não entra por cima
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError:
+            try:  # o ProJuris responde em ISO-8859-1, às vezes sem declarar no cabeçalho do XML
+                root = ET.fromstring(xml.decode("iso-8859-1"))
+            except ET.ParseError:
+                raise FalhaApi(f"resposta que não é XML (HTTP {status})") from None
+        falha = root.find(f".//{{{ENV}}}Fault")
+        if falha is not None:
+            txt = " ".join(t.strip() for t in falha.itertext() if t.strip())
+            if "Consulta não retornou registros" in txt:
+                return None
+            codigos = ",".join(sorted(set(re.findall(r"PJ\d+", txt))))
+            raise FalhaApi(f"{codigos or 'Fault'}: {_limpa(txt, (self._usuario, self._senha))}")
+        return root.find(f".//{{{ENV}}}Body")
+
+    @staticmethod
+    def _local(tag):
+        return tag.split("}")[-1]
+
+    def entrar(self):
+        corpo = ("<impl:IniciarSessaoRequest><usuario>%s</usuario><senha>%s</senha></impl:IniciarSessaoRequest>"
+                 % (escape(self._usuario), escape(self._senha)))
+        body = self._chama("ProcessoWS", corpo, repetir_fora_do_ar=False)  # login: no 503 desiste (não espera 40 min)
+        self.sessao = next((e.text for e in (body.iter() if body is not None else []) if self._local(e.tag) == "session"
+                            and e.text), None)
+        if not self.sessao:
+            raise FalhaApi("o ProJuris não devolveu a sessão")
+
+    def sair(self):
+        if not self.sessao:
+            return
+        self.antes_de_repetir = None  # ao sair, nada de esperar nem de conferir de novo: só tenta encerrar
+        try:
+            self._chama("ProcessoWS", f"<impl:EncerrarSessaoRequest><session>{escape(self.sessao)}</session>"
+                                      "</impl:EncerrarSessaoRequest>", repetir_fora_do_ar=False)
+        except Exception:
+            pass  # PJ002 ao fechar sessão já fechada, ou fora do ar: não é erro (a sessão expira no ProJuris)
+        self.sessao = None
+
+    def pagina(self, servico, depois_de, start=0):
+        """Uma página (até 50) de registros com ID acima de depois_de, em ordem crescente de ID."""
+        ws, ctx, campo, el = SERVICOS[servico]
+        filtro = '{gA:[{c:{ctx:"%s",o:">",f:"%s",v1:"%s",vc:"%s"}}]}' % (ctx, campo, depois_de, depois_de)
+        corpo = (f"<impl:session>{escape(self.sessao)}</impl:session>"
+                 f"<impl:LazyListaRequest><{el}><dir>ASC</dir><sort>{campo}</sort><filtro>{escape(filtro)}</filtro>"
+                 f"<paginate>true</paginate><start>{start}</start><limit>{POR_PAGINA}</limit></{el}></impl:LazyListaRequest>")
+        body = self._chama(ws, corpo)
+        if body is None or len(body) == 0:
+            return []
+        resp = list(body)[0]
+        regs = [e for e in resp if self._local(e.tag).endswith("-response")]  # um registro só vem igual: lista de um
+        total = next((e.text for e in resp if self._local(e.tag) == "total" and e.text), None)  # o do topo, não o de um registro
+        self.ultimo_total = int(total) if total and total.strip().isdigit() else None
+        return [{self._local(c.tag): (c.text or "").strip() for c in r if len(c) == 0 and self._local(c.tag) not in META}
+                for r in regs]
+
+
+# ---- base própria: carga inicial, upsert e incremental -----------------------------------------------------------------
+
+def carregar(servico):
+    a = arq_base(servico)
+    return pd.read_parquet(a) if a.is_file() else None
+
+
+def _gravar(servico, df):
+    pasta().mkdir(parents=True, exist_ok=True)
+    destino = arq_base(servico)
+    parcial = destino.with_name(destino.name + ".parcial")
+    df.to_parquet(parcial, index=False)
+    os.replace(parcial, destino)
+
+
+def upsert(servico, base, novos, prevalece="novos"):
+    """Junta os registros à base: um registro por chave. prevalece="novos": vale o que veio agora (API);
+    "base": vale o que já estava (reimportar o CSV antigo não desfaz o que a API trouxe)."""
+    k = chave(servico)
+    novos = pd.DataFrame(novos).astype("string") if not isinstance(novos, pd.DataFrame) else novos.astype("string")
+    if k not in novos.columns:
+        if len(novos):
+            raise FalhaApi(f"{servico}: registros sem a coluna-chave {k}")
+        return base
+    novos = novos[novos[k].fillna("").str.fullmatch(r"[0-9]+")]
+    novos = novos.drop_duplicates(k, keep="last")
+    junta = novos if base is None else pd.concat([base.astype("string"), novos], ignore_index=True)
+    junta = junta.drop_duplicates(k, keep="last" if prevalece == "novos" else "first")
+    junta = junta.assign(_n=junta[k].astype("int64")).sort_values("_n").drop(columns="_n").reset_index(drop=True)
+    return junta
+
+
+def maior_id(servico, base=None):
+    base = carregar(servico) if base is None else base
+    if base is None or not len(base):
+        return 0
+    return int(base[chave(servico)].astype("int64").max())
+
+
+def _estado(servico):
+    try:
+        return json.loads((pasta_extracao() / f"estado_{servico}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def extracao_concluida(servico):
+    """A extração completa da outra frente terminou este serviço (estado_<servico>.json com fim=true)?"""
+    d = _estado(servico)
+    return bool(d and d.get("fim"))
+
+
+def importar_extracao(servico):
+    """Carga inicial a partir do CSV da extração completa (só lê a pasta da outra frente). Devolve o resumo.
+    Só importa um CSV terminado: extração parada, estado com fim=true, CSV gravado depois do estado e com o total que o
+    ProJuris informou."""
+    d = _estado(servico)
+    if not (d and d.get("fim")):
+        return {"servico": servico, "importado": False, "motivo": "a extração completa deste serviço não terminou"}
+    ocupado = extracao_rodando()
+    if ocupado:  # o CSV final é reescrito depois de o estado dizer fim=true: pode estar pela metade
+        return {"servico": servico, "importado": False, "motivo": f"a extração está rodando ({ocupado})"}
+    csv = pasta_extracao() / f"{servico}.csv"
+    est = pasta_extracao() / f"estado_{servico}.json"
+    if not csv.is_file() or csv.stat().st_mtime < est.stat().st_mtime:
+        return {"servico": servico, "importado": False, "motivo": "o CSV final ainda não foi gravado depois do estado"}
+    _pegar_trava(f"FarolJud (importando {servico})")
+    try:
+        df = pd.read_csv(csv, sep=";", dtype=str, encoding="utf-8-sig", keep_default_na=False)
+        lidas = len(df)
+        total = d.get("total")
+        if isinstance(total, int) and lidas != total:
+            return {"servico": servico, "importado": False,
+                    "motivo": f"o CSV tem {lidas} linhas e o ProJuris informou {total}: não importei"}
+        base = upsert(servico, carregar(servico), df, prevalece="base")  # o que já veio pela API (mais novo) fica
+        _gravar(servico, base)
+    finally:
+        _soltar_trava()
+    return {"servico": servico, "importado": True, "linhas_csv": lidas, "registros": len(base),
+            "repetidos_no_csv": lidas - int(df[chave(servico)].nunique()), "maior_id": maior_id(servico, base)}
+
+
+def incremental(servicos=None, cliente=None, max_paginas=200):
+    """Busca no ProJuris o que é novo (ID acima do maior guardado) e junta à base. Recusa se a extração da outra frente
+    estiver rodando (confere antes de entrar e antes de cada página). Devolve o resumo por serviço.
+    Limite desta fase: só registros NOVOS; mudança em registro antigo (liberada, pago, estornado) e exclusão não chegam
+    por aqui. Por isso o motor ainda não usa esta base."""
+    servicos = list(servicos or SERVICOS)
+    sem_base = [s for s in servicos if not arq_base(s).is_file()]
+    if sem_base:
+        raise ApiIndisponivel("sem carga inicial (importe a extração completa antes): " + ", ".join(sem_base))
+
+    def livre():
+        ocupado = extracao_rodando()
+        if ocupado:
+            raise ApiIndisponivel(f"não chamei o ProJuris: {ocupado}")
+    livre()
+    _pegar_trava("FarolJud (incremental da API)")
+    resumo, cli = {}, None
+    try:
+        cli = cliente or Cliente()
+        cli.antes_de_repetir = livre
+        livre()
+        cli.entrar()
+        for s in servicos:
+            base = carregar(s)
+            antes, ultimo, novos, paginas = len(base), maior_id(s, base), [], 0
+            k = chave(s)
+            esperado = None
+            while paginas < max_paginas:
+                livre()
+                _renovar_trava()
+                regs = cli.pagina(s, ultimo, start=0)  # sempre do começo, depois do último ID recebido
+                paginas += 1
+                if not regs:
+                    break
+                ids = [int(r[k]) for r in regs if str(r.get(k, "")).isdigit()]
+                if len(ids) != len(regs) or min(ids) <= ultimo:
+                    raise FalhaApi(f"{s}: o ProJuris devolveu registros fora do filtro de ID (o filtro não foi "
+                                   "aplicado); parei para não baixar a tabela inteira")
+                if any(b <= a for a, b in zip(ids, ids[1:])):
+                    raise FalhaApi(f"{s}: o ProJuris não devolveu os registros em ordem crescente de ID; parei para "
+                                   "não pular registros")
+                if esperado is None:
+                    esperado = cli.ultimo_total  # quantos registros acima do maior ID guardado, segundo o ProJuris
+                novos += regs
+                ultimo = max(ids)
+                if len(regs) < POR_PAGINA:
+                    break
+            terminou = paginas < max_paginas or not novos
+            if terminou and esperado is not None and len(novos) < esperado:
+                raise FalhaApi(f"{s}: o ProJuris informou {esperado} registros novos e chegaram {len(novos)}; não "
+                               "gravei (conferir antes de seguir)")
+            base = upsert(s, base, novos)
+            _gravar(s, base)
+            resumo[s] = {"antes": antes, "recebidos": len(novos), "esperados": esperado, "depois": len(base),
+                         "paginas": paginas, "maior_id": maior_id(s, base), "completo": terminou}
+    finally:
+        try:
+            if cli is not None:
+                cli.sair()
+        finally:
+            _soltar_trava()  # sempre: a outra frente espera este arquivo sumir
+    return resumo
+
+
+def conferir_com_prontas(prontas):
+    """Contagens da base da API x bases prontas do ProJuris (as que o motor usa). Só contagens: a conferência número a
+    número (valores por processo) vem antes de o motor passar a usar a API."""
+    import duckdb
+    out = {}
+    for s, tabela in PRONTAS.items():
+        base = carregar(s)
+        arqs = sorted(Path(prontas, "projuris", tabela).glob("????-??-??.parquet"))
+        n_pr = None
+        if arqs:
+            c = duckdb.connect()
+            try:
+                n_pr = c.execute("SELECT count(*) FROM read_parquet(?)", [str(arqs[-1])]).fetchone()[0]
+            finally:
+                c.close()
+        n_api = None if base is None else len(base)
+        out[s] = {"api": n_api, "prontas": n_pr, "prontas_data": arqs[-1].stem if arqs else None,
+                  "diferenca": None if n_api is None or n_pr is None else n_api - n_pr}
+    return out

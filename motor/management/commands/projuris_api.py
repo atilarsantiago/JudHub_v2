@@ -1,0 +1,48 @@
+"""ProJuris pela API (fase 1, base à parte; o motor ainda usa as prontas).
+
+  manage.py projuris_api importar      carga inicial a partir da extração completa (só as tabelas que ela terminou)
+  manage.py projuris_api incremental   busca no ProJuris o que é novo (recusa se a extração da outra frente estiver rodando)
+  manage.py projuris_api conferir      contagens da base da API x bases prontas do ProJuris
+"""
+import json
+
+from django.core.management.base import BaseCommand, CommandError
+
+from auditoria.models import RegistroAuditoria, registrar
+from motor import execucao as ex
+from motor import projuris_api as api
+
+
+class Command(BaseCommand):
+    help = "ProJuris pela API: importar a extração completa, buscar o incremental ou conferir com as prontas."
+
+    def add_arguments(self, parser):
+        parser.add_argument("acao", choices=["importar", "incremental", "conferir"])
+        parser.add_argument("servicos", nargs="*", help="serviços (padrão: todos)")
+        parser.add_argument("--max-paginas", type=int, default=200)
+
+    def handle(self, acao, servicos, max_paginas, **op):
+        for s in servicos:
+            if s not in api.SERVICOS:
+                raise CommandError(f"serviço desconhecido: {s} (use: {', '.join(api.SERVICOS)})")
+        servicos = servicos or list(api.SERVICOS)
+        if acao == "importar":
+            try:
+                r = {s: api.importar_extracao(s) for s in servicos}
+            except api.ApiIndisponivel as e:
+                registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome="(ProJuris API)", fonte="ProJuris API",
+                          resultado="nao_importou", erro=str(e)[:300])
+                raise CommandError(str(e))
+        elif acao == "incremental":
+            try:
+                r = api.incremental(servicos, max_paginas=max_paginas)
+            except (api.ApiIndisponivel, api.FalhaApi) as e:
+                registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome="(ProJuris API)", fonte="ProJuris API",
+                          resultado="nao_rodou", erro=str(e)[:300])
+                raise CommandError(str(e))
+        else:
+            r = api.conferir_com_prontas(ex.pasta_prontas())
+        if acao != "conferir":
+            registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome="(ProJuris API)", fonte="ProJuris API",
+                      resultado=acao, resumo=r)
+        self.stdout.write(json.dumps(r, ensure_ascii=False, indent=1, default=str))
