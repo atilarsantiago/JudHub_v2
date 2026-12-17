@@ -12,6 +12,7 @@ from auditoria.models import RegistroAuditoria, registrar
 from . import atualizacao, fontes
 from .management.commands.agendador import agendador_vivo
 from .models import Conferencia, Fonte
+from .projuris_api import NOME_FONTE as NOME_API
 
 pode = permission_required("contas.administrar_fontes", raise_exception=True)
 CAMPOS = ["nome", "tipo", "formato", "caminho", "padrao", "intervalo_min", "ativa"]
@@ -60,7 +61,9 @@ def lista(request):
     agora = timezone.now()
     return render(request, "motor/fontes.html", {
         "fontes": Fonte.objects.all(), "agora": agora, "agendador": agendador_vivo(), "rodando": atualizacao.ler_trava(),
-        "conferencias": Conferencia.objects.exclude(resultado="sem_mudanca")[:30],
+        # o "ocupado" do ProJuris pela API se repete de hora em hora enquanto a extração da outra frente roda: fica de fora
+        "conferencias": Conferencia.objects.exclude(resultado="sem_mudanca")
+                                           .exclude(fonte_nome=NOME_API, resultado__in=("ocupado", "incompleto"))[:30],
         "area": fontes.area_pronta(), "publicando": fontes.publicacao_pendente(),
     })
 

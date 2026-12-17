@@ -301,3 +301,155 @@ class ProjurisApiTest(SimpleTestCase):
         api.incremental(["garantia"], cliente=cli)
         self.assertEqual(dormiu, [])  # não espera 20 min para encerrar
         self.assertFalse(api.arq_sessao().exists())
+
+
+from django.test import TestCase  # noqa: E402
+
+from motor.models import Conferencia  # noqa: E402
+
+
+class ProjurisNoAtualizarTest(TestCase):
+    def setUp(self):
+        base = Path(settings.PASTA_DADOS) / "tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        self.raiz = Path(tempfile.mkdtemp(prefix="teste_pjatu_", dir=base))
+        self.ov = override_settings(PASTA_DADOS=self.raiz)
+        self.ov.enable()
+        self.livre = mock.patch.object(api, "extracao_rodando", return_value=None)
+        self.livre.start()
+
+    def tearDown(self):
+        self.livre.stop()
+        self.ov.disable()
+        shutil.rmtree(self.raiz, ignore_errors=True)
+
+    def _bases(self):
+        for s in api.SERVICOS:
+            k = api.chave(s)
+            api._gravar(s, pd.DataFrame({k: ["1"]}).astype("string"))
+
+    def test_sem_carga_inicial_nao_faz_nada(self):
+        self.assertIsNone(api.atualizar_antes_do_motor())
+        self.assertFalse(api.incremental_devido())
+
+    def test_testes_nunca_chamam_o_projuris_de_verdade(self):
+        with self.assertRaises(api.ApiIndisponivel):
+            api.Cliente("https://projuris.invalido/ws", USU, SEN)
+
+    def test_ocupado_ou_fora_do_ar_vira_aviso_e_nao_impede(self):
+        self._bases()
+        with mock.patch.object(api, "extracao_rodando", return_value="extração (processo 7)"):
+            c = api.atualizar_antes_do_motor()
+        self.assertEqual(c.resultado, "ocupado")
+        self.assertFalse(api.incremental_devido())  # acabou de tentar
+        with mock.patch.object(api, "Cliente", side_effect=api.FalhaApi("HTTP 404")):
+            c = api.atualizar_antes_do_motor()
+        self.assertEqual(c.resultado, "erro")
+        self.assertNotIn(SEN, json.dumps(c.detalhe))
+        self.assertFalse(api.arq_sessao().exists())
+
+    def test_busca_e_registra(self):
+        self._bases()
+
+        class S(_Servidor):
+            pass
+        srv = S(list(range(1, 4)))
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            c = api.atualizar_antes_do_motor(cliente=cli)
+        self.assertEqual((c.resultado, c.detalhe["recebidos"]), ("atualizada", 2))
+        s = api.situacao()
+        self.assertEqual(s["ultima"].pk, c.pk)
+        self.assertFalse(s["usa_no_motor"])
+
+    def test_agendador_busca_antes_da_rodada_e_segue_se_ocupado(self):
+        from motor.management.commands import agendador as cmd
+        self._bases()
+        ordem = []
+        c = cmd.Command()
+        with mock.patch.object(api, "extracao_rodando", return_value="ocupado"), \
+                mock.patch.object(c, "_rodada_devida", return_value=True), \
+                mock.patch.object(c, "_rodar_motor", side_effect=lambda: ordem.append("motor")), \
+                mock.patch.object(cmd.atualizacao, "ler_pedido", return_value=None), \
+                mock.patch.object(cmd.atualizacao, "ler_trava", return_value=None), \
+                mock.patch.object(cmd.fontes, "publicacao_pendente", return_value=None), \
+                mock.patch.object(c, "_sinal", create=True), mock.patch.object(c, "_trava_presa", None, create=True):
+            c.stdout = io.StringIO()
+            c.passada(0)
+        self.assertEqual(ordem, ["motor"])
+        self.assertEqual(Conferencia.objects.get(fonte_nome=api.NOME_FONTE).resultado, "ocupado")
+
+    def test_no_agendador_nao_espera_fora_do_ar_e_respeita_o_prazo(self):
+        self._bases()
+        dormiu = []
+
+        def fora(req, timeout=None, context=None):
+            if "LazyLista" in req.data.decode("utf-8"):
+                raise urllib.error.HTTPError("u", 503, "x", {}, io.BytesIO(b""))
+            return _Servidor([1])(req, timeout, context)
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=fora, dormir=dormiu.append)
+        c = api.atualizar_antes_do_motor(cliente=cli)
+        self.assertEqual(c.resultado, "erro")
+        self.assertEqual(dormiu, [])  # nada de 20 minutos de espera antes da rodada
+        self.assertFalse(api.arq_sessao().exists())
+        # prazo: grava o que chegou e marca incompleto
+        srv = _Servidor(list(range(1, 300)))
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        relogio = iter(range(0, 10000, 50))
+        with mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)), \
+                mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            r = api.incremental(cliente=cli, prazo_s=120)["garantia"]
+        self.assertFalse(r["completo"])
+        self.assertTrue(0 < r["recebidos"] < 298)
+        self.assertFalse(api.carregar("garantia")["id-processo-garantia"].duplicated().any())
+
+    def test_sem_configuracao_aparece_como_tal(self):
+        self._bases()
+        with mock.patch.dict("os.environ", {"PROJURIS_ENDERECO": "", "PROJURIS_USUARIO": "", "PROJURIS_SENHA": ""}), \
+                mock.patch("sys.argv", ["manage.py", "agendador"]):
+            c = api.atualizar_antes_do_motor()
+        self.assertEqual(c.resultado, "sem_config")
+        self.assertFalse(api.arq_sessao().exists())
+
+    def test_erro_recente_pula_a_busca_e_excecao_nao_impede_a_rodada(self):
+        from motor.management.commands import agendador as cmd
+        self._bases()
+        Conferencia.objects.create(fonte_nome=api.NOME_FONTE, resultado="erro", detalhe={"erro": "x"})
+        self.assertTrue(api.buscou_ha_pouco())
+        ordem = []
+        c = cmd.Command()
+        c.stdout = io.StringIO()
+        base = dict(ler_pedido=None, ler_trava=None)
+        with mock.patch.object(c, "_rodada_devida", return_value=True), \
+                mock.patch.object(c, "_rodar_motor", side_effect=lambda: ordem.append("motor")), \
+                mock.patch.object(cmd.atualizacao, "ler_pedido", return_value=base["ler_pedido"]), \
+                mock.patch.object(cmd.atualizacao, "ler_trava", return_value=None), \
+                mock.patch.object(cmd.fontes, "publicacao_pendente", return_value=None), \
+                mock.patch.object(c, "_trava_presa", None, create=True), \
+                mock.patch.object(api, "atualizar_antes_do_motor") as busca:
+            c.passada(0)
+            busca.assert_not_called()  # erro há pouco: o motor não espera um ProJuris travado
+            Conferencia.objects.all().delete()
+            busca.side_effect = OSError("banco travado")
+            c.passada(0)
+        self.assertEqual(ordem, ["motor", "motor"])
+
+    def test_prazo_esgotado_marca_incompleto(self):
+        self._bases()
+        srv = _Servidor(list(range(1, 300)))
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        relogio = iter(range(0, 10000, 50))
+        with mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)), \
+                mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            c = api.atualizar_antes_do_motor(cliente=cli)
+        self.assertEqual(c.resultado, "incompleto")
+
+    def test_busca_recente_qualquer_resultado_pula_a_pre_rodada(self):
+        from django.utils import timezone
+        import datetime as dt
+        c = Conferencia.objects.create(fonte_nome=api.NOME_FONTE, resultado="incompleto", detalhe={"recebidos": 3})
+        self.assertTrue(api.buscou_ha_pouco())
+        Conferencia.objects.filter(pk=c.pk).update(quando=timezone.now() - dt.timedelta(minutes=11))
+        self.assertFalse(api.buscou_ha_pouco())
+        Conferencia.objects.filter(pk=c.pk).update(resultado="erro")
+        self.assertTrue(api.buscou_ha_pouco())

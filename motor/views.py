@@ -128,4 +128,13 @@ def atualizar(request):
     return render(request, "motor/atualizar.html", {
         "rodando": None if conferindo else trava, "conferindo": conferindo,
         "pedido": atualizacao.ler_pedido() if pedidos else None,  # agendador parado (ou antigo): não seria atendido
-        "agendador": ligado, "aviso": aviso, "ultima": _ultima_tentativa(), **situacao_dos_dados()})
+        "agendador": ligado, "aviso": aviso, "ultima": _ultima_tentativa(), "projuris_api": _situacao_api(),
+        **situacao_dos_dados()})
+
+
+def _situacao_api():
+    from . import projuris_api
+    try:
+        return projuris_api.situacao()
+    except Exception:  # a tela de atualização não depende disso
+        return None
