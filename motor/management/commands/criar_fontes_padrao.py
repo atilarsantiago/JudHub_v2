@@ -17,7 +17,8 @@ class Command(BaseCommand):
     help = "Cria as fontes de dados padrão (só se não houver nenhuma)."
 
     def handle(self, *args, **op):
-        if Fonte.objects.exists():
+        self._pbl_diarios()
+        if Fonte.objects.exclude(formato=Fonte.Formato.DIARIOS).exists():
             self.stdout.write("Fontes de dados já configuradas: nada a fazer.")
             return
         base = Path(settings.PASTA_BASES_CONSOLIDADAS)
@@ -36,3 +37,17 @@ class Command(BaseCommand):
             registrar(None, RegistroAuditoria.Evento.FONTE, usuario_nome="(instalação)", alvo=f"fonte {nome}",
                       acao="criou fonte de dados", depois={"tipo": tipo, "formato": formato, "intervalo_min": minutos})
             self.stdout.write(f"Fonte criada: {nome} (a cada {minutos} min)")
+
+    def _pbl_diarios(self):
+        """Relatórios diários da PBL (incrementais que chegam por e-mail): caixa de entrada C:\\JudHub\\dados\\pbl_diarios.
+        Criada também em instalação que já tinha as outras fontes (rodar o instalar.ps1 de novo)."""
+        if Fonte.objects.filter(formato=Fonte.Formato.DIARIOS).exists():
+            return
+        pasta = Path(settings.PASTA_DADOS) / "pbl_diarios"
+        pasta.mkdir(parents=True, exist_ok=True)
+        nome = "PBL – relatórios diários"
+        Fonte.objects.create(nome=nome, tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.DIARIOS, caminho=str(pasta), padrao="",
+                             intervalo_min=30)
+        registrar(None, RegistroAuditoria.Evento.FONTE, usuario_nome="(instalação)", alvo=f"fonte {nome}",
+                  acao="criou fonte de dados", depois={"tipo": "pbl", "formato": "diarios", "intervalo_min": 30})
+        self.stdout.write(f"Fonte criada: {nome} (a cada 30 min; coloque os relatórios em {pasta})")

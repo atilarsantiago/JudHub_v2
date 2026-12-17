@@ -21,6 +21,7 @@ from django.views.decorators.cache import never_cache
 from auditoria.models import RegistroAuditoria, registrar
 
 from . import acompanhamento as acomp
+from . import pbl_diarios
 from . import painel
 from .models import AcompanhamentoRodada, Fonte
 
@@ -161,6 +162,8 @@ def calcular(r, mud, info, p, ver_equipe, ver_processos):
         ("Marcados como cadastrados no ProJuris, mas o processo não está na base do ProJuris", f.cad_pj & ~f.pj),
         ("Em aberto e fora da base do ProJuris", ab & ~f.pj),
         ("Em aberto e fora da base da PBL", ab & ~f.pbl),
+        ("… desses, já aparecem nos relatórios diários da PBL (chegaram depois da extração completa)",
+         ab & ~f.pbl & f.k.isin(_chaves_pbl_diarios())),
         ("Concluídos com data de conclusão em branco", f.conc & ~f.tem_conc),
         ("Com data de conclusão, mas o setor não diz Jurídico/Concluído", ~f.conc & f.tem_conc),
     ]
@@ -185,6 +188,13 @@ def calcular(r, mud, info, p, ver_equipe, ver_processos):
                              "itens": x.sort_values("k").head(LISTA_MAX).to_dict("records") if ver_processos else []})
     return {"cartoes": cartoes, "por_aba": por_aba, "por_setor": por_setor, "por_etapa": por_etapa,
             "divergencias": divergencias, "pessoas": pessoas, "mudancas": mudancas, "notas": notas}
+
+
+def _chaves_pbl_diarios():
+    try:
+        return pbl_diarios.chaves()
+    except Exception:  # base dos relatórios diários ilegível: o acompanhamento segue sem essa linha
+        return set()
 
 
 def _contexto(request, export=False):

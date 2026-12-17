@@ -836,7 +836,8 @@ class FontesPadraoTest(TestCase):
     def test_cria_uma_vez(self):
         call_command("criar_fontes_padrao", stdout=open(os.devnull, "w"))
         n = Fonte.objects.count()
-        self.assertEqual(n, 5)
+        self.assertEqual(n, 6)
+        self.assertEqual(Fonte.objects.filter(formato=Fonte.Formato.DIARIOS, tipo=Fonte.Tipo.PBL).count(), 1)
         self.assertEqual(Fonte.objects.get(nome="Planilha da Judicialização").intervalo_min, 30)
         call_command("criar_fontes_padrao", stdout=open(os.devnull, "w"))
         self.assertEqual(Fonte.objects.count(), n)

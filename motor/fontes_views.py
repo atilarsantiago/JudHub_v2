@@ -31,6 +31,8 @@ class FonteForm(forms.ModelForm):
 
     def clean(self):
         d = super().clean()
+        if d.get("formato") == Fonte.Formato.DIARIOS and d.get("tipo") != Fonte.Tipo.PBL:
+            raise forms.ValidationError("Relatórios diários existem só para a PBL.")
         # duas fontes ativas do mesmo tipo e formato gravariam no mesmo lugar e uma desfaria a outra
         if d.get("ativa") and d.get("tipo") and d.get("formato"):
             outras = Fonte.objects.filter(ativa=True, tipo=d["tipo"], formato=d["formato"])
@@ -43,7 +45,7 @@ class FonteForm(forms.ModelForm):
 
     def clean_caminho(self):
         c = self.cleaned_data["caminho"].strip().strip('"')
-        if not fontes.caminho_permitido(c):
+        if not fontes.caminho_permitido(c, self.data.get("formato")):
             raise forms.ValidationError("A fonte não pode ficar dentro da pasta de dados do FarolJud (é onde ele grava).")
         return c
 

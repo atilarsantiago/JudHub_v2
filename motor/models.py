@@ -10,6 +10,8 @@ class Fonte(models.Model):
       é copiado para C:\\JudHub\\dados\\fontes e convertido com as rotinas da consolidação (motor/conversao).
     - formato "prontas": uma pasta de bases já convertidas (prontas\\<sistema> da consolidação). Quando muda, os arquivos novos
       ou alterados são copiados para a área das fontes.
+    - formato "diarios" (só PBL): a pasta onde chegam os relatórios diários de novas liminares e bloqueios. Não vai para o
+      motor: vira a base à parte de motor/pbl_diarios.py, mostrada nas telas com a marca "relatório diário".
     O caminho é da máquina: fica no banco, nunca no código."""
 
     class Tipo(models.TextChoices):
@@ -22,6 +24,7 @@ class Fonte(models.Model):
     class Formato(models.TextChoices):
         PLANILHA = "planilha", "Planilha (.xlsx) a converter"
         PRONTAS = "prontas", "Pasta de bases prontas (.parquet)"
+        DIARIOS = "diarios", "Relatórios diários da PBL (.zip, .xlsm)"
 
     class Situacao(models.TextChoices):
         NOVA = "nova", "Ainda não conferida"

@@ -8,3 +8,4 @@ pyarrow==26.0.1
 playwright==1.66.0  # versão externa do painel só com totais (abre a base num navegador sem tela)
 lxml==6.2.1  # conversão da planilha (motor/conversao/converter.py, leitura do xlsx em fluxo)
 psutil==7.2.2  # agendador: confere se o processo registrado ainda é o mesmo (número e hora de início)
+openpyxl==3.1.5  # PBL - relatórios diários (.xlsm que chegam por e-mail)
