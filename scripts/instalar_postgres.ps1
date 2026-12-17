@@ -176,3 +176,6 @@ $novas = Get-Content -Encoding UTF8 $config | ForEach-Object { if ($_ -match '^J
 if (-not ($novas -match '^JUDHUB_BANCO=')) { $novas += "JUDHUB_BANCO=postgres" }
 Set-Content -Path "$config.parcial" -Value $novas -Encoding UTF8; Move-Item -Force "$config.parcial" $config
 Write-Host "Pronto: o JudHub usa o PostgreSQL em $pgdata. O scripts\iniciar.ps1 liga o PostgreSQL se ele estiver desligado."
+# 8. Volta automática (tarefa agendada só deste usuário, sem administrador): só agora, com a passagem para o PostgreSQL feita
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$app\scripts\volta_automatica.ps1"
+if ($LASTEXITCODE -ne 0) { Write-Host "Aviso: não consegui criar a volta automática (veja a mensagem acima). O JudHub funciona sem ela." }

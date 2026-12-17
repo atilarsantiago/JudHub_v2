@@ -73,6 +73,12 @@ if ((Test-Path $pgctl) -and (Test-Path "$pgdata\PG_VERSION")) {
 }
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" migrate; Confere "preparar o banco"
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" criar_fontes_padrao; Confere "criar as fontes de dados padrão"
+# 4. Volta automática: tarefa agendada só deste usuário (sem administrador) que religa o JudHub se ele cair. Só com o
+#    PostgreSQL: antes dele, o instalar_postgres.ps1 precisa da aplicação fechada (e cria a tarefa no fim)
+if (Select-String -Path $config -Pattern '^JUDHUB_BANCO=postgres' -Quiet) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$app\scripts\volta_automatica.ps1"
+    if ($LASTEXITCODE -ne 0) { Write-Host "Aviso: não consegui criar a volta automática (veja a mensagem acima). O JudHub funciona sem ela." }
+}
 if (-not (Select-String -Path $config -Pattern '^JUDHUB_BANCO=postgres' -Quiet)) {
     Write-Host "Banco provisório (SQLite). Para usar o PostgreSQL, sem precisar de administrador:  powershell -ExecutionPolicy Bypass -File scripts\instalar_postgres.ps1"
 }

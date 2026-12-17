@@ -6,7 +6,17 @@ Uso interno, só nesta máquina. Instalação: `docs/INSTALAR.md`.
 
 1. Abrir: dois cliques no ícone **Abrir JudHub** da área de trabalho. Ele liga o banco (PostgreSQL) e a aplicação, se estiverem desligados, e abre o navegador em http://127.0.0.1:8000. Os ícones são criados na instalação da máquina e ficam fora do código. Sem o ícone: `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\iniciar.ps1`.
 2. Entrar com seu usuário e senha.
-3. Fechar: fechar a janela minimizada do JudHub na barra de tarefas (ou Ctrl+C nela). O banco continua ligado até desligar o computador; não atrapalha.
+3. Fechar: fechar a janela minimizada do JudHub na barra de tarefas (ou Ctrl+C nela). O banco continua ligado até desligar o computador; não atrapalha. Com a volta automática (item 4), o JudHub volta em até 15 minutos.
+4. Volta automática: a instalação cria a tarefa agendada do Windows **JudHub - manter no ar**, só do seu usuário (sem
+   administrador). Ao entrar na sessão do Windows, ao desbloquear a tela e a cada 15 minutos, ela confere se o JudHub, o
+   banco e o agendador estão no ar; se algum tiver caído (por exemplo depois de sair da sessão), religa só o que caiu, sem
+   abrir um segundo JudHub (o atalho e a volta automática nunca ligam dois JudHub ao mesmo tempo). Se o JudHub não
+   conseguir ligar, a janela minimizada mostra o motivo e, enquanto ela estiver aberta, a volta automática não abre outra
+   por 1 hora. A tarefa é criada
+   no fim do `instalar_postgres.ps1` (ou pelo `instalar.ps1`, quando o PostgreSQL já está em uso). Quando está tudo no ar, não faz nada. O que ela fez fica em `C:\JudHub\dados\motor\manter_no_ar.txt`.
+   Por isso, se você fechar o JudHub de propósito, ele volta em até 15 minutos. Para desligar a volta automática:
+   `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\volta_automatica.ps1 -Remover` (para ligar de novo, o
+   mesmo comando sem `-Remover`). Com o computador desligado ou sem ninguém na sessão, nada roda.
 
 ## Primeiro administrador (uma vez)
 

@@ -279,3 +279,36 @@ class ConfiguracaoForaDoCodigoTest(SimpleTestCase):
                            capture_output=True, text=True, encoding="utf-8")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("não pode apontar para dentro da pasta do código", r.stderr)
+
+
+class VoltaAutomaticaTest(SimpleTestCase):
+    """Scripts da volta automática (tarefa agendada do Windows): a parte que só roda no Windows foi testada na máquina; aqui,
+    as travas que não podem sumir."""
+
+    PASTA = Path(settings.BASE_DIR) / "scripts"
+
+    def test_garantir_no_ar_nao_duplica_nem_abre_sem_necessidade(self):
+        s = (self.PASTA / "garantir_no_ar.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("System.Threading.Mutex", s)                 # uma execução por vez
+        self.assertIn("runserver", s)                              # servidor já aberto (começando): não abre outro
+        self.assertIn("agendador.json", s)                         # agendador vivo: não abre outro
+        self.assertIn("AllowAutoRedirect = $false", s)             # redirecionamento para o login conta como "no ar"
+        self.assertIn("iniciar.ps1", s)
+        self.assertIn("JudHub_iniciar", s)                         # iniciar.ps1 em andamento: não abre outro
+        self.assertIn("TotalMinutes -lt 60", s)                    # falha repetida: no máximo uma janela por hora
+        self.assertIn("Get-Process -Id ([int]$m.pid)", s)            # ...e só enquanto a janela daquela abertura existe
+        ini = (self.PASTA / "iniciar.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("JudHub_iniciar", ini)
+        # a trava do iniciar sai em qualquer saída: o try abre antes de ligar o banco e o finally solta a trava
+        corpo = ini.replace("\r\n", "\n")
+        self.assertLess(corpo.index("\ntry {\n"), corpo.index("pg_ctl.exe"))
+        self.assertIn("finally { try { $travaIni.ReleaseMutex()", ini)
+
+    def test_tarefa_so_do_usuario_sem_administrador(self):
+        s = (self.PASTA / "volta_automatica.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("-RunLevel Limited", s)
+        self.assertIn("-LogonType Interactive", s)
+        self.assertIn("Unregister-ScheduledTask", s)               # dá para desligar
+        self.assertNotIn("Highest", s)
+        self.assertIn("volta_automatica.ps1", (self.PASTA / "instalar.ps1").read_text(encoding="utf-8-sig"))
+        self.assertIn("volta_automatica.ps1", (self.PASTA / "instalar_postgres.ps1").read_text(encoding="utf-8-sig"))
