@@ -238,6 +238,7 @@ class FonteETelaPblDiariosTest(TestCase):
         self.client.force_login(self._u("g", GESTAO))
         r = self.client.get(reverse("motor:pbl_diarios"))
         self.assertContains(r, "Liminares: 1 nova")
+        self.assertContains(r, "Bloqueios: 0 novos")
         self.assertNotContains(r, "1234567-89")
         self.client.force_login(self._u("a", ANALISTA))
         self.assertContains(self.client.get(reverse("motor:pbl_diarios")), _proc(1234567, "89"))
