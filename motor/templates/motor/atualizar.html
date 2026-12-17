@@ -32,6 +32,7 @@
     {% elif u.resultado == "sem_config" %}<span class="erro">falta configurar o acesso ({{ u.detalhe.motivo }})</span>
     {% elif u.resultado == "ocupado" %}<span class="aviso">o ProJuris estava ocupado ({{ u.detalhe.motivo }}); o motor seguiu com a última base</span>
     {% else %}<span class="erro">não foi possível buscar ({{ u.detalhe.erro }}); o motor seguiu com a última base</span>{% endif %}
+    {% if u.detalhe.diferenca_total %}<br><span class="aviso">a base não bate com o total do ProJuris{% for s, d in u.detalhe.diferenca_total.items %} · {{ s }}: {% if d > 0 %}{{ d }} a mais aqui (apagado lá){% else %}faltam {{ d|stringformat:"d"|slice:"1:" }}{% endif %}{% endfor %}</span>{% endif %}
     {% if u.resultado != "atualizada" and u.resultado != "sem_mudanca" and projuris_api.ultima_ok %}· última busca que deu certo: {{ projuris_api.ultima_ok.quando|date:"d/m/Y H:i" }}{% endif %}
   {% else %}Ainda não buscou: busca antes da próxima rodada do motor.{% endif %}</p>
   {% endwith %}
