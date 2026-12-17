@@ -20,9 +20,9 @@ Passos (uma vez):
    - passa os usuários e o registro de auditoria do banco provisório (SQLite), se existir, para o PostgreSQL e guarda o arquivo antigo em `C:\JudHub\dados\arquivo`, sem apagar (feche a aplicação antes);
    - deixa `C:\JudHub\dados` e `C:\JudHub\postgres` acessíveis só ao seu usuário do Windows;
    - o usuário `judhub` do banco pode criar banco, para o `manage.py test` montar o banco de teste dele.
-   Pode rodar de novo: cada passo pula o que já está feito. O PostgreSQL não fica como serviço do Windows: o `iniciar.ps1` liga o banco quando precisa.
+   Pode rodar de novo: cada passo pula o que já está feito. O PostgreSQL não fica como serviço do Windows: o `iniciar.ps1` liga o banco quando precisa. No fim, cria a tarefa agendada **JudHub - manter no ar** (só do seu usuário, sem administrador), que religa o JudHub se ele cair; veja "Volta automática" no `docs/USO.md`.
 4. Criar o primeiro usuário: `.venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN "Seu Nome" --perfil Administrador`
-5. Abrir: `powershell -ExecutionPolicy Bypass -File scripts\iniciar.ps1` (liga o PostgreSQL, se estiver desligado, e a aplicação) e acessar http://127.0.0.1:8000. Para fechar, Ctrl+C na janela (fecha a aplicação; o PostgreSQL continua ligado até desligar o computador). Usuários precisam entrar de novo depois da troca de banco; tentativas de login e histórico da tela de administração não passam, e os horários do registro de auditoria passam com precisão de milissegundos.
+5. Abrir: `powershell -ExecutionPolicy Bypass -File scripts\iniciar.ps1` (liga o PostgreSQL, se estiver desligado, e a aplicação) e acessar http://127.0.0.1:8000. Para fechar, Ctrl+C na janela (fecha a aplicação, que a volta automática religa em até 15 minutos; o PostgreSQL continua ligado até desligar o computador). Usuários precisam entrar de novo depois da troca de banco; tentativas de login e histórico da tela de administração não passam, e os horários do registro de auditoria passam com precisão de milissegundos.
 
 Quem já tinha instalado antes da regra de segredos: depois de atualizar o código, rode `scripts\instalar.ps1` de novo. Ele move o `.env` para `C:\JudHub\dados\.env` e liga os ganchos; sem isso a aplicação não sobe.
 
