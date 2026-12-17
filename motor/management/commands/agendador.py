@@ -111,6 +111,12 @@ class Command(BaseCommand):
             self._rodar_motor()
         elif not pedido and projuris_api.incremental_devido(agora) and atualizacao.ler_trava() is None:
             self._projuris_api()  # de hora em hora, para a base da API não ficar para trás
+        try:  # releitura completa do ProJuris de madrugada, em outro processo (nunca segura a passada)
+            if atualizacao.ler_trava() is None and projuris_api.releitura_devida(agora):
+                pid = projuris_api.iniciar_releitura()
+                self.stdout.write(f"{timezone.localtime():%d/%m %H:%M} ProJuris (API): releitura iniciada (processo {pid})")
+        except Exception as e:
+            self.stdout.write(f"{timezone.localtime():%d/%m %H:%M} ProJuris (API): releitura não iniciou ({type(e).__name__})")
         if agora.minute < 2:  # uma vez por hora, mais ou menos
             fontes.limpar_copias_antigas()
             if atualizacao.ler_trava() is None:  # nunca durante uma rodada

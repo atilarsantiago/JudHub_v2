@@ -3,6 +3,7 @@
   manage.py projuris_api importar      carga inicial a partir da extração completa (só as tabelas que ela terminou)
   manage.py projuris_api incremental   busca no ProJuris o que é novo (recusa se a extração da outra frente estiver rodando)
   manage.py projuris_api conferir      contagens da base da API x bases prontas do ProJuris
+  manage.py projuris_api reler         releitura completa das tabelas (o agendador roda de madrugada, uma vez por dia)
 """
 import json
 
@@ -17,7 +18,7 @@ class Command(BaseCommand):
     help = "ProJuris pela API: importar a extração completa, buscar o incremental ou conferir com as prontas."
 
     def add_arguments(self, parser):
-        parser.add_argument("acao", choices=["importar", "incremental", "conferir"])
+        parser.add_argument("acao", choices=["importar", "incremental", "conferir", "reler"])
         parser.add_argument("servicos", nargs="*", help="serviços (padrão: todos)")
         parser.add_argument("--max-paginas", type=int, default=200)
 
@@ -33,6 +34,15 @@ class Command(BaseCommand):
                 registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome="(ProJuris API)", fonte="ProJuris API",
                           resultado="nao_importou", erro=str(e)[:300])
                 raise CommandError(str(e))
+        elif acao == "reler":
+            conf = api.reler_e_registrar(servicos=servicos)  # registra na tela (Conferencia) mesmo se o ProJuris estiver ocupado
+            r = conf.detalhe.get("servicos") or conf.detalhe
+            registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome="(ProJuris API)", fonte=api.NOME_RELEITURA,
+                      resultado=conf.resultado, resumo=r)
+            self.stdout.write(json.dumps(r, ensure_ascii=False, indent=1, default=str))
+            if conf.resultado in ("erro", "ocupado"):
+                raise CommandError(conf.detalhe.get("erro") or conf.detalhe.get("motivo") or conf.resultado)
+            return
         elif acao == "incremental":
             try:
                 r = api.incremental(servicos, max_paginas=max_paginas)

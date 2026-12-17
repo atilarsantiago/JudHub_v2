@@ -13,6 +13,7 @@ from . import atualizacao, fontes
 from .management.commands.agendador import agendador_vivo
 from .models import Conferencia, Fonte
 from .projuris_api import NOME_FONTE as NOME_API
+from .projuris_api import NOME_RELEITURA
 
 pode = permission_required("contas.administrar_fontes", raise_exception=True)
 CAMPOS = ["nome", "tipo", "formato", "caminho", "padrao", "intervalo_min", "ativa"]
@@ -63,7 +64,8 @@ def lista(request):
         "fontes": Fonte.objects.all(), "agora": agora, "agendador": agendador_vivo(), "rodando": atualizacao.ler_trava(),
         # o "ocupado" do ProJuris pela API se repete de hora em hora enquanto a extração da outra frente roda: fica de fora
         "conferencias": Conferencia.objects.exclude(resultado="sem_mudanca")
-                                           .exclude(fonte_nome=NOME_API, resultado__in=("ocupado", "incompleto"))[:30],
+                                           .exclude(fonte_nome__in=(NOME_API, NOME_RELEITURA),
+                                                    resultado__in=("ocupado", "incompleto", "iniciada"))[:30],
         "area": fontes.area_pronta(), "publicando": fontes.publicacao_pendente(),
     })
 
