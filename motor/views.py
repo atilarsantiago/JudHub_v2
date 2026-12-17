@@ -101,11 +101,31 @@ def _ultima_tentativa():
 def atualizar(request):
     aviso = None
     if request.method == "POST":
-        try:
-            atualizacao.iniciar(request.user.get_username())
+        from .management.commands.agendador import agendador_vivo
+        trava = atualizacao.ler_trava()
+        if trava and "conferindo" not in str(trava.get("usuario", "")):
+            aviso = "Já há uma atualização em andamento."
+        elif (agendador_vivo() or {}).get("atende_pedidos"):
+            # atualização completa: o agendador confere todas as fontes e depois roda o motor em nome de quem pediu
+            from .models import Fonte
+            from django.utils import timezone
+            atualizacao.pedir(request.user.get_username())
+            Fonte.objects.filter(ativa=True).update(proxima=timezone.now())
             return redirect("motor:atualizar")
-        except atualizacao.JaRodando as e:
-            aviso = str(e)
+        else:
+            atualizacao.apagar_pedido()  # pedido de quando o agendador estava ligado: sem ele, não seria atendido
+            try:  # atualização automática desligada: roda o motor com as bases como estão (a página avisa)
+                atualizacao.iniciar(request.user.get_username())
+                return redirect("motor:atualizar")
+            except atualizacao.JaRodando as e:
+                aviso = str(e)
+    from .management.commands.agendador import agendador_vivo
     trava = atualizacao.ler_trava()
+    conferindo = bool(trava) and "conferindo" in str(trava.get("usuario", ""))
+    vivo = agendador_vivo()
+    ligado = vivo is not None
+    pedidos = bool((vivo or {}).get("atende_pedidos"))
     return render(request, "motor/atualizar.html", {
-        "rodando": trava, "aviso": aviso, "ultima": _ultima_tentativa(), **situacao_dos_dados()})
+        "rodando": None if conferindo else trava, "conferindo": conferindo,
+        "pedido": atualizacao.ler_pedido() if pedidos else None,  # agendador parado (ou antigo): não seria atendido
+        "agendador": ligado, "aviso": aviso, "ultima": _ultima_tentativa(), **situacao_dos_dados()})
