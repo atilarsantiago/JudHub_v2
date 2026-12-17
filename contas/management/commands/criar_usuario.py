@@ -12,7 +12,7 @@ from contas.perfis import ADMINISTRADOR, PERMISSOES_POR_PERFIL
 
 
 class Command(BaseCommand):
-    help = "Cria um usuário do JudHub com um perfil"
+    help = "Cria um usuário do FarolJud com um perfil"
 
     def add_arguments(self, parser):
         parser.add_argument("login")

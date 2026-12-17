@@ -1,4 +1,4 @@
-﻿# Instala o PostgreSQL só para o JudHub, sem precisar de administrador, e troca o banco da aplicação para ele.
+﻿# Instala o PostgreSQL só para o FarolJud, sem precisar de administrador, e troca o banco da aplicação para ele.
 # Rodar dentro de C:\JudHub\app:  powershell -ExecutionPolicy Bypass -File scripts\instalar_postgres.ps1 [-Zip CAMINHO.zip]
 #   -Python: outro python.exe (padrão: o do .venv da pasta do código)
 #   -Zip: pacote oficial "postgresql-17.x-windows-x64-binaries.zip" (get.enterprisedb.com). Sem ele, o script baixa a versão abaixo.
@@ -175,7 +175,7 @@ try {
 $novas = Get-Content -Encoding UTF8 $config | ForEach-Object { if ($_ -match '^JUDHUB_BANCO=') { "JUDHUB_BANCO=postgres" } else { $_ } }
 if (-not ($novas -match '^JUDHUB_BANCO=')) { $novas += "JUDHUB_BANCO=postgres" }
 Set-Content -Path "$config.parcial" -Value $novas -Encoding UTF8; Move-Item -Force "$config.parcial" $config
-Write-Host "Pronto: o JudHub usa o PostgreSQL em $pgdata. O scripts\iniciar.ps1 liga o PostgreSQL se ele estiver desligado."
+Write-Host "Pronto: o FarolJud usa o PostgreSQL em $pgdata. O scripts\iniciar.ps1 liga o PostgreSQL se ele estiver desligado."
 # 8. Volta automática (tarefa agendada só deste usuário, sem administrador): só agora, com a passagem para o PostgreSQL feita
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$app\scripts\volta_automatica.ps1"
-if ($LASTEXITCODE -ne 0) { Write-Host "Aviso: não consegui criar a volta automática (veja a mensagem acima). O JudHub funciona sem ela." }
+if ($LASTEXITCODE -ne 0) { Write-Host "Aviso: não consegui criar a volta automática (veja a mensagem acima). O FarolJud funciona sem ela." }

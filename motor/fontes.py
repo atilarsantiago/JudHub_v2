@@ -305,7 +305,7 @@ def _ler_controle():
     except FileNotFoundError:
         c = {}
     except (OSError, ValueError) as e:
-        raise RuntimeError(f"não consegui ler o controle das bases do JudHub ({p.name}): {e}")
+        raise RuntimeError(f"não consegui ler o controle das bases do FarolJud ({p.name}): {e}")
     return {"convertidos": set(c.get("convertidos", [])), "espelhados": dict(c.get("espelhados", {}))}
 
 

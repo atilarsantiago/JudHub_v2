@@ -312,3 +312,24 @@ class VoltaAutomaticaTest(SimpleTestCase):
         self.assertNotIn("Highest", s)
         self.assertIn("volta_automatica.ps1", (self.PASTA / "instalar.ps1").read_text(encoding="utf-8-sig"))
         self.assertIn("volta_automatica.ps1", (self.PASTA / "instalar_postgres.ps1").read_text(encoding="utf-8-sig"))
+
+
+class NomeFarolJudTest(SimpleTestCase):
+    """O nome que o usuário vê é FarolJud (era JudHub); nomes técnicos (C:\\JudHub, JudHub_*, judhub) ficam."""
+
+    def test_telas_e_scripts_sem_o_nome_antigo(self):
+        import re
+        antigo = re.compile(r"(?<![\\/\w])JudHub(?![_\w])")
+        base = Path(settings.BASE_DIR)
+        arquivos = [*base.glob("templates/**/*.html"), *base.glob("motor/templates/**/*.html"), *base.glob("scripts/*.ps1")]
+        self.assertTrue(arquivos)
+        for a in arquivos:
+            texto = a.read_text(encoding="utf-8-sig")
+            if a.name == "volta_automatica.ps1":  # remove a tarefa com o nome antigo
+                texto = texto.replace('"JudHub - manter no ar"', "")
+            self.assertIsNone(antigo.search(texto), a.name)
+
+    def test_tarefa_com_nome_novo_e_antiga_removida(self):
+        s = (Path(settings.BASE_DIR) / "scripts" / "volta_automatica.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn('$nome = "FarolJud - manter no ar"', s)
+        self.assertIn('$antiga = "JudHub - manter no ar"', s)

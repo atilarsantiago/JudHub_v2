@@ -39,4 +39,4 @@ O gancho do envio confere cada commit que ainda não está no GitHub. Se o probl
 2. Tirar do histórico do repositório e avisar o dono.
 3. Registrar o que aconteceu no PR.
 
-Uso interno · Átila Rodrigues Santiago · versão 0.2
+FarolJud · Uso interno · Átila Rodrigues Santiago · versão 0.2

@@ -1,26 +1,28 @@
-# Como usar o JudHub (MVP 1)
+# Como usar o FarolJud (MVP 1)
+
+O FarolJud se chamava JudHub. Só o nome que aparece mudou: a pasta continua `C:\JudHub` e os nomes técnicos também.
 
 Uso interno, só nesta máquina. Instalação: `docs/INSTALAR.md`.
 
 ## Abrir e fechar
 
-1. Abrir: dois cliques no ícone **Abrir JudHub** da área de trabalho. Ele liga o banco (PostgreSQL) e a aplicação, se estiverem desligados, e abre o navegador em http://127.0.0.1:8000. Os ícones são criados na instalação da máquina e ficam fora do código. Sem o ícone: `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\iniciar.ps1`.
+1. Abrir: dois cliques no ícone **Abrir FarolJud** da área de trabalho. Ele liga o banco (PostgreSQL) e a aplicação, se estiverem desligados, e abre o navegador em http://127.0.0.1:8000. Os ícones são criados na instalação da máquina e ficam fora do código. Sem o ícone: `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\iniciar.ps1`.
 2. Entrar com seu usuário e senha.
-3. Fechar: fechar a janela minimizada do JudHub na barra de tarefas (ou Ctrl+C nela). O banco continua ligado até desligar o computador; não atrapalha. Com a volta automática (item 4), o JudHub volta em até 15 minutos.
-4. Volta automática: a instalação cria a tarefa agendada do Windows **JudHub - manter no ar**, só do seu usuário (sem
-   administrador). Ao entrar na sessão do Windows, ao desbloquear a tela e a cada 15 minutos, ela confere se o JudHub, o
+3. Fechar: fechar a janela minimizada do FarolJud na barra de tarefas (ou Ctrl+C nela). O banco continua ligado até desligar o computador; não atrapalha. Com a volta automática (item 4), o FarolJud volta em até 15 minutos.
+4. Volta automática: a instalação cria a tarefa agendada do Windows **FarolJud - manter no ar**, só do seu usuário (sem
+   administrador). Ao entrar na sessão do Windows, ao desbloquear a tela e a cada 15 minutos, ela confere se o FarolJud, o
    banco e o agendador estão no ar; se algum tiver caído (por exemplo depois de sair da sessão), religa só o que caiu, sem
-   abrir um segundo JudHub (o atalho e a volta automática nunca ligam dois JudHub ao mesmo tempo). Se o JudHub não
+   abrir um segundo FarolJud (o atalho e a volta automática nunca ligam dois FarolJud ao mesmo tempo). Se o FarolJud não
    conseguir ligar, a janela minimizada mostra o motivo e, enquanto ela estiver aberta, a volta automática não abre outra
    por 1 hora. A tarefa é criada
    no fim do `instalar_postgres.ps1` (ou pelo `instalar.ps1`, quando o PostgreSQL já está em uso). Quando está tudo no ar, não faz nada. O que ela fez fica em `C:\JudHub\dados\motor\manter_no_ar.txt`.
-   Por isso, se você fechar o JudHub de propósito, ele volta em até 15 minutos. Para desligar a volta automática:
+   Por isso, se você fechar o FarolJud de propósito, ele volta em até 15 minutos. Para desligar a volta automática:
    `powershell -ExecutionPolicy Bypass -File C:\JudHub\app\scripts\volta_automatica.ps1 -Remover` (para ligar de novo, o
    mesmo comando sem `-Remover`). Com o computador desligado ou sem ninguém na sessão, nada roda.
 
 ## Primeiro administrador (uma vez)
 
-O primeiro usuário não tem quem o crie pela tela. Use o ícone **JudHub - criar meu usuário** da área de trabalho: ele pede login e nome e depois a senha duas vezes, sem mostrar. O perfil é Administrador. Sem o ícone, na pasta `C:\JudHub\app`:
+O primeiro usuário não tem quem o crie pela tela. Use o ícone **FarolJud - criar meu usuário** da área de trabalho: ele pede login e nome e depois a senha duas vezes, sem mostrar. O perfil é Administrador. Sem o ícone, na pasta `C:\JudHub\app`:
 
 ```
 .venv\Scripts\python.exe manage.py criar_usuario --perfil Administrador -- SEU_LOGIN "Seu Nome"
@@ -90,7 +92,7 @@ setor com o painel gerencial da mesma rodada e avisa se não baterem.
 - Onde a planilha, o ProJuris e a PBL não concordam (com a lista de processos para quem pode ver dados de processos).
 - Etapas do Kanban, o que mudou desde a rodada anterior (entrou, saiu, concluiu, reabriu, mudou de setor, foi
   distribuído, trocou de responsável, cadastrado no ProJuris) e o histórico das rodadas.
-- **Baixar HTML** grava o que você está vendo num arquivo que abre sem o JudHub e fica no registro de auditoria. Nomes e
+- **Baixar HTML** grava o que você está vendo num arquivo que abre sem o FarolJud e fica no registro de auditoria. Nomes e
   números de processo só vão no arquivo de quem também pode exportar com nomes; o rodapé do arquivo diz o que ficou de
   fora.
 
@@ -111,12 +113,12 @@ setor com o painel gerencial da mesma rodada e avisa se não baterem.
 
 ## Atualizar os dados
 
-**Automático (agendador).** O ícone **Abrir JudHub** liga também a atualização automática, que segue sozinha sem
+**Automático (agendador).** O ícone **Abrir FarolJud** liga também a atualização automática, que segue sozinha sem
 navegador. Ela confere cada fonte de dados no intervalo configurado (a planilha da Judicialização a cada 30 minutos). Quando
 uma fonte mudou, copia a versão nova para `C:\JudHub\dados`, converte com as mesmas regras da consolidação e roda o motor.
 Sem mudança, nada roda. As fontes só são lidas: nada é gravado nelas.
 
-**Na hora.** Menu **Atualizar os dados**, botão **Atualizar agora**: roda o motor com as bases que já estão no JudHub
+**Na hora.** Menu **Atualizar os dados**, botão **Atualizar agora**: roda o motor com as bases que já estão no FarolJud
 (3 a 5 minutos). Para buscar antes uma fonte, use **Conferir agora** em **Fontes de dados**.
 
 - Só roda uma coisa de cada vez: conferência das fontes ou rodada do motor. Enquanto roda, as telas mostram a rodada anterior;
@@ -139,10 +141,10 @@ Menu **Fontes de dados**: de onde vem cada base e de quanto em quanto tempo é c
   ela é refeita na próxima passada e o motor espera.
 - Uma fonte só deixa de "aguardar a rodada do motor" quando uma rodada termina bem. Se a rodada falhar, o agendador tenta
   de novo depois de 1 hora (ou use **Atualizar agora**).
-- Base que sai de uma pasta de bases prontas também sai do JudHub (fica guardada 7 dias em `C:\JudHub\dados\fontes\removidos`),
+- Base que sai de uma pasta de bases prontas também sai do FarolJud (fica guardada 7 dias em `C:\JudHub\dados\fontes\removidos`),
   mas só se continuar sumida por 5 minutos; a última base de cada tabela nunca sai, e se sumir muita coisa de uma vez a
   conferência dá erro e nada muda (pasta do OneDrive sincronizando pela metade, por exemplo).
-- Se faltar algum sistema nas bases do JudHub (ProJuris, PBL, planilha, deliberação), a tela de fontes avisa: o motor
+- Se faltar algum sistema nas bases do FarolJud (ProJuris, PBL, planilha, deliberação), a tela de fontes avisa: o motor
   continua com as bases da consolidação e não roda sozinho até completar.
 - Rodadas antigas do motor (cerca de 200 MB cada) saem sozinhas: ficam as 6 mais recentes e a última de cada dia dos
   últimos 14 dias. Os detalhes de falha do motor (pasta dados\motor\erros, que podem ter texto das bases) saem depois de
@@ -156,7 +158,7 @@ Entradas, buscas, fichas, exportações e rodadas ficam registradas e não podem
 
 - "Ainda não há painel": rode **Atualizar os dados**.
 - A atualização deu erro: o detalhe fica em `C:\JudHub\dados\motor\execucoes\` (arquivo com a data e hora).
-- A página não abre: use de novo o ícone **Abrir JudHub**.
+- A página não abre: use de novo o ícone **Abrir FarolJud**.
 - Esqueceu a senha: fale com o Administrador, que redefine em **Usuários**.
 
-Uso interno · Átila Rodrigues Santiago · versão 0.6
+FarolJud · Uso interno · Átila Rodrigues Santiago · versão 0.6

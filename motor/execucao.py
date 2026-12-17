@@ -38,7 +38,7 @@ def pasta_prontas():
     area = Path(settings.AREA_FONTES) / "prontas"
     if (area / "publicando.json").exists():
         # o agendador está copiando bases para a área (ou parou no meio e vai conferir de novo): conjunto incompleto
-        raise CommandError("As bases do JudHub estão sendo atualizadas pelo agendador (ou a última atualização parou no "
+        raise CommandError("As bases do FarolJud estão sendo atualizadas pelo agendador (ou a última atualização parou no "
                            "meio e será refeita em até 1 minuto). A rodada fica para quando terminar.")
     p = area if (area / "pronta.json").is_file() else prontas_da_consolidacao()
     if not p.is_dir():
@@ -221,16 +221,16 @@ def comparar(a, b, caminho="", difs=None, limite=30):
             if k not in a:
                 anota(f"chave {k!r} só no original")
             elif k not in b:
-                anota(f"chave {k!r} só no JudHub")
+                anota(f"chave {k!r} só no FarolJud")
             else:
                 comparar(a[k], b[k], f"{caminho}/{k}", difs, limite)
     elif isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):
-            anota(f"tamanho diferente (JudHub {len(a)}, original {len(b)})")
+            anota(f"tamanho diferente (FarolJud {len(a)}, original {len(b)})")
         for i, (x, y) in enumerate(zip(a, b)):
             comparar(x, y, f"{caminho}/{i}", difs, limite)
     elif isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
         pass  # NaN nos dois lados é igual
     elif type(a) is not type(b) or a != b:
-        anota(f"JudHub {str(a)[:80]!r} x original {str(b)[:80]!r}")
+        anota(f"FarolJud {str(a)[:80]!r} x original {str(b)[:80]!r}")
     return difs

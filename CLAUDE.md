@@ -1,7 +1,11 @@
-# JudHub: regras para quem mexe neste repositório
+# FarolJud: regras para quem mexe neste repositório
+
+- Nome do produto: **FarolJud** (era JudHub, nome já usado por outro sistema). Só o que o usuário vê usa FarolJud; os nomes
+  técnicos continuam `judhub` / `JudHub` de propósito, para não quebrar nada: pasta `C:\JudHub`, repositório, módulo
+  `judhub`, banco e usuário `judhub`, variáveis `JUDHUB_*`, travas `Local\JudHub_*`, caminhos e nomes de arquivo.
 
 - Aplicação web da Judicialização (Django 6.1, PostgreSQL; motor gerencial em Python com Parquet/DuckDB). Plano: documento "Plano da aplicação web do motor gerencial da Judicialização".
-- Escrever em português, sem siglas sem explicação nos textos que o usuário vê. Rodapé de toda página e relatório: "Uso interno · Átila Rodrigues Santiago · versão".
+- Escrever em português, sem siglas sem explicação nos textos que o usuário vê. Rodapé de toda página e relatório: "FarolJud · Uso interno · Átila Rodrigues Santiago · versão" (o painel gerencial, cópia do modelo original, mantém o rodapé dele).
 - REGRA DE SEGREDOS (docs/SEGREDOS.md), sem exceção: NUNCA enviar ao GitHub senhas, chaves, tokens, `.env`, banco, dados (bases, CSV, Excel, Parquet, pickles), relatórios exportados, registros. O `.env` fica em `C:\JudHub\dados\.env`, fora da pasta do código (a aplicação não sobe com `.env` dentro dela). O `.gitignore` é uma lista do que PODE entrar; o resto é ignorado. Ganchos `pre-commit`, `commit-msg` e `pre-push` (ligar com `python scripts/ligar_ganchos.py`; a aplicação e os testes não sobem sem eles) e a verificação do GitHub rodam `scripts/verificar_envio.py`. PROIBIDO: `--no-verify`, `git add -f`, desligar ganchos, liberar linha por comentário. Alarme falso se resolve mudando o código; mudar a regra só por PR com auditoria. Segredo que vazou: trocar na hora. Texto de PR: escrever título e texto num arquivo FORA da pasta do código, rodar `python scripts/verificar_envio.py --mensagem ARQUIVO` e só então `gh pr create/edit --body-file ARQUIVO` (também evita os comandos bloqueados para o Claude). Nunca colar no PR saída de erro com dados, números de processo ou valores da configuração.
 - Toda mudança: ramo próprio -> PR -> verificação do GitHub verde -> rotina de auditoria independente (modelo do PR) -> merge pelo dono (ou pelo Claude, que o dono autorizou a fazer o merge quando a auditoria passa). Nunca merge com a verificação vermelha. Nada direto no `main`.
 - Testes com as BASES REAIS, rodados na máquina (teste de ouro do motor). Não criar dados de processos falsos. Testes que vão ao GitHub não leem dados.

@@ -44,7 +44,7 @@ class FonteForm(forms.ModelForm):
     def clean_caminho(self):
         c = self.cleaned_data["caminho"].strip().strip('"')
         if not fontes.caminho_permitido(c):
-            raise forms.ValidationError("A fonte não pode ficar dentro da pasta de dados do JudHub (é onde ele grava).")
+            raise forms.ValidationError("A fonte não pode ficar dentro da pasta de dados do FarolJud (é onde ele grava).")
         return c
 
 
