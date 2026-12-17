@@ -60,6 +60,11 @@ class FalhaApi(Exception):
     pass
 
 
+class DadosInconsistentes(FalhaApi):
+    """A resposta de um serviço não faz sentido (sem ID, fora de ordem, tabela vazia): esse serviço para e os outros
+    seguem (falha de rede ou de sessão para tudo)."""
+
+
 def chave(servico):
     """Nome da coluna-chave no XML/CSV: ID_PROCESSO_GARANTIA -> id-processo-garantia."""
     return SERVICOS[servico][2].lower().replace("_", "-")
@@ -118,6 +123,30 @@ def extracao_rodando():
         if "extrair_projuris" in " ".join(cmd or []):
             return f"extração do ProJuris em andamento (processo {p.pid})"
     return None
+
+
+MARGEM = 10  # releitura abaixo do maior ID guardado (pega ID antigo gravado tarde; o resto fica para a releitura diária)
+
+
+def arq_cursor():
+    return pasta() / "cursor.json"
+
+
+def _cursores():
+    """Por serviço: a posição (na ordem crescente da tabela do ProJuris) do maior ID guardado e quando foi lida."""
+    try:
+        return json.loads(arq_cursor().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _gravar_cursor(servico, pos, quando):
+    cur = _cursores()
+    cur[servico] = {"pos": int(pos), "quando": quando}
+    pasta().mkdir(parents=True, exist_ok=True)
+    tmp = arq_cursor().with_name("cursor.json.parcial")
+    tmp.write_text(json.dumps(cur), encoding="utf-8")
+    os.replace(tmp, arq_cursor())
 
 
 def arq_sessao():
@@ -273,10 +302,13 @@ class Cliente:
             pass  # PJ002 ao fechar sessão já fechada, ou fora do ar: não é erro (a sessão expira no ProJuris)
         self.sessao = None
 
-    def pagina(self, servico, depois_de, start=0):
-        """Uma página (até 50) de registros com ID acima de depois_de, em ordem crescente de ID."""
+    def pagina(self, servico, start=0):
+        """Uma página (até 50) da tabela inteira, em ordem crescente de ID, a partir da posição start.
+        Teste ao vivo (17/12/2026): os serviços financeiros IGNORAM o filtro por ID (como os eventos), mas respeitam a
+        ordem; o <total> é o da tabela inteira e vem dentro de cada registro."""
+        self.ultimo_total = None
         ws, ctx, campo, el = SERVICOS[servico]
-        filtro = '{gA:[{c:{ctx:"%s",o:">",f:"%s",v1:"%s",vc:"%s"}}]}' % (ctx, campo, depois_de, depois_de)
+        filtro = '{gA:[{c:{ctx:"%s",o:">",f:"%s",v1:"0",vc:"0"}}]}' % (ctx, campo)
         corpo = (f"<impl:session>{escape(self.sessao)}</impl:session>"
                  f"<impl:LazyListaRequest><{el}><dir>ASC</dir><sort>{campo}</sort><filtro>{escape(filtro)}</filtro>"
                  f"<paginate>true</paginate><start>{start}</start><limit>{POR_PAGINA}</limit></{el}></impl:LazyListaRequest>")
@@ -285,8 +317,9 @@ class Cliente:
             return []
         resp = list(body)[0]
         regs = [e for e in resp if self._local(e.tag).endswith("-response")]  # um registro só vem igual: lista de um
-        total = next((e.text for e in resp if self._local(e.tag) == "total" and e.text), None)  # o do topo, não o de um registro
-        self.ultimo_total = int(total) if total and total.strip().isdigit() else None
+        total = next((e.text for e in resp.iter() if self._local(e.tag) == "total" and e.text and e.text.strip().isdigit()),
+                     None)  # total da tabela (repetido em cada registro)
+        self.ultimo_total = int(total) if total else None
         return [{self._local(c.tag): (c.text or "").strip() for c in r if len(c) == 0 and self._local(c.tag) not in META}
                 for r in regs]
 
@@ -367,6 +400,8 @@ def importar_extracao(servico):
                     "motivo": f"o CSV tem {lidas} linhas e o ProJuris informou {total}: não importei"}
         base = upsert(servico, carregar(servico), df, prevalece="base")  # o que já veio pela API (mais novo) fica
         _gravar(servico, base)
+        # a extração completa é a tabela inteira em ordem crescente: o maior ID dela está na posição lidas-1
+        _gravar_cursor(servico, max(0, lidas - 1), "")
     finally:
         _soltar_trava()
     return {"servico": servico, "importado": True, "linhas_csv": lidas, "registros": len(base),
@@ -376,9 +411,13 @@ def importar_extracao(servico):
 def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curto=False):
     """Busca no ProJuris o que é novo (ID acima do maior guardado) e junta à base. Recusa se a extração da outra frente
     estiver rodando (confere antes de entrar e antes de cada página). Devolve o resumo por serviço.
+    Os serviços ignoram o filtro por ID: a busca anda em ordem crescente a partir da posição do maior ID guardado,
+    emendando as páginas (cada uma começa pelo último registro da anterior) e grava o trecho contínuo que leu.
     Limite desta fase: só registros NOVOS; mudança em registro antigo (liberada, pago, estornado) e exclusão não chegam
-    por aqui. Por isso o motor ainda não usa esta base.
-    prazo_s: tempo máximo (confere antes de cada página; o que já chegou é gravado e o resto fica para a próxima vez).
+    por aqui (a diferença com o total da tabela aparece em diferenca_total). PENDENTE: releitura completa diária
+    (de madrugada), gravando por chave, para trazer as mudanças. Por isso o motor ainda não usa esta base.
+    prazo_s: tempo máximo, dividido entre os serviços (confere antes de cada página); o trecho emendado é gravado e a
+    próxima vez continua dali.
     curto: sem as esperas longas do guia (503 de 20 min etc.): desiste e tenta na próxima vez."""
     servicos = list(servicos or SERVICOS)
     fim = time.monotonic() + prazo_s if prazo_s else None
@@ -399,48 +438,82 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
         cli.antes_de_repetir = livre
         livre()
         cli.entrar()
-        for s in servicos:
+        cursores = _cursores()
+        servicos = sorted(servicos, key=lambda x: cursores.get(x, {}).get("quando", ""))  # rodízio: o mais atrasado antes
+        for i_s, s in enumerate(servicos):
             if fim is not None and time.monotonic() > fim:
                 resumo[s] = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0,
-                             "maior_id": None, "completo": False}  # sem tempo: fica para a próxima vez
+                             "maior_id": None, "completo": False, "diferenca_total": None}  # sem tempo: na próxima vez
                 continue
-            base = carregar(s)
-            antes, ultimo, novos, paginas = len(base), maior_id(s, base), [], 0
-            k = chave(s)
-            esperado = None
-            no_prazo = True
-            while paginas < max_paginas:
-                if fim is not None and time.monotonic() > fim:
-                    no_prazo = False  # acabou o tempo: grava o que veio; o resto na próxima vez
-                    break
-                livre()
-                _renovar_trava()
-                regs = cli.pagina(s, ultimo, start=0)  # sempre do começo, depois do último ID recebido
-                paginas += 1
-                if not regs:
-                    break
-                ids = [int(r[k]) for r in regs if str(r.get(k, "")).isdigit()]
-                if len(ids) != len(regs) or min(ids) <= ultimo:
-                    raise FalhaApi(f"{s}: o ProJuris devolveu registros fora do filtro de ID (o filtro não foi "
-                                   "aplicado); parei para não baixar a tabela inteira")
-                if any(b <= a for a, b in zip(ids, ids[1:])):
-                    raise FalhaApi(f"{s}: o ProJuris não devolveu os registros em ordem crescente de ID; parei para "
-                                   "não pular registros")
-                if esperado is None:
-                    esperado = cli.ultimo_total  # quantos registros acima do maior ID guardado, segundo o ProJuris
-                novos += regs
-                ultimo = max(ids)
-                if len(regs) < POR_PAGINA:
-                    break
-            terminou = no_prazo and (paginas < max_paginas or not novos)
-            if terminou and esperado is not None and len(novos) < esperado:
-                raise FalhaApi(f"{s}: o ProJuris informou {esperado} registros novos e chegaram {len(novos)}; não "
-                               "gravei (conferir antes de seguir)")
-            if novos:
-                base = upsert(s, base, novos)
-                _gravar(s, base)
-            resumo[s] = {"antes": antes, "recebidos": len(novos), "esperados": esperado, "depois": len(base),
-                         "paginas": paginas, "maior_id": maior_id(s, base), "completo": terminou}
+            try:
+                base = carregar(s)
+                antes, ultimo, k = len(base), maior_id(s, base), chave(s)
+                na_base = set(base[k].astype("int64")) if antes else set()
+                # o tempo que resta é dividido entre os serviços que faltam (um atrasado não come o tempo de todos)
+                fim_s = None if fim is None else time.monotonic() + max(0.0, fim - time.monotonic()) / (len(servicos) - i_s)
+                # começa pouco antes da posição do maior ID guardado (guardada da última vez; sem ela, estimada pela base)
+                pos = cursores.get(s, {}).get("pos")
+                start = max(0, (pos if pos is not None else antes - 1) - MARGEM)
+                novos, esperado, alcancou, anterior, paginas, recuos = {}, None, False, None, 0, 0
+                pos_ultimo = pos_recuo = None  # posição do maior ID guardado/recebido, para a próxima vez
+                while paginas < max_paginas:
+                    if fim_s is not None and time.monotonic() > fim_s:
+                        break  # sem tempo: o que já emendou fica gravado; o resto na próxima vez
+                    livre()
+                    _renovar_trava()
+                    regs = cli.pagina(s, start=start)
+                    paginas += 1
+                    if cli.ultimo_total is not None:
+                        esperado = cli.ultimo_total
+                    ids = [int(r[k]) for r in regs if str(r.get(k, "")).isdigit()]
+                    if len(ids) != len(regs):
+                        raise DadosInconsistentes(f"{s}: registro sem ID; parei")
+                    if any(b <= a for a, b in zip(ids, ids[1:])):
+                        raise DadosInconsistentes(f"{s}: o ProJuris não devolveu os registros em ordem crescente de ID; parei para "
+                                       "não pular registros")
+                    if anterior is None:
+                        # 1ª página: tem de começar no maior ID guardado ou antes dele; senão (apagados lá), recua em passos
+                        # que dobram (50, 100, 200...): acha a posição em poucas páginas mesmo com muitos apagados
+                        if start > 0 and (not ids or ids[0] > ultimo):
+                            recuos += 1
+                            if recuos > 25:
+                                raise DadosInconsistentes(f"{s}: não achei a posição do maior ID guardado; parei")
+                            start = max(0, start - POR_PAGINA * 2 ** (recuos - 1))
+                            pos_recuo = start + MARGEM  # se o tempo acabar aqui, a próxima vez recomeça deste ponto
+                            continue
+                        if not ids and antes:
+                            raise DadosInconsistentes(f"{s}: o ProJuris devolveu a tabela vazia e a base tem {antes} registros; parei")
+                    elif not ids or ids[0] != anterior:
+                        # a página seguinte tem de começar pelo último da anterior (sobreposição de 1): se não, a tabela
+                        # mudou no meio (inclusão ou exclusão abaixo) e poderia pular registro; o que já emendou é contínuo
+                        break
+                    for j, (r_, i) in enumerate(zip(regs, ids)):
+                        if i > ultimo or i not in na_base:  # inclui o ID antigo que ainda não estava aqui (gravação tardia)
+                            novos[i] = r_
+                        pos_ultimo = start + j  # posição do último lido (a próxima vez começa pouco antes dele)
+                    if len(regs) < POR_PAGINA:
+                        alcancou = True  # fim da tabela
+                        break
+                    anterior, start = ids[-1], start + POR_PAGINA - 1
+                if novos:  # tudo emendado: contínuo desde o maior ID guardado, sem buraco (mesmo sem chegar ao fim)
+                    base = upsert(s, base, list(novos.values()))
+                    _gravar(s, base)
+                if pos_ultimo is not None or pos_recuo is not None:
+                    _gravar_cursor(s, pos_ultimo if pos_ultimo is not None else pos_recuo,
+                                   dt.datetime.now().isoformat(timespec="seconds"))
+                depois = len(base)
+                resumo[s] = {"antes": antes, "recebidos": len(novos), "esperados": esperado, "depois": depois,
+                             "paginas": paginas, "maior_id": maior_id(s, base), "completo": alcancou,
+                             # base x total da tabela no ProJuris: a mais = registro apagado lá; faltando = conferir
+                             "diferenca_total": (depois - esperado) if alcancou and esperado is not None else None}
+            except DadosInconsistentes as e:
+                # este serviço para (nada dele é gravado nesta vez); os outros seguem. Marca a vez dele no rodízio para
+                # não ficar sempre em primeiro bloqueando os demais.
+                resumo[s] = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0,
+                             "maior_id": None, "completo": False, "diferenca_total": None, "erro": str(e)[:300]}
+                pos = cursores.get(s, {}).get("pos")
+                _gravar_cursor(s, pos if pos is not None else max(0, len(carregar(s)) - 1),
+                               dt.datetime.now().isoformat(timespec="seconds"))
     finally:
         try:
             cli.sair()
@@ -498,12 +571,21 @@ def atualizar_antes_do_motor(cliente=None, max_paginas=PAGINAS_POR_VEZ, prazo_s=
     try:
         r = incremental(cliente=cliente, max_paginas=max_paginas, prazo_s=prazo_s, curto=True)
         recebidos = sum(v["recebidos"] for v in r.values())
-        if not all(v["completo"] for v in r.values()):
+        erros = {s: v["erro"] for s, v in r.items() if v.get("erro")}
+        if erros:
+            resultado = "erro"  # o que os outros serviços trouxeram já está gravado
+        elif not all(v["completo"] for v in r.values()):
             resultado = "incompleto"  # acabou o tempo: o resto vem na próxima vez
         else:
             resultado = "atualizada" if recebidos else "sem_mudanca"
-        detalhe = {"recebidos": recebidos, "servicos": {s: {k: v[k] for k in ("recebidos", "depois", "completo")}
+        detalhe = {"recebidos": recebidos, "servicos": {s: {k: v.get(k) for k in ("recebidos", "depois", "completo",
+                                                                                 "diferenca_total", "erro")}
                                                        for s, v in r.items()}}
+        if erros:
+            detalhe["erro"] = "; ".join(erros.values())[:300]
+        dif = {s: v["diferenca_total"] for s, v in r.items() if v.get("diferenca_total")}
+        if dif:
+            detalhe["diferenca_total"] = dif  # aviso na tela: a base não bate com o total do ProJuris
     except ApiIndisponivel as e:
         sem_config = "PROJURIS_" in str(e) or "https" in str(e)
         resultado, detalhe = ("sem_config" if sem_config else "ocupado"), {"motivo": str(e)[:300]}

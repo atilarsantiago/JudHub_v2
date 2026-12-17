@@ -23,7 +23,8 @@ def _resp(corpo):
 
 
 class _Servidor:
-    """ProJuris falso: guarda os pedidos e responde páginas da tabela 'garantia' a partir do filtro de ID."""
+    """ProJuris falso como o de verdade (teste ao vivo de 17/12/2026): IGNORA o filtro por ID, respeita a ordem
+    (ASC/DESC) e informa o total da tabela inteira dentro de cada registro."""
 
     def __init__(self, ids, falhas=()):
         self.ids, self.pedidos, self.falhas = sorted(ids), [], list(falhas)
@@ -38,22 +39,28 @@ class _Servidor:
         if "EncerrarSessao" in corpo:
             return io.BytesIO(_resp('<soapenv:Fault><faultstring>PJ002 sessão inválida</faultstring></soapenv:Fault>'))
         import re
-        v1 = int(re.search(r"v1:\"(\d+)\"", corpo).group(1))
         start = int(re.search(r"<start>(\d+)</start>", corpo).group(1))
-        acima = [i for i in self.ids if i > v1]
-        sel = self.ordena(acima)[start:start + api.POR_PAGINA]
+        desc = "<dir>DESC</dir>" in corpo
+        self.antes_da_pagina(start)
+        todos = self.ordena(sorted(self.ids, reverse=desc))
+        sel = todos[start:start + api.POR_PAGINA]
         if not sel:
             return io.BytesIO(_resp("<soapenv:Fault><faultstring>Consulta não retornou registros.</faultstring>"
                                     "</soapenv:Fault>"))
-        regs = "".join(f"<garantia-response><id-processo-garantia>{i}</id-processo-garantia><valor>{i * 10}</valor>"
-                       f"</garantia-response>" for i in sel)
-        return io.BytesIO(_resp(f"<ns:LazyListaResponse>{regs}<total>{self.total(acima)}</total></ns:LazyListaResponse>"))
+        el = re.search(r"<impl:LazyListaRequest><([a-z-]+)>", corpo).group(1)
+        k = re.search(r"<sort>(\w+)</sort>", corpo).group(1).lower().replace("_", "-")
+        regs = "".join(f"<{el}-response><{k}>{i}</{k}><valor>{i * 10}</valor>"
+                       f"<total>{self.total()}</total></{el}-response>" for i in sel)
+        return io.BytesIO(_resp(f"<ns:LazyListaResponse>{regs}</ns:LazyListaResponse>"))
 
     def ordena(self, ids):
         return ids
 
-    def total(self, acima):
-        return len(acima)
+    def total(self):
+        return len(self.ids)
+
+    def antes_da_pagina(self, start):
+        pass
 
 
 class ProjurisApiTest(SimpleTestCase):
@@ -187,20 +194,78 @@ class ProjurisApiTest(SimpleTestCase):
             self.assertIn("rodando", api.importar_extracao("garantia")["motivo"])
         self.assertTrue(api.importar_extracao("garantia")["importado"])
 
-    def test_para_se_o_servico_ignorar_o_filtro_de_id(self):
-        self._csv("garantia", [1, 2])
+    def test_mudanca_na_tabela_durante_a_busca_nao_deixa_buraco(self):
+        self._csv("garantia", range(1, 11))
         api.importar_extracao("garantia")
 
-        class Ignora(_Servidor):
+        class Muda(_Servidor):
+            def __init__(self, ids, acao, quando=49):
+                super().__init__(ids)
+                self.acao, self.quando = acao, quando
+
+            def antes_da_pagina(self, start):
+                if start == self.quando:
+                    self.acao(self.ids)
+        # exclusão abaixo da posição (empurra a tabela para cima): para na emenda, grava só o trecho contínuo
+        srv = Muda(list(range(1, 131)), lambda ids: ids.remove(30))
+        r = api.incremental(["garantia"], cliente=self._cli(srv))["garantia"]
+        self.assertEqual((r["recebidos"], r["maior_id"], r["completo"]), (40, 50, False))
+        # inclusão abaixo (ID antigo gravado tarde): idem, e na vez seguinte o antigo entra
+        api.arq_base("garantia").unlink()
+        self._csv("garantia", range(1, 11))
+        api.importar_extracao("garantia")
+        srv = Muda([i for i in range(1, 131) if i != 5], lambda ids: ids.append(5))
+        r = api.incremental(["garantia"], cliente=self._cli(srv))["garantia"]
+        self.assertFalse(r["completo"])
+        r = api.incremental(["garantia"], cliente=self._cli(_Servidor(list(range(1, 131)))))["garantia"]
+        self.assertEqual((r["depois"], r["completo"], r["diferenca_total"]), (130, True, 0))
+        # inclusão no topo durante a busca: entra já nesta vez, sem repetir
+        srv = Muda(list(range(1, 131)), lambda ids: ids.extend([500, 501]), quando=119)  # chegam durante a busca
+        r = api.incremental(["garantia"], cliente=self._cli(srv))["garantia"]
+        self.assertEqual((r["recebidos"], r["depois"], r["completo"]), (2, 132, True))
+        self.assertFalse(api.carregar("garantia")["id-processo-garantia"].duplicated().any())
+        # um registro apagado no ProJuris: a base fica com 1 a mais, e isso aparece
+        r = api.incremental(["garantia"], cliente=self._cli(_Servidor([i for i in range(1, 131) if i != 7] + [500, 501])))
+        self.assertEqual(r["garantia"]["diferenca_total"], 1)
+
+    def test_pagina_vazia_no_meio_nao_vira_fim(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+
+        class Some(_Servidor):
             def __call__(self, req, timeout=None, context=None):
-                corpo = req.data.decode("utf-8")
-                if "LazyLista" in corpo:
-                    req.data = corpo.replace('v1:"2"', 'v1:"0"').encode("utf-8")
+                if "<start>49</start>" in req.data.decode("utf-8"):
+                    return io.BytesIO(_resp("<soapenv:Fault><faultstring>Consulta não retornou registros.</faultstring>"
+                                            "</soapenv:Fault>"))
                 return super().__call__(req, timeout, context)
-        with self.assertRaises(api.FalhaApi) as e:
-            api.incremental(["garantia"], cliente=self._cli(Ignora([1, 2, 3])))
-        self.assertIn("fora do filtro", str(e.exception))
-        self.assertEqual(len(api.carregar("garantia")), 2)  # nada gravado
+        r = api.incremental(["garantia"], cliente=self._cli(Some(list(range(1, 200)))))["garantia"]
+        self.assertEqual((r["maior_id"], r["completo"], r["diferenca_total"]), (50, False, None))
+
+    def test_acha_a_posicao_quando_muitos_foram_apagados_e_tabela_vazia(self):
+        self._csv("garantia", range(1, 201))
+        api.importar_extracao("garantia")
+        r = api.incremental(["garantia"], cliente=self._cli(_Servidor(list(range(150, 261)))))["garantia"]
+        self.assertEqual((r["recebidos"], r["maior_id"], r["completo"], r["diferenca_total"]), (60, 260, True, 149))
+        # tabela vazia com a base cheia: erro de verdade, não "nada novo"
+        r = api.incremental(["garantia"], cliente=self._cli(_Servidor([])))["garantia"]
+        self.assertIn("tabela vazia", r["erro"])
+
+    def test_posicao_guardada_e_total_nao_vaza(self):
+        self._csv("garantia", range(1, 101))
+        api.importar_extracao("garantia")
+        srv = _Servidor(list(range(1, 111)))
+        api.incremental(["garantia"], cliente=self._cli(srv))
+        self.assertEqual(api._cursores()["garantia"]["pos"], 109)  # posição do ID 110
+        srv = _Servidor(list(range(1, 121)))
+        r = api.incremental(["garantia"], cliente=self._cli(srv))["garantia"]
+        self.assertEqual((r["recebidos"], r["paginas"]), (10, 1))  # começa perto da posição: uma página só
+        self.assertIn("<start>99</start>", srv.pedidos[1])
+        # página vazia: o total de uma página anterior (de outro serviço) não vaza
+        cli = self._cli(_Servidor([]))
+        cli.entrar()
+        cli.ultimo_total = 999
+        self.assertEqual(cli.pagina("quitacao"), [])
+        self.assertIsNone(cli.ultimo_total)
 
     def test_trava_unica_e_trava_velha_descartada(self):
         self._csv("garantia", [1])
@@ -230,31 +295,23 @@ class ProjurisApiTest(SimpleTestCase):
         with self.assertRaises(api.ApiIndisponivel):
             api.Cliente("http://sem-tls.invalido", USU, SEN)
 
-    def test_limite_de_paginas_marca_incompleto(self):
+    def test_limite_de_paginas_grava_o_trecho_e_continua_depois(self):
         self._csv("garantia", [1])
         api.importar_extracao("garantia")
         r = api.incremental(["garantia"], cliente=self._cli(_Servidor(list(range(1, 200)))), max_paginas=2)["garantia"]
-        self.assertEqual((r["recebidos"], r["completo"]), (100, False))
+        self.assertEqual((r["recebidos"], r["completo"], r["maior_id"]), (98, False, 99))
         r = api.incremental(["garantia"], cliente=self._cli(_Servidor(list(range(1, 200)))))["garantia"]
-        self.assertEqual((r["depois"], r["completo"]), (199, True))
+        self.assertEqual((r["depois"], r["completo"], r["diferenca_total"]), (199, True, 0))
 
-    def test_para_se_vier_fora_de_ordem_ou_faltando(self):
+    def test_para_se_vier_fora_de_ordem(self):
         self._csv("garantia", [1])
         api.importar_extracao("garantia")
 
         class Desc(_Servidor):
             def ordena(self, ids):
                 return sorted(ids, reverse=True)
-        with self.assertRaises(api.FalhaApi) as e:
-            api.incremental(["garantia"], cliente=self._cli(Desc(list(range(1, 80)))))
-        self.assertIn("ordem crescente", str(e.exception))
-
-        class Falta(_Servidor):
-            def total(self, acima):
-                return len(acima) + 5
-        with self.assertRaises(api.FalhaApi) as e:
-            api.incremental(["garantia"], cliente=self._cli(Falta(list(range(1, 80)))))
-        self.assertIn("informou", str(e.exception))
+        r = api.incremental(["garantia"], cliente=self._cli(Desc(list(range(1, 80)))))["garantia"]
+        self.assertIn("ordem crescente", r["erro"])
         self.assertEqual(len(api.carregar("garantia")), 1)  # nada gravado
 
     def test_fora_do_ar_confere_a_extracao_antes_de_tentar_de_novo_e_login_nao_espera(self):
@@ -392,16 +449,18 @@ class ProjurisNoAtualizarTest(TestCase):
         self.assertEqual(c.resultado, "erro")
         self.assertEqual(dormiu, [])  # nada de 20 minutos de espera antes da rodada
         self.assertFalse(api.arq_sessao().exists())
-        # prazo: grava o que chegou e marca incompleto
+        # prazo: grava o trecho contínuo que leu, marca incompleto e a próxima vez continua dali
         srv = _Servidor(list(range(1, 300)))
         cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
         relogio = iter(range(0, 10000, 50))
+        antes = len(api.carregar("garantia"))
         with mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)), \
                 mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
             r = api.incremental(cliente=cli, prazo_s=120)["garantia"]
         self.assertFalse(r["completo"])
-        self.assertTrue(0 < r["recebidos"] < 298)
-        self.assertFalse(api.carregar("garantia")["id-processo-garantia"].duplicated().any())
+        df = api.carregar("garantia")
+        self.assertEqual(len(df), antes + r["recebidos"])
+        self.assertEqual(df["id-processo-garantia"].astype(int).max(), len(df))  # contínuo: 1..N, sem buraco
 
     def test_sem_configuracao_aparece_como_tal(self):
         self._bases()
@@ -453,3 +512,67 @@ class ProjurisNoAtualizarTest(TestCase):
         self.assertFalse(api.buscou_ha_pouco())
         Conferencia.objects.filter(pk=c.pk).update(resultado="erro")
         self.assertTrue(api.buscou_ha_pouco())
+
+    def test_tela_mostra_a_diferenca_com_o_total(self):
+        from django.contrib.auth.models import Group, User
+        from django.urls import reverse
+        self._bases()
+        Conferencia.objects.create(fonte_nome=api.NOME_FONTE, resultado="sem_mudanca",
+                                   detalhe={"recebidos": 0, "diferenca_total": {"garantia": 1, "quitacao": -2}})
+        u = User.objects.create_user("t_analista")
+        u.groups.add(Group.objects.get(name="Analista da Judicialização"))
+        self.client.force_login(u)
+        t = self.client.get(reverse("motor:atualizar")).content.decode()
+        self.assertIn("a base não bate com o total do ProJuris", t)
+        self.assertIn("garantia: 1 a mais aqui (apagado lá)", t)
+        self.assertIn("quitacao: faltam 2", t)
+
+    def test_servico_com_dados_estranhos_nao_bloqueia_os_outros_e_recuo_guarda_a_posicao(self):
+        self._bases()
+
+        class SoGarantiaEstranha(_Servidor):
+            def __call__(self, req, timeout=None, context=None):
+                corpo = req.data.decode("utf-8")
+                if "LazyLista" in corpo and "GarantiaWS" in req.full_url and "Liberacao" not in req.full_url:
+                    return io.BytesIO(_resp("<ns:LazyListaResponse><garantia-response><valor>1</valor>"
+                                            "</garantia-response></ns:LazyListaResponse>"))
+                return super().__call__(req, timeout, context)
+        srv = SoGarantiaEstranha([1])
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("garantia", "quitacao")}):
+            c = api.atualizar_antes_do_motor(cliente=cli, prazo_s=None)
+            self.assertEqual(c.resultado, "erro")
+            self.assertIn("sem ID", c.detalhe["erro"])
+            self.assertIn("quitacao", c.detalhe["servicos"])  # a quitação foi buscada mesmo assim
+            self.assertNotIn("quitacao", c.detalhe["erro"])
+            self.assertTrue(c.detalhe["servicos"]["quitacao"]["completo"])
+        # sem tempo para todos: o pulado não vira erro falso
+        relogio = iter(range(0, 100000, 100))
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=_Servidor([1]), dormir=lambda s: None)
+        with mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)), \
+                mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("garantia", "quitacao")}):
+            c = api.atualizar_antes_do_motor(cliente=cli, prazo_s=150)
+        self.assertEqual(c.resultado, "incompleto")
+
+    def test_recuo_interrompido_guarda_a_posicao(self):
+        self._bases()
+        api.arq_base("garantia").unlink()
+        csv = Path(settings.PASTA_DADOS) / "projuris" / "extracao"
+        csv.mkdir(parents=True, exist_ok=True)
+        (csv / "estado_garantia.json").write_text(json.dumps({"fim": True}), encoding="utf-8")
+        (csv / "garantia.csv").write_text("id-processo-garantia;valor\n" + "\n".join(f"{i};1" for i in range(1, 201)),
+                                          encoding="utf-8-sig")
+        import os
+        import time as t
+        os.utime(csv / "garantia.csv", (t.time() + 1, t.time() + 1))
+        api.importar_extracao("garantia")
+        self.assertEqual(api._cursores()["garantia"]["pos"], 199)
+        srv = _Servidor(list(range(150, 261)))  # 149 apagados lá: a posição guardada passou do lugar
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            api.incremental(cliente=cli, max_paginas=1)
+        self.assertLess(api._cursores()["garantia"]["pos"], 199)  # o recuo ficou guardado
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            r = api.incremental(cliente=cli)["garantia"]
+        self.assertEqual((r["maior_id"], r["completo"]), (260, True))

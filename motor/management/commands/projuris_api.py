@@ -46,3 +46,6 @@ class Command(BaseCommand):
             registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome="(ProJuris API)", fonte="ProJuris API",
                       resultado=acao, resumo=r)
         self.stdout.write(json.dumps(r, ensure_ascii=False, indent=1, default=str))
+        erros = [v["erro"] for v in r.values() if isinstance(v, dict) and v.get("erro")]
+        if erros:
+            raise CommandError("; ".join(erros))  # quem roda à mão vê que algum serviço não veio
