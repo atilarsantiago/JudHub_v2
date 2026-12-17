@@ -63,6 +63,27 @@ o['liminares_sem_desfecho'] = J.lim_sem_desfecho.fillna(0).astype(int)
 for a, b in [('desfecho_ultima_liminar', 'h_j_desf'), ('etapa_ultima_liminar', 'h_etapa'), ('pbl_status', 'h_p_status'), ('pbl_com_quem', 'h_p_com'), ('pbl_area', 'h_p_grupo'),
              ('cumprimento_integral_em', 'h_j_integral'), ('cumprimento_parcial_em', 'h_j_parcial'), ('outro_desfecho', 'h_j_outro')]:
     o[a] = J[b].fillna('').astype(str)
+# 17/12 (Atila): prazos da liminar mais recente, como na seção 6 (Prazos e marcos). Recebimento e data fatal vêm da PBL (prazo final = recebimento
+# + prazo em horas, em dias corridos, sem descontar o recesso); cumprimento = 1º evento de cumprimento (integral ou parcial) lançado no ProJuris.
+_dt = lambda s_: pd.to_datetime(s_.astype(object).where(s_.astype(str).str.len() > 0), errors='coerce')
+_rc, _pf, _cp, _dc = _dt(J.h_dint), _dt(J.h_pfim), _dt(J.h_cump1), _dt(J.h_dec1); _fo = _dt(J.h_foto)
+_ph = pd.to_numeric(J.h_p_prazo, errors='coerce')
+o['liminar_recebida_em'] = d10(_rc)
+o['prazo_juiz_horas'] = _ph.map(lambda x: str(int(x)) if x == x and x > 0 else '')
+o['data_fatal'] = d10(_pf.where(_ph > 0))
+o['primeiro_cumprimento_em'] = d10(_cp)
+o['dias_uteis_decisao_ate_cumprimento'] = pd.to_numeric(J.h_d_cump, errors='coerce').map(lambda x: str(int(x)) if x == x else '')
+_vf = _pf.notna() & (_ph > 0); _ant = _vf & _dc.notna() & (_pf < _dc)
+_ab = J.h_j_desf.fillna('').eq('Nenhum registro')
+o['cumprimento_no_prazo'] = np.select(
+    [J.h_lid.isna(), _dc < pd.Timestamp('2026-09-18'), ~_vf, _ant, _cp.notna() & (_cp <= _pf), _cp.notna(), _ab & (_pf < _fo), _ab],
+    ['', 'não medido (decisão antes de 18/09/2026)', 'sem prazo na PBL', 'prazo da PBL anterior à decisão', 'Sim', 'Não (cumprido depois da data fatal)', 'Não (em aberto, data fatal vencida)', 'em aberto, ainda no prazo'],
+    'outro desfecho')
+_atr = pd.Series('', index=J.index, dtype=object)
+_med = _dc >= pd.Timestamp('2026-09-18')
+_m1 = _med & _vf & ~_ant & _cp.notna() & (_cp > _pf); _atr[_m1] = (_cp - _pf)[_m1].dt.days.astype(int).astype(str)
+_m2 = _med & _vf & ~_ant & _cp.isna() & _ab & (_pf < _fo); _atr[_m2] = (_fo - _pf)[_m2].dt.days.astype(int).astype(str)
+o['dias_corridos_apos_data_fatal'] = _atr
 o['o_que_falta'] = J.h_falta.fillna('').astype(str).str.split(' ; ').map(lambda l: ' | '.join(x[2:] if x[1:2] == '|' else x for x in l if x))
 o['planilha_aba'] = J.pla_aba_m.fillna(J.pla_aba).fillna('').astype(str) if 'pla_aba_m' in J else J.pla_aba.fillna('').astype(str)
 o['planilha_setor'] = J.pla_setor.fillna('').astype(str)
