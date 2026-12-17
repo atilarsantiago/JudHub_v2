@@ -24,6 +24,8 @@
   {% else %}<p class="suave">Nenhuma rodada registrada ainda.</p>{% endif %}
   {% if projuris_api and projuris_api.carga_inicial %}
   <h3>ProJuris pela API</h3>
+  {% if projuris_api.pausa %}<p><span class="erro"><b>ProJuris pausado</b> por {{ projuris_api.pausa.por }} em {{ projuris_api.pausa.desde|slice:":10" }} {{ projuris_api.pausa.desde|slice:"11:16" }}: o FarolJud não chama o ProJuris (nem de hora em hora, nem no Atualizar, nem de madrugada). O resto segue, e o motor usa a última base.</span></p>{% endif %}
+  {% if perms.contas.administrar_fontes %}<form method="post" action="{% url 'motor:projuris_api_pausa' %}">{% csrf_token %}<input type="hidden" name="pausar" value="{% if projuris_api.pausa %}0{% else %}1{% endif %}"><button type="submit">{% if projuris_api.pausa %}Retomar ProJuris{% else %}Pausar ProJuris{% endif %}</button> <span class="suave">{% if projuris_api.pausa %}volta a buscar de onde parou{% else %}para entrar no ProJuris com outro login (ele aceita uma sessão por usuário): uma busca em andamento para na página seguinte{% endif %}</span></form>{% endif %}
   {% with u=projuris_api.ultima %}
   <p>{% if u %}Última busca {{ u.quando|date:"d/m/Y H:i" }}:
     {% if u.resultado == "atualizada" %}<b style="color:#2e7d4f">{{ u.detalhe.recebidos }} registro{{ u.detalhe.recebidos|pluralize }} novo{{ u.detalhe.recebidos|pluralize }}</b>
