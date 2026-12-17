@@ -782,6 +782,22 @@ if _MF:
                   'dup': {'n': int(len(_DA)), 'v': float(_DA.ab.sum()), 'nb': int(_DA.ban.sum()), 'vb': float(_DA.ab[_DA.ban].sum()),
                           'ncob': int((_DA.cob >= .99 * _DA.ab).sum()), 'vcob': float(_DA.cob.sum()), 'nsem': int((_DA.ban & (_DA.vd == 0)).sum()), 'vsem': float(_DA.ab[_DA.ban & (_DA.vd == 0)].sum())}}
     meta['bases']['projuris/movimentacao_financeira'] = data_de(_MF)
+    # 17/12 (Atila: "de hoje em diante considerar esses números em todas as análises"): "ainda fora da empresa" pela movimentação judicial =
+    # bloqueado (sem excesso) + depósito sem bloqueio antes - desbloqueado - resgatado - despesamento. Despesamento do mês = ligado a processo
+    # (liberações, regra da área: g 'p', sem condenação) + o que a baixa contábil mensal do depósito judicial cível passa disso (regra 15/12:
+    # título BX DEP, conta 131719130x, detalhes começa com BAIXA, sem RECEITA, de ago/26 em diante, pelo mês de referência do texto, sem repetir
+    # o mesmo bloco). A baixa contábil ainda está a confirmar com a área.
+    _BX = c.execute(f"""SELECT DISTINCT upper(detalhes) det, conta_razao, valor_bloqueio v FROM '{_MF}' WHERE tipo_requisicao ILIKE '%MOVIMENTA%FINANC%'
+        AND coalesce(status, '') NOT IN ('REPROVADA', 'CANCELADA') AND upper(trim(titulo)) LIKE 'BX DEP%' AND conta_razao LIKE '131719130%'
+        AND CAST(data_efetiva AS DATE) >= DATE '2026-08-01' AND upper(ltrim(detalhes)) LIKE 'BAIXA%' AND upper(detalhes) NOT LIKE '%RECEITA%'""").df()
+    _BX['ref'] = _BX.det.str.extract(r"(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)['. ]?(\d\d)")[0].map({k: i + 1 for i, k in enumerate(['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'])})
+    _BX['ano'] = 2000 + pd.to_numeric(_BX.det.str.extract(r"(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)['. ]?(\d\d)")[0], errors='coerce')
+    _BX = _BX.dropna(subset=['ref', 'ano']); _BX = _BX[(_BX.ano > 2026) | ((_BX.ano == 2026) & (_BX.ref >= 8))]
+    _bxm = _BX.assign(m=_BX.ano.astype(int).astype(str) + '-' + _BX.ref.astype(int).astype(str).str.zfill(2)).groupby('m').v.sum()
+    _pg = _LQ0[(_LQ0.g == 'p') & (_LQ0.cond == 0)].assign(nt=lambda x: x.nat.where(x.nat.isin(['Cível', 'Trabalhista', 'Tributária']), 'Outras')).groupby(['m', 'nt']).vr.sum()
+    TOT['mov']['desp'] = [[mi(m + '-01'), nt, float(v)] for (m, nt), v in _pg.items() if v > 0]
+    TOT['mov']['bx'] = [[mi(m + '-01'), float(v), float(max(0.0, v - _pg.get((m, 'Cível'), 0.0)))] for m, v in _bxm.items()]   # [mês, baixa do mês, a mais que o ligado a processo]
+    print('despesamento pela baixa contábil (Cível, a mais que o ligado a processo):', {m: round(max(0.0, v - _pg.get((m, 'Cível'), 0.0)) / 1e6, 1) for m, v in _bxm.items()})
 _pln = c.execute("SELECT count(*), count(*) FILTER (WHERE aba NOT IN ('ONGOING', 'ONGOING_DIA')) FROM plr").fetchone() if _abas else (0, 0)
 TOT['pla'] = {'linhas': int(_pln[0]), 'proc': int(len(X)) if _abas else 0, 'bk': int(X.bk.sum()) if PLV7 and _abas else int(_pln[1]), 'data': meta['bases'].get('planilha', ''), 'v7': PLV7}
 # ---------- setores segundo a planilha da Judicialização (V7, 15/12) x ProJuris e PBL ----------
