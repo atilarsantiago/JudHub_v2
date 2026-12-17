@@ -84,6 +84,7 @@ def situacao_dos_dados():
     r = painel.resumo(pasta)
     concluida = r.get("concluida_em", "")
     return {"rodada": pasta.name, "datas_bases": painel.datas_bases(r), "gerado": r.get("resumo_do_motor", {}).get("gerado", ""),
+            "tabelas_ia": r.get("tabelas_ia"),
             "concluida": dt.datetime.fromisoformat(concluida) if concluida else None}
 
 
@@ -129,7 +130,16 @@ def atualizar(request):
         "rodando": None if conferindo else trava, "conferindo": conferindo,
         "pedido": atualizacao.ler_pedido() if pedidos else None,  # agendador parado (ou antigo): não seria atendido
         "agendador": ligado, "aviso": aviso, "ultima": _ultima_tentativa(), "projuris_api": _situacao_api(),
+        "pulso": _situacao_pulso(),
         **situacao_dos_dados()})
+
+
+def _situacao_pulso():
+    from . import ia_tabelas
+    try:
+        return ia_tabelas.situacao_pulso()
+    except Exception:  # a tela de atualização não depende disso
+        return None
 
 
 def _situacao_api():

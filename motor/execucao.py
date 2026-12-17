@@ -100,11 +100,13 @@ def criar_tmp(nome):
     return tmp
 
 
-def rodar(script, saida_json, historico, tmp, externo=False, prontas=None):
+def rodar(script, saida_json, historico, tmp, externo=False, prontas=None, dump_processos=None):
     """Roda um gerencial_dados.py; devolve (resumo impresso pelo motor, segundos). Levanta CommandError se falhar.
     Roda SEMPRE pelo invólucro determinista.py (1 núcleo do DuckDB, ordem fixa): o mesmo modo do teste de ouro, no
     dia a dia e no teste. Não há opção para rodar de outro jeito: consistência dos números vem antes da velocidade.
-    externo=True: versão externa (o próprio motor tira casos, número de processo, pasta e textos livres)."""
+    externo=True: versão externa (o próprio motor tira casos, número de processo, pasta e textos livres).
+    dump_processos (só na interna): pasta onde o motor grava a situação por processo (DUMP_PROC = pp.pkl, como o
+    gerencial.py original com --processos) e a tabela de liminares _H (h.pkl), para as tabelas por processo para IA."""
     saida_json = pasta_gravavel(saida_json)
     tmp = pasta_gravavel(tmp)
     saida_json.parent.mkdir(parents=True, exist_ok=True)
@@ -122,6 +124,10 @@ def rodar(script, saida_json, historico, tmp, externo=False, prontas=None):
         "PYTHONIOENCODING": "utf-8",
     })
     amb["PYTHONHASHSEED"] = "0"  # ordem fixa dos conjuntos do Python
+    if dump_processos is not None and not externo:  # definido aqui pelo JudHub (nunca vem do ambiente de quem rodou)
+        Path(dump_processos).mkdir(parents=True, exist_ok=True)
+        amb["DUMP_PROC"] = str(Path(dump_processos) / "pp.pkl")
+        amb["JUDHUB_DUMP_H"] = str(Path(dump_processos) / "h.pkl")
     comando = [sys.executable, "-B", str(DETERMINISTA), str(script), str(saida_json), str(historico)]
     if externo:  # versão externa do motor: sem número de processo, pasta ou dados de caso que identifiquem
         comando.append("--externo")

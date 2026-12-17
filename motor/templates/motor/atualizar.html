@@ -58,6 +58,12 @@
   {% if perms.contas.administrar_fontes %}<form method="post" action="{% url 'motor:projuris_api_no_motor' %}">{% csrf_token %}<input type="hidden" name="ligar" value="{% if m.ligado %}0{% else %}1{% endif %}"><button type="submit">{% if m.ligado %}Voltar às bases prontas{% else %}Usar a base da API no motor{% endif %}</button> <span class="suave">vale a partir da próxima rodada; a cada rodada a conversão é conferida com as prontas e, se não bater, o motor usa as prontas e avisa aqui</span></form>{% endif %}
   {% endwith %}
   {% endif %}
+  {% if pulso %}
+  <h3>Pulso (exportações)</h3>
+  {% if pulso.ok %}<p>Exportação de <b>{{ pulso.data }}</b> ({{ pulso.obrigacoes.arquivo }} e {{ pulso.casos.arquivo }}, gravado em {{ pulso.casos.alterado_em }}). Entra na lista de processos x bases das tabelas para IA do painel interno, na próxima rodada.</p>
+  {% else %}<p class="suave">Sem exportação do Pulso (com o nome padrão) na pasta da fonte: as tabelas para IA do painel interno saem sem o Pulso (com aviso no próprio painel). Para incluir, ponha na pasta os arquivos casos-abertos-completo.csv e base-obrigacoes-AAAA-MM-DD-hhmm.csv exportados do Pulso.</p>{% endif %}
+  {% endif %}
+  {% if tabelas_ia %}<p>Tabelas por processo para IA no painel interno da última rodada: {% if not tabelas_ia.erro %}<b>{{ tabelas_ia.linhas_A }}</b> processos na tabela A e {{ tabelas_ia.linhas_B }} na B{% if tabelas_ia.pulso %} (Pulso de {{ tabelas_ia.pulso }}){% else %} (sem o Pulso){% endif %}.{% else %}<b>não saíram</b>{% if tabelas_ia.erro %} ({{ tabelas_ia.erro }}){% endif %}; o painel saiu sem a seção "Consultar processos".{% endif %}</p>{% endif %}
   <h3>Dados em uso nas telas</h3>
   {% if rodada %}
     <p>Rodada concluída em {{ concluida|date:"d/m/Y H:i"|default:gerado }}. Data das bases: {% for nome, data in datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>

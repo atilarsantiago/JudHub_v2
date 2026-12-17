@@ -7,3 +7,4 @@ motor/templates/motor/gerencial_template.html -text
 motor/static/motor/gerencial_xlsx.js -text
 motor/externo_estatico.py -text
 motor/conversao/*.py -text
+motor/processos_por_base.py -text

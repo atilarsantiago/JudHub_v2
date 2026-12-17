@@ -38,9 +38,9 @@ def _md5(p):
 
 class CopiasTest(TestCase):
     def test_md5_das_copias_bate_com_origem_md(self):
-        """regras.py e areas.py são cópias exatas; gerencial_dados.py tem o md5 registrado depois do encaixe."""
+        """regras.py, areas.py e ia_processos.py são cópias exatas; gerencial_dados.py tem o md5 registrado depois do encaixe."""
         texto = ORIGEM.read_text(encoding="utf-8")
-        for nome in ("regras.py", "areas.py", "gerencial_dados.py"):
+        for nome in ("regras.py", "areas.py", "gerencial_dados.py", "ia_processos.py"):
             m = re.search(rf"\| `{re.escape(nome)}` \| `([0-9a-f]{{32}})` \| `([0-9a-f]{{32}})` \|", texto)
             self.assertIsNotNone(m, f"{nome} sem linha no ORIGEM.md")
             self.assertEqual(_md5(ex.NUCLEO / nome), m.group(2), f"{nome} mudou sem atualizar o ORIGEM.md")
@@ -287,7 +287,7 @@ class PainelCopiasTest(TestCase):
         if not original.is_file():
             self.skipTest("original da consolidação não está nesta máquina")
         b = original.read_bytes()
-        if hashlib.md5(b).hexdigest() != "ef95618b1a889331a698eca92b5cbbc1":
+        if hashlib.md5(b).hexdigest() != "68e24b0351ecf54c8f92dce1bf565e20":
             self.skipTest("o original da consolidação mudou depois da cópia (o CopiasTest acusa se a cópia ficar para trás)")
         trocado = re.sub(rb'placeholder="ex\.: [^"]*"', 'placeholder="um número de processo por linha (com ou sem pontuação)"'.encode(), b)
         self.assertEqual(trocado, painel.MODELO.read_bytes())

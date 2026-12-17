@@ -13,9 +13,11 @@ do processo; à noite, pela versão com o "ainda preso" em dois números (veja a
 | `regras.py` | `ac2e6819301a7c77404aa7edb126bc4e` | `ac2e6819301a7c77404aa7edb126bc4e` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
 | `gerencial_dados.py` | `f775db6bb9fb22e6bce8170060acbf03` | `5b38790033dda8d0bfde6fdff11f3c8b` | 4 mudanças de encaixe (abaixo) |
-| `gerencial_template.html` | `ef95618b1a889331a698eca92b5cbbc1` | `eb653abd81a5b56e71f5291d3c6d743a` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
+| `gerencial_template.html` | `68e24b0351ecf54c8f92dce1bf565e20` | `14f2277a553b6bf14a3fa08397deb1cc` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
-| `externo_estatico.py` | `8c0603d0b71e03a4f150e2c7cb662374` | `8c0603d0b71e03a4f150e2c7cb662374` | cópia exata, em `motor/` |
+| `externo_estatico.py` | `c9be1df841a0d76c3d2789fbef938f3f` | `c9be1df841a0d76c3d2789fbef938f3f` | cópia exata, em `motor/` |
+| `ia_processos.py` | `21114835129ee1a857f57bf1ade4a795` | `21114835129ee1a857f57bf1ade4a795` | cópia exata (17/12/2026) |
+| `processos_por_base.py` | `dc2398b0409287c7b8dafa18c062a854` | `5355960593be22345ca77a7a9a50ca4f` | `montar.py` adaptado (encaixe), em `motor/`; md5 da origem = texto recebido (o original `0b520e13…` sem as 4 linhas finais de `print`); veja a seção de 17/12/2026 |
 
 `gerencial_dados.py` só importa, além das bibliotecas (duckdb, pandas, numpy), `areas` e `regras`. O modelo do painel
 (`gerencial_template.html`) e o gerador de Excel (`gerencial_xlsx.js`), copiados em 15/12/2026 (à noite), são usados por
@@ -199,3 +201,46 @@ continuam no modelo, uma vez cada.
 - modelo: o quadro 1 e o cartão "Ainda preso (pelas garantias)" mostram também o número pela movimentação ("ainda fora da
   empresa" = bloqueado sem excesso + depósito sem bloqueio antes − desbloqueado − resgatado − despesamento); cartão novo "Ainda
   fora da empresa" na seção 4; "não calculável" quando dá zero ou menos, ou na natureza Outras.
+
+## Atualização de 17/12/2026: tabelas por processo para IA no painel interno (pedido ao escritório)
+
+A consolidação passou a gerar o painel interno com as tabelas por processo para IA (`ia_proc_A` e `ia_proc_B`, seção 7b
+"Consultar processos" e instruções para IA), agora com as colunas `escritorio_*`: requisições da Judicialização ao escritório
+no ProJuris (data da solicitação, situação, conclusão, dias corridos e qual conta foi feita). O FarolJud passa a fazer o mesmo
+que o `gerencial.py` original com `--processos` (md5 do original `59f91f7b2165a3d99fe8a5bbd7642e70`).
+
+- **Cópias trocadas:** `gerencial_template.html` (2 parágrafos novos nas instruções para IA e a coluna de dias na consulta;
+  continua só com o texto de exemplo da caixa de consulta trocado), `externo_estatico.py` (tira da versão só com totais o aviso
+  "Os filtros funcionam", que não vale nela) e `ia_processos.py` (nova cópia exata, em `motor/nucleo`). Versões anteriores da
+  consolidação: `codigo\versoes_antes_peticao_escritorio`.
+- **`motor/processos_por_base.py`:** cópia adaptada do `montar.py` da consolidação (`relatorios/src/processos_por_base`,
+  md5 `0b520e13…`; o texto recebido, sem as 4 linhas finais de `print` de conferência, tem md5
+  `dc2398b0409287c7b8dafa18c062a854`). Monta a lista única de processos x bases (`X.pkl` e `meta.pkl`). Mudanças, só de
+  encaixe e marcadas "FarolJud" no arquivo: caminhos pela linha de comando (bases da rodada, pasta do Pulso, `_H` da rodada,
+  `gerencial_dados.py` copiado para ler o `SETN`, pasta de saída), memória do DuckDB de 1.200 MB (era 6 GB) e 1 núcleo (como o motor: os `any_value` saem sempre iguais) com
+  temporários na pasta da rodada, data do Pulso pela exportação mais nova com o nome padrão (`base-obrigacoes-AAAA-MM-DD-hhmm.csv`; era fixa em 15/12) e, sem exportação do
+  Pulso, a lista sai sem ele. Nenhuma regra mudou.
+- **Rodada (`rodar_motor`):** só a rodada interna recebe `DUMP_PROC` (definido pelo JudHub, nunca vindo do ambiente) e grava
+  também a tabela `_H` (o invólucro `determinista.py` a guarda depois que o script termina; nada no motor muda). Depois,
+  `motor/ia_tabelas.py` roda `processos_por_base.py` e a cópia exata do `ia_processos.py` (que procura as requisições em
+  `../prontas` a partir da própria pasta: roda de uma pasta temporária com a requisição mais nova da rodada copiada lá) e preenche
+  os marcadores `__IA_*__` como o original. Se algo falhar, o painel interno sai sem as tabelas (como antes) e a rodada vale:
+  se a 1ª rodada interna (a que grava a situação por processo) falhar por qualquer motivo que não seja a conferência da leitura
+  do número do processo ou o tempo-limite, ela roda de novo sem gravar; se o painel com as tabelas não puder ser gravado, sai
+  sem elas. O motivo fica no registro,
+  no `resumo.json` (`tabelas_ia`) e na tela Atualizar.
+- **Teste de ouro (17/12/2026):** bases da consolidação de 15/12 e as mesmas exportações do Pulso, comparado com o painel interno
+  publicado pela consolidação: tabela A com 76.255 linhas (7.728 com `escritorio_*`) e B com 237.203, mesmas colunas e mesmas
+  bases. Diferem só 176 linhas da A e 352 da B, quase todas nas colunas de cadastro (natureza, tema, motivo, causa, UF,
+  operação), de processos com mais de uma pasta no ProJuris (ou herdados deles): o motor pega o cadastro de uma das pastas com
+  `any_value` (`gerencial_dados.py`, tabela `_pj`), e qual pasta sai depende da ordem de leitura; 3 linhas diferem no processo
+  principal da PBL pelo mesmo motivo na lista (`any_value` do `PBLN`). O FarolJud roda os dois com 1 núcleo (sempre a mesma
+  escolha), a consolidação com vários. Todas as colunas `escritorio_*`, datas e situações batem.
+- **Limites conhecidos:** a data do Pulso é a do nome da exportação de obrigações (o `casos-abertos-completo.csv` não tem data
+  no nome; a tela Atualizar mostra quando foi gravado, para conferir que são da mesma exportação); os CSV do Pulso não entram na
+  conferência "as bases mudaram durante a rodada" (troque-os fora do horário das rodadas).
+- **Perfis:** as tabelas (com número de processo) só vão no painel interno, de quem pode ver dados pessoais (Administrador e
+  Analista). A versão da Gestão continua só com totais.
+- **Pulso:** exportações manuais do Pulso (`casos-abertos-completo.csv` e `base-obrigacoes-AAAA-MM-DD-hhmm.csv`) na pasta
+  `JUDHUB_PASTA_PULSO` (padrão `C:\JudHub\dados\pulso`). A tela Atualizar mostra a data da exportação em uso.
+
