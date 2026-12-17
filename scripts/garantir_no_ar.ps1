@@ -1,18 +1,18 @@
-﻿# Volta automática do JudHub (tarefa agendada do Windows "JudHub - manter no ar", só do usuário, sem administrador).
-# Roda ao entrar na sessão, ao desbloquear a tela e a cada 15 minutos. Se o JudHub, o banco e o agendador estiverem no ar,
-# não faz nada. Se o JudHub não responder, abre o iniciar.ps1 numa janela minimizada (como o atalho), que liga o banco e o
-# agendador se preciso. Se só o banco ou só o agendador tiver caído, liga só ele. Nunca abre um segundo JudHub nem um
+﻿# Volta automática do FarolJud (tarefa agendada do Windows "FarolJud - manter no ar", só do usuário, sem administrador).
+# Roda ao entrar na sessão, ao desbloquear a tela e a cada 15 minutos. Se o FarolJud, o banco e o agendador estiverem no ar,
+# não faz nada. Se o FarolJud não responder, abre o iniciar.ps1 numa janela minimizada (como o atalho), que liga o banco e o
+# agendador se preciso. Se só o banco ou só o agendador tiver caído, liga só ele. Nunca abre um segundo FarolJud nem um
 # segundo agendador. Registro (só quando age): dados\motor\manter_no_ar.txt
-param([string]$App = (Split-Path -Parent $PSScriptRoot))   # pasta do JudHub (padrão: a deste script)
+param([string]$App = (Split-Path -Parent $PSScriptRoot))   # pasta do FarolJud (padrão: a deste script)
 $ErrorActionPreference = "Stop"
 $app = (Resolve-Path $App).Path
 $raiz = Split-Path -Parent $app
 $dados = Join-Path $raiz "dados"
 $reg = Join-Path $dados "motor\manter_no_ar.txt"
 $marca = Join-Path $dados "motor\manter_no_ar_abri.txt"   # existe enquanto uma abertura feita aqui não deu certo
-function Anota($texto) {
+function Anota($texto, [switch]$Espera) {
     try {
-        if ((Test-Path $reg) -and ("$(Get-Content $reg -Tail 1 -Encoding UTF8)".EndsWith("  $texto"))) { return }   # não repete a mesma linha
+        if ($Espera -and (Test-Path $reg) -and ("$(Get-Content $reg -Tail 1 -Encoding UTF8)".EndsWith("  $texto"))) { return }   # não repete a mesma linha
         New-Item -ItemType Directory -Force (Split-Path $reg) | Out-Null
         if ((Test-Path $reg) -and (Get-Item $reg).Length -gt 1MB) { Move-Item -Force $reg "$reg.anterior" }
         Add-Content -Encoding UTF8 $reg ("{0:yyyy-MM-dd HH:mm:ss}  {1}" -f (Get-Date), $texto)
@@ -25,7 +25,7 @@ if (-not $ok) { exit 0 }
 try {
     $py = Join-Path $app ".venv\Scripts\python.exe"
     $manage = Join-Path $app "manage.py"
-    # processos do JudHub desta pasta (runserver do iniciar.ps1 e agendador)
+    # processos do FarolJud desta pasta (runserver do iniciar.ps1 e agendador)
     $meus = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object {
         $_.CommandLine -and $_.CommandLine.IndexOf($manage, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
     $temServidor = @($meus | Where-Object { $_.CommandLine -match 'runserver' }).Count -gt 0
@@ -50,13 +50,13 @@ try {
         } catch { }
         if ($temServidor -or $iniciando) {
             # o servidor existe mas não respondeu: pode estar começando (o iniciar.ps1 acabou de abrir). Não abre outro.
-            Anota "JudHub não respondeu, mas o servidor está aberto (começando?): nada feito"
+            Anota -Espera "FarolJud não respondeu, mas o servidor está aberto (começando?): nada feito"
             exit 0
         }
-        # se a última abertura foi há menos de 1 hora e o JudHub continua fora, a janela daquela tentativa mostra o motivo:
+        # se a última abertura foi há menos de 1 hora e o FarolJud continua fora, a janela daquela tentativa mostra o motivo:
         # não abre outra (no máximo uma janela por hora enquanto a falha se repetir)
         # A marca guarda o processo da janela aberta: só espera se aquela janela ainda existe (saiu da sessão, reiniciou
-        # ou fechou a janela: abre na hora). É apagada assim que o JudHub responde.
+        # ou fechou a janela: abre na hora). É apagada assim que o FarolJud responde.
         $esperar = $false
         if (Test-Path $marca) {
             try {
@@ -67,17 +67,17 @@ try {
             } catch { $esperar = $false }
         }
         if ($esperar) {
-            Anota "JudHub continua fora do ar; já abri o iniciar.ps1 há menos de 1 hora (veja a janela minimizada do JudHub): não abro outra"
+            Anota -Espera "FarolJud continua fora do ar; já abri o iniciar.ps1 há menos de 1 hora (veja a janela minimizada do FarolJud): não abro outra"
             exit 0
         }
         $janela = Start-Process powershell.exe -PassThru -WindowStyle Minimized -WorkingDirectory $app `
             -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-File", "`"$(Join-Path $app 'scripts\iniciar.ps1')`"")
         Set-Content -Path $marca -Encoding UTF8 -Value (@{ pid = $janela.Id; inicio = $janela.StartTime.ToString("o");
             aberto = (Get-Date).ToString("o") } | ConvertTo-Json -Compress)
-        Anota "JudHub fora do ar: abri o iniciar.ps1"
+        Anota "FarolJud fora do ar: abri o iniciar.ps1"
         exit 0
     }
-    # JudHub no ar: confere o banco e o agendador
+    # FarolJud no ar: confere o banco e o agendador
     if (Test-Path $marca) { Remove-Item -Force $marca -ErrorAction SilentlyContinue }   # a última abertura deu certo
     $pg = Join-Path $raiz "postgres\bin\pg_ctl.exe"
     $pgdata = Join-Path $dados "postgres"

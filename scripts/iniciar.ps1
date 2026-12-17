@@ -1,12 +1,12 @@
-﻿# Abre o JudHub só nesta máquina: http://127.0.0.1:8000  (fases 0 e 1; acesso externo só na fase 2)
+﻿# Abre o FarolJud só nesta máquina: http://127.0.0.1:8000  (fases 0 e 1; acesso externo só na fase 2)
 # Liga antes o PostgreSQL instalado pelo scripts\instalar_postgres.ps1, se estiver desligado. Para fechar: Ctrl+C nesta janela.
 $app = Split-Path -Parent $PSScriptRoot
-# Um iniciar por vez nesta máquina (atalho e volta automática juntos não abrem dois JudHub). A trava fica presa enquanto
+# Um iniciar por vez nesta máquina (atalho e volta automática juntos não abrem dois FarolJud). A trava fica presa enquanto
 # este script roda (ligando o banco, o agendador e o servidor) e sai quando ele termina por qualquer caminho (servidor parado,
 # Ctrl+C, erro), mesmo que a janela continue aberta; se o processo morrer, o Windows a solta.
 $travaIni = New-Object System.Threading.Mutex($false, "Local\JudHub_iniciar")
 try { $temTrava = $travaIni.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $temTrava = $true }
-if (-not $temTrava) { Write-Host "O JudHub já está sendo aberto ou já está aberto em outra janela: nada a fazer."; Start-Sleep 5; exit 0 }
+if (-not $temTrava) { Write-Host "O FarolJud já está sendo aberto ou já está aberto em outra janela: nada a fazer."; Start-Sleep 5; exit 0 }
 try {
 $raiz = Split-Path -Parent $app
 $pg = Join-Path $raiz "postgres\bin\pg_ctl.exe"
@@ -40,7 +40,7 @@ if (-not $agVivo) {
         -ArgumentList @("`"$app\manage.py`"", "agendador") -RedirectStandardOutput $regAg -RedirectStandardError "$regAg.erros"
     Write-Host "Atualização automática ligada."
 } else { Write-Host "Atualização automática já estava ligada." }
-Write-Host "JudHub em http://127.0.0.1:8000  (Ctrl+C para fechar)"
+Write-Host "FarolJud em http://127.0.0.1:8000  (Ctrl+C para fechar)"
 # --insecure: serve o visual da administração nesta máquina
 & "$app\.venv\Scripts\python.exe" "$app\manage.py" runserver 127.0.0.1:8000 --insecure
 } finally { try { $travaIni.ReleaseMutex() } catch { }; $travaIni.Dispose() }   # a trava sai em qualquer saída (inclusive exit 1)

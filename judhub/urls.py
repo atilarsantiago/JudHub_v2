@@ -4,8 +4,8 @@ from django.urls import include, path
 
 from contas import views as contas_views
 
-admin.site.site_header = "JudHub · administração"
-admin.site.site_title = "JudHub"
+admin.site.site_header = "FarolJud · administração"
+admin.site.site_title = "FarolJud"
 
 urlpatterns = [
     path("", contas_views.inicio, name="inicio"),

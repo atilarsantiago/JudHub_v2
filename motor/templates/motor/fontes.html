@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block titulo %}Fontes de dados · JudHub{% endblock %}
+{% block titulo %}Fontes de dados · FarolJud{% endblock %}
 {% block conteudo %}
 <div class="cartao">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -9,11 +9,11 @@
   {% for m in messages %}<p class="{% if m.tags == 'error' %}erro{% else %}aviso{% endif %}">{{ m }}</p>{% endfor %}
   <p>
     {% if agendador %}Atualização automática <b>ligada</b>{% if agendador.ultimo_sinal %} (último sinal {{ agendador.ultimo_sinal|slice:"11:16" }}){% endif %}.
-    {% else %}<span class="erro">Atualização automática <b>desligada</b>: abra o JudHub pelo ícone "Abrir JudHub" (ele liga o agendador).</span>{% endif %}
+    {% else %}<span class="erro">Atualização automática <b>desligada</b>: abra o FarolJud pelo ícone "Abrir FarolJud" (ele liga o agendador).</span>{% endif %}
     {% if rodando %} · Agora: {{ rodando.usuario }} desde {{ rodando.desde|slice:"11:16" }}.{% endif %}
   </p>
   {% if publicando %}<p class="aviso">Atualização das bases em andamento{% if publicando.nome %} ({{ publicando.nome }}){% endif %}: o motor espera terminar. {% if publicando.concluida %}As bases novas já valem; falta só guardar as versões antigas (o agendador termina na próxima passada).{% else %}Se o agendador parou no meio, ele desfaz e confere de novo na próxima passada.{% endif %}</p>{% endif %}
-  {% if not area.0 %}<p class="aviso">As bases do JudHub ainda não têm todos os sistemas (faltam: {{ area.1|join:", " }}). Enquanto isso o motor usa as bases da consolidação e as mudanças das fontes não entram no painel. Confira as fontes com erro abaixo.</p>{% endif %}
+  {% if not area.0 %}<p class="aviso">As bases do FarolJud ainda não têm todos os sistemas (faltam: {{ area.1|join:", " }}). Enquanto isso o motor usa as bases da consolidação e as mudanças das fontes não entram no painel. Confira as fontes com erro abaixo.</p>{% endif %}
   <div style="overflow-x:auto"><table class="tabela">
     <thead><tr><th>Fonte</th><th>Tipo</th><th>Caminho</th><th>A cada</th><th>Última conferência</th><th>Última mudança</th><th>Situação</th><th></th></tr></thead>
     <tbody>{% for f in fontes %}<tr>
@@ -28,7 +28,7 @@
         <form method="post" action="{% url 'motor:fonte' f.pk %}" style="display:inline">{% csrf_token %}<input type="hidden" name="acao" value="conferir"><button type="submit" style="padding:3px 8px;font-size:12px">Conferir agora</button></form></td>
     </tr>{% empty %}<tr><td colspan="8">Nenhuma fonte configurada.</td></tr>{% endfor %}</tbody>
   </table></div>
-  <p class="suave" style="font-size:13px">As fontes só são lidas: o JudHub copia cada versão nova para C:\JudHub\dados, converte com as mesmas regras da consolidação e roda o motor (uma rodada de cada vez). Sem mudança, nada roda.</p>
+  <p class="suave" style="font-size:13px">As fontes só são lidas: o FarolJud copia cada versão nova para C:\JudHub\dados, converte com as mesmas regras da consolidação e roda o motor (uma rodada de cada vez). Sem mudança, nada roda.</p>
   <h3>Últimas mudanças, erros e rodadas</h3>
   <div style="overflow-x:auto"><table class="tabela">
     <thead><tr><th>Quando</th><th>Fonte</th><th>Resultado</th><th>Arquivo</th><th>Detalhe</th></tr></thead>

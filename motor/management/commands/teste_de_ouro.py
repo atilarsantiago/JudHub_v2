@@ -19,7 +19,7 @@ from motor import execucao as ex
 
 
 class Command(BaseCommand):
-    help = "Compara o motor do JudHub com o script original sobre as mesmas bases (teste de ouro)."
+    help = "Compara o motor do FarolJud com o script original sobre as mesmas bases (teste de ouro)."
 
     def add_arguments(self, parser):
         parser.add_argument("--historico", help="historico.csv.gz do painel de auditoria (ou a pasta dele)")
@@ -38,7 +38,7 @@ class Command(BaseCommand):
             detalhe["historico"] = {"arquivo": hist.name,
                                     "alterado_em": dt.datetime.fromtimestamp(hist.stat().st_mtime).isoformat(timespec="seconds")}
             tmp = ex.criar_tmp("teste_de_ouro")
-            self.stdout.write("Rodando o motor do JudHub...")
+            self.stdout.write("Rodando o motor do FarolJud...")
             # os dois lados leem as mesmas bases: as prontas da consolidação (o original sempre lê as dele)
             res_app, seg_app = ex.rodar(ex.SCRIPT_APP, tmp / "judhub.json", hist, tmp, prontas=ex.prontas_da_consolidacao())
             self.stdout.write(f"  {seg_app} s. Rodando o script original...")
@@ -69,5 +69,5 @@ class Command(BaseCommand):
         if not identico:
             for d in difs["itens"]:
                 self.stdout.write("  " + d)
-            raise CommandError(f"Teste de ouro FALHOU: {difs['total']} diferença(s) entre o motor do JudHub e o original.")
+            raise CommandError(f"Teste de ouro FALHOU: {difs['total']} diferença(s) entre o motor do FarolJud e o original.")
         self.stdout.write(self.style.SUCCESS("Teste de ouro PASSOU: os dois JSON são idênticos (fora o horário de geração)."))

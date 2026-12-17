@@ -1,4 +1,4 @@
-# Instalar o JudHub na máquina (fases 0 e 1)
+# Instalar o FarolJud na máquina (fases 0 e 1)
 
 Estrutura no disco:
 
@@ -20,11 +20,13 @@ Passos (uma vez):
    - passa os usuários e o registro de auditoria do banco provisório (SQLite), se existir, para o PostgreSQL e guarda o arquivo antigo em `C:\JudHub\dados\arquivo`, sem apagar (feche a aplicação antes);
    - deixa `C:\JudHub\dados` e `C:\JudHub\postgres` acessíveis só ao seu usuário do Windows;
    - o usuário `judhub` do banco pode criar banco, para o `manage.py test` montar o banco de teste dele.
-   Pode rodar de novo: cada passo pula o que já está feito. O PostgreSQL não fica como serviço do Windows: o `iniciar.ps1` liga o banco quando precisa. No fim, cria a tarefa agendada **JudHub - manter no ar** (só do seu usuário, sem administrador), que religa o JudHub se ele cair; veja "Volta automática" no `docs/USO.md`.
+   Pode rodar de novo: cada passo pula o que já está feito. O PostgreSQL não fica como serviço do Windows: o `iniciar.ps1` liga o banco quando precisa. No fim, cria a tarefa agendada **FarolJud - manter no ar** (só do seu usuário, sem administrador), que religa o FarolJud se ele cair; veja "Volta automática" no `docs/USO.md`.
 4. Criar o primeiro usuário: `.venv\Scripts\python.exe manage.py criar_usuario SEU_LOGIN "Seu Nome" --perfil Administrador`
 5. Abrir: `powershell -ExecutionPolicy Bypass -File scripts\iniciar.ps1` (liga o PostgreSQL, se estiver desligado, e a aplicação) e acessar http://127.0.0.1:8000. Para fechar, Ctrl+C na janela (fecha a aplicação, que a volta automática religa em até 15 minutos; o PostgreSQL continua ligado até desligar o computador). Usuários precisam entrar de novo depois da troca de banco; tentativas de login e histórico da tela de administração não passam, e os horários do registro de auditoria passam com precisão de milissegundos.
 
 Quem já tinha instalado antes da regra de segredos: depois de atualizar o código, rode `scripts\instalar.ps1` de novo. Ele move o `.env` para `C:\JudHub\dados\.env` e liga os ganchos; sem isso a aplicação não sobe.
+
+Ao atualizar o código de uma instalação que já tinha a volta automática, rode uma vez `powershell -ExecutionPolicy Bypass -File scripts\volta_automatica.ps1`: ela troca a tarefa antiga "JudHub - manter no ar" pela "FarolJud - manter no ar". Os ícones da área de trabalho ficam fora do código: renomeie-os para **Abrir FarolJud** e **FarolJud - criar meu usuário** (os destinos não mudam).
 
 A aplicação confere, ao subir, que os ganchos do git estão ligados: o `git` precisa estar instalado e a aplicação deve rodar com o mesmo usuário dono da pasta do código.
 
@@ -41,7 +43,7 @@ O motor é uma cópia das regras e do motor do painel gerencial (`motor/nucleo`)
   - A rodada fica no registro de auditoria, com quem rodou, quando, as datas das bases, a duração e o resultado.
   - Para dizer quem rodou: `--usuario LOGIN`. Para usar outro histórico: `--historico ARQUIVO`.
 - **Teste de ouro:** `.venv\Scripts\python.exe manage.py teste_de_ouro`
-  - Roda o motor do JudHub e o script original (`C:\00_DADOS_JUDICIALIZACAO\codigo\gerencial_dados.py`) sobre as mesmas bases e compara os dois resultados chave por chave. Só o horário de geração é ignorado.
+  - Roda o motor do FarolJud e o script original (`C:\00_DADOS_JUDICIALIZACAO\codigo\gerencial_dados.py`) sobre as mesmas bases e compara os dois resultados chave por chave. Só o horário de geração é ignorado.
   - Passa só se forem idênticos.
   - Mostra os totais principais: casos, casos Cível, bloqueio 2026 de todas as naturezas e despesamento Cível 2026.
   - O relatório fica em `C:\JudHub\dados\teste_de_ouro\`.
@@ -49,4 +51,4 @@ O motor é uma cópia das regras e do motor do painel gerencial (`motor/nucleo`)
 - **Temporários:** ficam só em `C:\JudHub\dados\tmp` e são apagados no fim. Nada é gravado na pasta das bases, em Downloads, no OneDrive ou no Drive.
 - **Testes do código:** `manage.py test` também roda o motor com as bases reais quando a pasta das bases existe (mais 2 a 5 minutos). No GitHub, sem bases, esse teste é pulado.
 
-Uso interno · Átila Rodrigues Santiago · versão 0.2
+FarolJud · Uso interno · Átila Rodrigues Santiago · versão 0.2

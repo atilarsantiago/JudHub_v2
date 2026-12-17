@@ -1,7 +1,7 @@
 """python manage.py agendador [--uma-vez]
 
 Confere as fontes de dados no intervalo de cada uma e, quando alguma mudou, roda o motor (o mesmo rodar_motor do botão
-"Atualizar os dados", com a mesma trava: uma rodada de cada vez). Sobe junto com o iniciar.ps1 (atalho "Abrir JudHub") e
+"Atualizar os dados", com a mesma trava: uma rodada de cada vez). Sobe junto com o iniciar.ps1 (atalho "Abrir FarolJud") e
 segue sozinho, sem navegador. Só um agendador por máquina (arquivo motor/agendador.json).
 """
 import datetime as dt
