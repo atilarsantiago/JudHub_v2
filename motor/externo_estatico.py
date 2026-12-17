@@ -24,6 +24,7 @@ JS = r"""() => {
   q('svg[width][height]').forEach(s => { if (!s.getAttribute('viewBox')) s.setAttribute('viewBox', '0 0 ' + s.getAttribute('width') + ' ' + s.getAttribute('height')); s.style.maxWidth = '100%'; s.style.height = 'auto'; });
   q('[onclick]').forEach(e => e.removeAttribute('onclick'));
   q('.hb, .sg, .seg div, .bin').forEach(e => { e.style.cursor = 'default'; });
+  q('.how').forEach(e => { if (/Os filtros funcionam/.test(e.textContent)) e.remove(); });  // aviso da versão com filtros não vale na estática
   const b = document.createElement('div'); b.className = 'how'; b.style.margin = '10px 28px';
   b.innerHTML = '<b>Versão para leitura externa, só com totais.</b> Situação em ' + data + (comp ? ' (comparações com ' + comp + ')' : '') +
     '. Números com os filtros padrão: natureza cível; nas seções 3 a 6, liminares cíveis com cadastro a partir de 01/06/2026 (ongoing). ' +

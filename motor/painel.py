@@ -70,8 +70,10 @@ class PainelInvalido(Exception):
     pass
 
 
-def montar_html(dados_json: bytes, externo: bool) -> str:
-    """Mesma montagem do gerencial.py original (dados gzip + base64 em __DADOS__, Excel em __XLSX__)."""
+def montar_html(dados_json: bytes, externo: bool, ia=None) -> str:
+    """Mesma montagem do gerencial.py original (dados gzip + base64 em __DADOS__, Excel em __XLSX__).
+    ia: marcadores das tabelas por processo para IA (ia_tabelas.gerar), só na versão interna, como o original com
+    --processos; sem eles (ou na externa), os marcadores ficam vazios e a seção "Consultar processos" sai."""
     tpl = MODELO.read_text(encoding="utf-8")
     xl = XLSX.read_text(encoding="utf-8")
     b = base64.b64encode(gzip.compress(dados_json, 9, mtime=0)).decode()
@@ -89,22 +91,26 @@ def montar_html(dados_json: bytes, externo: bool) -> str:
         if tpl.count(trecho) != 1:
             raise PainelInvalido("modelo do painel sem o trecho esperado para o filtro 'Decisão de': " + trecho[:30])
     tpl = tpl.replace(DE_MODELO, DE_JUDHUB).replace(MAXM_MODELO, MAXM_JUDHUB).replace(FOOT_MODELO, FOOT_JUDHUB)
-    # tabelas por processo para IA: o original só as preenche com --processos (lista única de processos x bases), que o
-    # JudHub não usa; sem ela, o original põe estes valores vazios (gerencial.py, 16/12/2026)
-    for marcador, valor in IA_SEM_PROCESSOS.items():
+    # tabelas por processo para IA: o original só as preenche com --processos (lista única de processos x bases); sem
+    # ela, põe estes valores vazios (gerencial.py). Com número de processo: nunca na versão externa.
+    com_ia = bool(ia) and not externo
+    if com_ia and set(ia) != set(IA_SEM_PROCESSOS):
+        raise PainelInvalido("marcadores das tabelas por processo incompletos")
+    for marcador, valor in (ia if com_ia else IA_SEM_PROCESSOS).items():
         tpl = tpl.replace(marcador, valor)
-    # sem as tabelas, a seção "Consultar processos" não funciona: sai do painel (o script dela não faz nada sem a seção).
-    # Na versão externa ela já saiu com os blocos internos.
-    tpl = SECAO_CONSULTA.sub("", tpl).replace(LINK_CONSULTA, "")
-    if 'id="s9"' in tpl or 'href="#s9"' in tpl:
-        raise PainelInvalido("a seção 'Consultar processos' continua no painel")
+    if not com_ia:
+        # sem as tabelas, a seção "Consultar processos" não funciona: sai do painel (o script dela não faz nada sem a
+        # seção). Na versão externa ela já saiu com os blocos internos.
+        tpl = SECAO_CONSULTA.sub("", tpl).replace(LINK_CONSULTA, "")
+        if 'id="s9"' in tpl or 'href="#s9"' in tpl:
+            raise PainelInvalido("a seção 'Consultar processos' continua no painel")
     return (tpl.replace("__XLSX__", xl if not externo else "async function xlsxBook(){}").replace("__DADOS__", b)
             .replace("<!--INT-->", "").replace("<!--/INT-->", "").replace("/*INT*/", "").replace("/*/INT*/", ""))
 
 
-def gravar_paineis(pasta: Path, tmp: Path) -> None:
-    """Grava painel_interno.html e painel_externo.html (só com totais) na pasta da rodada."""
-    interno = montar_html((pasta / "dados.json").read_bytes(), externo=False)
+def gravar_paineis(pasta: Path, tmp: Path, ia=None) -> None:
+    """Grava painel_interno.html (com as tabelas por processo para IA, se houver) e painel_externo.html (só com totais)."""
+    interno = montar_html((pasta / "dados.json").read_bytes(), externo=False, ia=ia)
     _gravar(pasta / ARQ_INTERNO, interno)
     interativo = pasta / ARQ_EXTERNO_INTERATIVO
     _gravar(interativo, montar_html((pasta / "dados_externo.json").read_bytes(), externo=True))

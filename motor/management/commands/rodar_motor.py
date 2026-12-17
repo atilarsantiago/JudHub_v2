@@ -8,6 +8,7 @@ import datetime as dt
 import getpass
 import json
 import os
+import shutil
 from pathlib import Path
 
 from django.conf import settings
@@ -16,7 +17,7 @@ from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import acompanhamento, atualizacao, consulta, fontes, painel, projuris_api_motor
+from motor import acompanhamento, atualizacao, consulta, fontes, ia_tabelas, painel, projuris_api_motor
 from motor.models import AcompanhamentoRodada
 
 
@@ -51,7 +52,20 @@ class Command(BaseCommand):
             # conferência com as prontas falhar, a rodada segue com as prontas e a tela avisa
             prontas, detalhe["projuris_api"] = projuris_api_motor.preparar_para_rodada(prontas, tmp)
             bases_antes = ex.retrato_das_bases(hist, prontas)
-            resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp, prontas=prontas)
+            try:
+                resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp, prontas=prontas, dump_processos=tmp / "ia")
+            except CommandError as e:
+                # a gravação da situação por processo (só para as tabelas para IA) não pode derrubar a rodada: de novo sem
+                # ela. A conferência da leitura do número do processo e o tempo-limite valem para a rodada inteira.
+                if "conferência da leitura" in str(e) or "minutos e foi interrompido" in str(e):
+                    raise
+                primeira = ex.descrever_falha(e)
+                detalhe["tabelas_ia_erro"] = "a 1ª tentativa do motor (com a situação por processo) falhou, pode não ter sido por ela: " + primeira
+                shutil.rmtree(tmp / "ia", ignore_errors=True)  # dentro da pasta temporária desta rodada
+                try:
+                    resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp, prontas=prontas)
+                except CommandError as e2:  # as duas falharam: a mensagem leva as duas
+                    raise CommandError(f"{e2} (1ª tentativa: {primeira})"[:900])
             # versão externa (sem casos identificados), em seguida e não ao mesmo tempo: a máquina tem pouca memória livre
             _, seg_ext = ex.rodar(ex.SCRIPT_APP, pasta / "dados_externo.json", hist, tmp, externo=True, prontas=prontas)
             if ex.retrato_das_bases(hist, prontas) != bases_antes:  # interna e externa têm que sair das mesmas bases
@@ -59,7 +73,29 @@ class Command(BaseCommand):
             segundos = round(seg_int + seg_ext, 1)
             dados = json.loads(saida.read_text(encoding="utf-8"))
             tot = ex.totais(dados, hist)
-            painel.gravar_paineis(pasta, tmp)
+            # tabelas por processo para IA (só no painel interno): se falharem, o painel sai sem elas e a rodada vale
+            ia = None
+            if "tabelas_ia_erro" not in detalhe:
+                try:
+                    r_ia = ia_tabelas.gerar(prontas, tmp / "ia", tmp)
+                    ia, detalhe["tabelas_ia"] = r_ia["marcadores"], r_ia["resumo"]
+                except Exception as e:
+                    detalhe["tabelas_ia_erro"] = ex.descrever_falha(e)
+                # a lista de processos e as requisições são lidas de novo das bases: têm que ser as mesmas da rodada
+                if ia is not None and ex.retrato_das_bases(hist, prontas) != bases_antes:
+                    ia = None
+                    detalhe.pop("tabelas_ia", None)
+                    detalhe["tabelas_ia_erro"] = "as bases mudaram enquanto as tabelas para IA eram montadas"
+            try:
+                painel.gravar_paineis(pasta, tmp, ia=ia)
+            except Exception as e:
+                if ia is None:
+                    raise
+                # o painel com as tabelas não saiu (memória, por exemplo): sai sem elas, e a rodada vale
+                detalhe.pop("tabelas_ia", None)
+                detalhe["tabelas_ia_erro"] = "o painel com as tabelas para IA não foi gravado: " + ex.descrever_falha(e)
+                ia = None
+                painel.gravar_paineis(pasta, tmp)
             # base de consulta da busca e da ficha (só leitura das bases; números do motor desta mesma rodada)
             consulta.construir(prontas, saida, pasta / consulta.ARQUIVO, tmp / "duckdb")
             # acompanhamento da Judicialização: retrato por processo, mudanças desde a rodada anterior e conferência com
@@ -79,6 +115,7 @@ class Command(BaseCommand):
             parcial = pasta / "resumo.json.parcial"
             parcial.write_text(json.dumps({"resumo_do_motor": resumo, "totais": tot, "historico": detalhe["historico"],
                                            "concluida_em": dt.datetime.now().isoformat(timespec="seconds"),
+                                           "tabelas_ia": detalhe.get("tabelas_ia") or {"erro": detalhe.get("tabelas_ia_erro", "")},
                                            "duracao_s": segundos}, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(parcial, pasta / "resumo.json")
             if acomp is not None:

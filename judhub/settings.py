@@ -61,6 +61,8 @@ PASTA_BASES_CONSOLIDADAS = Path(env("JUDHUB_PASTA_BASES", r"C:\00_DADOS_JUDICIAL
 # área de trabalho das fontes (cópias das bases e conversão): C:\JudHub\dados\consolidacao. Quando já tem bases prontas
 # (o agendador copiou e converteu as fontes), o motor lê dali; senão, das bases prontas da consolidação.
 AREA_FONTES = PASTA_DADOS / "consolidacao"
+# exportações do Pulso (casos-abertos-completo.csv e base-obrigacoes-*.csv), para a lista de processos x bases
+PASTA_PULSO = Path(env("JUDHUB_PASTA_PULSO", str(PASTA_DADOS / "pulso")))
 # histórico do painel de auditoria (arquivo historico.csv.gz ou a pasta dele; usa o mais recente da pasta)
 HISTORICO_PAINEL = Path(env("JUDHUB_HISTORICO_PAINEL", "") or Path.home() / "Downloads" / "Painel Judicializacao")
 
