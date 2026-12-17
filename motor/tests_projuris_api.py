@@ -791,3 +791,40 @@ class ReleituraTest(TestCase):
             r = api.releitura(cliente=self._cli(Fora(list(range(1, 30)))))
         self.assertIn("ordem", r["garantia"]["erro"])
         self.assertTrue(r["quitacao"]["completo"])
+
+    def test_releitura_adiada_pela_extracao_aparece_na_tela(self):
+        from django.contrib.auth.models import Group, User
+        from django.urls import reverse
+        from django.utils import timezone
+        import datetime as dt
+        for s in api.SERVICOS:
+            api._gravar(s, pd.DataFrame({api.chave(s): ["1"]}).astype("string"))
+        madrugada = timezone.make_aware(dt.datetime(2026, 12, 18, 3, 0))
+        with mock.patch.object(api, "extracao_rodando", return_value="extração rodando"):
+            motivo = api.releitura_pendente(madrugada)
+            self.assertIn("extração", motivo)
+            api.registrar_releitura_adiada(motivo, madrugada)
+            api.registrar_releitura_adiada(motivo, madrugada + dt.timedelta(minutes=1))
+        c = Conferencia.objects.get(fonte_nome=api.NOME_RELEITURA)  # uma linha por madrugada
+        self.assertEqual(c.detalhe["tentativas"], 2)
+        self.assertTrue(api.releitura_devida(madrugada + dt.timedelta(minutes=2)))  # adiada não conta como feita
+        u = User.objects.create_user("t_adia")
+        u.groups.add(Group.objects.get(name="Analista da Judicialização"))
+        self.client.force_login(u)
+        t = self.client.get(reverse("motor:atualizar")).content.decode()
+        self.assertIn("ainda não rodou: a extração do ProJuris (outra frente) estava rodando", t)
+        self.assertIn("última tentativa às 03:01", t)  # hora local
+        with mock.patch("subprocess.Popen") as popen:  # começa depois e o aviso sai quando houver resultado
+            popen.return_value.pid = 1
+            api.iniciar_releitura()
+        t = self.client.get(reverse("motor:atualizar")).content.decode()
+        self.assertIn("Releitura em andamento", t)
+        self.assertNotIn("ainda não rodou: a extração", t)  # começou: o aviso de adiada sai
+        Conferencia.objects.filter(resultado="iniciada").update(quando=timezone.now() - dt.timedelta(hours=6))
+        t = self.client.get(reverse("motor:atualizar")).content.decode()
+        self.assertIn("não terminou (o processo parou)", t)
+        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            api.reler_e_registrar(cliente=self._cli(_Servidor([1, 2])))
+        t = self.client.get(reverse("motor:atualizar")).content.decode()
+        self.assertNotIn("ainda não rodou: a extração", t)
+        self.assertNotIn("não terminou", t)

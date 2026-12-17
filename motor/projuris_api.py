@@ -793,24 +793,53 @@ HORAS_RELEITURA = (2, 5)  # de madrugada (hora local): começa entre 2h e 5h
 PRAZO_RELEITURA_S = 3 * 3600
 
 
-def releitura_devida(agora=None):
-    """A releitura completa do dia ainda não começou e é madrugada (e o ProJuris está livre)."""
+def releitura_pendente(agora=None):
+    """De madrugada, com a releitura do dia ainda não começada: None (nada a fazer), "" (pode começar) ou o motivo de
+    não poder agora (a extração da outra frente ou outra consulta usando o ProJuris). O motivo vai para a tela."""
     from django.utils import timezone
 
     from .models import Conferencia
     if not tem_carga_inicial():
-        return False
+        return None
     agora = agora or timezone.now()
     if not (HORAS_RELEITURA[0] <= timezone.localtime(agora).hour < HORAS_RELEITURA[1]):
-        return False
-    ultima = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA).order_by("-quando").first()
+        return None
+    ultima = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA).exclude(resultado="adiada").order_by("-quando").first()
     if ultima is not None and ultima.quando > agora - dt.timedelta(hours=20):
-        return False
+        return None
+    rodando = extracao_rodando()
+    if rodando is not None:
+        return f"a extração do ProJuris (outra frente) estava rodando ({rodando})"[:300]
     try:
         d = json.loads(arq_sessao().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = None
-    return extracao_rodando() is None and not (d and _trava_viva(d))
+    if d and _trava_viva(d):
+        return "outra consulta estava usando o ProJuris"
+    return ""
+
+
+def releitura_devida(agora=None):
+    """A releitura completa do dia ainda não começou e é madrugada (e o ProJuris está livre)."""
+    return releitura_pendente(agora) == ""
+
+
+def registrar_releitura_adiada(motivo, agora=None):
+    """Guarda (uma linha por madrugada) que a releitura não pôde começar e por quê: a tela Atualizar avisa."""
+    from django.utils import timezone
+
+    from .models import Conferencia
+    agora = agora or timezone.now()
+    c = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA, resultado="adiada",
+                                   quando__gt=agora - dt.timedelta(hours=20)).order_by("-quando").first()
+    if c is None:
+        return Conferencia.objects.create(fonte_nome=NOME_RELEITURA, resultado="adiada",
+                                          detalhe={"motivo": motivo, "tentativas": 1,
+                                                   "ultima_tentativa": timezone.localtime(agora).strftime("%H:%M")})
+    c.detalhe = {"motivo": motivo, "tentativas": int(c.detalhe.get("tentativas", 0)) + 1,
+                 "ultima_tentativa": timezone.localtime(agora).strftime("%H:%M")}
+    c.save(update_fields=["detalhe"])
+    return c
 
 
 def iniciar_releitura():
@@ -879,12 +908,25 @@ def incremental_devido(agora=None):
 
 def situacao():
     """Para as telas: a última busca do incremental, se a base substitui as prontas e por quê."""
+    from django.utils import timezone
+
     from .models import Conferencia
     ultima = Conferencia.objects.filter(fonte_nome=NOME_FONTE).order_by("-quando").first()
     usa, motivo = pode_substituir_prontas()
     ok = Conferencia.objects.filter(fonte_nome=NOME_FONTE, resultado__in=("atualizada", "sem_mudanca")) \
         .order_by("-quando").first()
-    releitura_ = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA).exclude(resultado="iniciada") \
+    releitura_ = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA).exclude(resultado__in=("iniciada", "adiada")) \
         .order_by("-quando").first()
+    depois = {"quando__gt": releitura_.quando} if releitura_ else {}
+    # não começou por estar o ProJuris ocupado (a extração da outra frente): aviso, não silêncio
+    # começou e não deixou resultado: rodando agora, ou o processo parou (reinício da máquina, falha ao subir)
+    iniciada = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA, resultado="iniciada", **depois) \
+        .order_by("-quando").first()
+    if iniciada is not None:
+        depois = {"quando__gt": iniciada.quando}  # já começou: o aviso de adiada anterior não vale mais
+    adiada = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA, resultado="adiada", **depois) \
+        .order_by("-quando").first()
+    parou = iniciada is not None and iniciada.quando < timezone.now() - dt.timedelta(seconds=PRAZO_RELEITURA_S + 3600)
     return {"carga_inicial": tem_carga_inicial(), "ultima": ultima, "ultima_ok": ok, "usa_no_motor": usa,
-            "motivo": motivo, "releitura": releitura_}
+            "motivo": motivo, "releitura": releitura_, "releitura_adiada": adiada, "releitura_iniciada": iniciada,
+            "releitura_parou": parou, "releitura_hora_fim": HORAS_RELEITURA[1]}

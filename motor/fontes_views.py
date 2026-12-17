@@ -65,7 +65,7 @@ def lista(request):
         # o "ocupado" do ProJuris pela API se repete de hora em hora enquanto a extração da outra frente roda: fica de fora
         "conferencias": Conferencia.objects.exclude(resultado="sem_mudanca")
                                            .exclude(fonte_nome__in=(NOME_API, NOME_RELEITURA),
-                                                    resultado__in=("ocupado", "incompleto", "iniciada"))[:30],
+                                                    resultado__in=("ocupado", "incompleto", "iniciada", "adiada"))[:30],
         "area": fontes.area_pronta(), "publicando": fontes.publicacao_pendente(),
     })
 
