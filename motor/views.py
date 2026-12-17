@@ -133,8 +133,25 @@ def atualizar(request):
 
 
 def _situacao_api():
-    from . import projuris_api
+    from . import projuris_api, projuris_api_motor
     try:
-        return projuris_api.situacao()
+        s = projuris_api.situacao()
+        s["no_motor"] = projuris_api_motor.situacao_no_motor()
+        return s
     except Exception:  # a tela de atualização não depende disso
         return None
+
+
+@never_cache
+@permission_required("contas.administrar_fontes", raise_exception=True)
+def projuris_api_no_motor(request):
+    """Liga ou desliga o uso da base da API do ProJuris (garantias e liberações) no motor. Vale a partir da próxima
+    rodada; a cada rodada a conversão é conferida com as prontas e, se falhar, o motor usa as prontas."""
+    from auditoria.models import RegistroAuditoria, registrar
+
+    from . import projuris_api_motor
+    if request.method == "POST" and request.POST.get("ligar") in ("1", "0"):
+        ligar = request.POST["ligar"] == "1"
+        projuris_api_motor.ligar(ligar, request.user.get_username())
+        registrar(request, RegistroAuditoria.Evento.FONTE, acao="projuris_api_no_motor", ligado=ligar)
+    return redirect("motor:atualizar")
