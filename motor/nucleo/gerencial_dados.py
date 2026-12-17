@@ -911,7 +911,7 @@ if not EXT and os.environ.get('DUMP_PROC'):
     _L = L.assign(k=_k(L.cnj.fillna(''))); _L = _L[_L.k != '']
     _lim = _L.sort_values('dt').groupby('k').agg(n_lim=('lid', 'size'), dec_1a=('dt', 'min'), dec_ult=('dt', 'max'), lid_ult=('lid', 'last'))
     _HH = _H.assign(k=_k(_H.cnj))
-    _hu = _HH.sort_values('dec1').drop_duplicates('k', keep='last').set_index('k')[['lid', 'j_desf', 'etapa', 'falta', 'p_status', 'p_com', 'p_grupo', 'l_sit', 'l_aba', 'l_setor', 'dec1', 'j_integral', 'j_parcial', 'j_outro']]
+    _hu = _HH.sort_values('dec1').drop_duplicates('k', keep='last').set_index('k')[['lid', 'j_desf', 'etapa', 'falta', 'p_status', 'p_com', 'p_grupo', 'l_sit', 'l_aba', 'l_setor', 'dec1', 'j_integral', 'j_parcial', 'j_outro', 'dint', 'p_prazo', 'pfim', 'cump1', 'd_cump', 'foto']]   # 17/12: prazos da liminar mais recente
     _hab = _HH.groupby('k').j_desf.agg(lambda x: int((x == 'Nenhum registro').sum())).rename('lim_sem_desfecho')
     _p2k = dict(c.execute(f"SELECT CAST(pasta AS VARCHAR), any_value(chave_processo) FROM '{_PRC}' WHERE pasta IS NOT NULL GROUP BY 1").fetchall())
     _g = c.execute(f"""SELECT CAST(pasta AS VARCHAR) pasta, sum(v) blq, sum(CASE WHEN dinc >= DATE '2026-01-01' THEN v END) blq26, count(*) nblq, min(dinc) blq_1o, max(dinc) blq_ult

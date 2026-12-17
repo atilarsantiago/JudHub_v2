@@ -12,11 +12,11 @@ do processo; à noite, pela versão com o "ainda preso" em dois números (veja a
 | --- | --- | --- | --- |
 | `regras.py` | `ac2e6819301a7c77404aa7edb126bc4e` | `ac2e6819301a7c77404aa7edb126bc4e` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
-| `gerencial_dados.py` | `f775db6bb9fb22e6bce8170060acbf03` | `5b38790033dda8d0bfde6fdff11f3c8b` | 4 mudanças de encaixe (abaixo) |
-| `gerencial_template.html` | `68e24b0351ecf54c8f92dce1bf565e20` | `14f2277a553b6bf14a3fa08397deb1cc` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
+| `gerencial_dados.py` | `a71e2e1fe4aa22814e16e5915f30dbbd` | `9c56859ed50fb3444d744f3914f86737` | 4 mudanças de encaixe (abaixo) |
+| `gerencial_template.html` | `c8e8d439595e2d81160e0b48f3bcae38` | `db1633cd1b2a6a5eb2d23236f33aa26a` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
 | `externo_estatico.py` | `c9be1df841a0d76c3d2789fbef938f3f` | `c9be1df841a0d76c3d2789fbef938f3f` | cópia exata, em `motor/` |
-| `ia_processos.py` | `21114835129ee1a857f57bf1ade4a795` | `21114835129ee1a857f57bf1ade4a795` | cópia exata (17/12/2026) |
+| `ia_processos.py` | `f333ac577953bb70ae0a548677407438` | `f333ac577953bb70ae0a548677407438` | cópia exata (17/12/2026, versão com os prazos) |
 | `processos_por_base.py` | `dc2398b0409287c7b8dafa18c062a854` | `5355960593be22345ca77a7a9a50ca4f` | `montar.py` adaptado (encaixe), em `motor/`; md5 da origem = texto recebido (o original `0b520e13…` sem as 4 linhas finais de `print`); veja a seção de 17/12/2026 |
 
 `gerencial_dados.py` só importa, além das bibliotecas (duckdb, pandas, numpy), `areas` e `regras`. O modelo do painel
@@ -243,4 +243,18 @@ que o `gerencial.py` original com `--processos` (md5 do original `59f91f7b2165a3
   Analista). A versão da Gestão continua só com totais.
 - **Pulso:** exportações manuais do Pulso (`casos-abertos-completo.csv` e `base-obrigacoes-AAAA-MM-DD-hhmm.csv`) na pasta
   `JUDHUB_PASTA_PULSO` (padrão `C:\JudHub\dados\pulso`). A tela Atualizar mostra a data da exportação em uso.
+
+## Atualização de 17/12/2026 (noite): prazos da liminar mais recente nas tabelas para IA
+
+A consolidação acrescentou às tabelas por processo para IA os prazos da liminar mais recente (pedido do responsável pela Judicialização): `liminar_recebida_em`,
+`prazo_juiz_horas`, `data_fatal`, `primeiro_cumprimento_em`, `dias_uteis_decisao_ate_cumprimento`, `cumprimento_no_prazo` (mesma
+regra do card "Cumprimento lançado até a data fatal", só para decisões desde 18/09/2026) e `dias_corridos_apos_data_fatal`.
+
+- **`gerencial_dados.py`** (original `a71e2e1f…`): só o bloco `DUMP_PROC` mudou (a tabela `_hu` grava também `dint`, `p_prazo`,
+  `pfim`, `cump1`, `d_cump` e `foto`); os números do painel não mudam. A cópia é o original novo com as mesmas 4 mudanças de
+  encaixe de sempre (diff entre cópia e original: só essas linhas).
+- **`ia_processos.py`** (`f333ac57…`): cópia exata; lê só o `pp.pkl` (nada novo a ligar).
+- **`gerencial_template.html`** (`c8e8d439…`): instruções para IA e a consulta com "Data fatal" e "Cumprido no prazo?"; o mesmo
+  texto de exemplo da caixa de consulta trocado. `gerencial.py` (`59f91f7b…`), `regras.py` e `areas.py` não mudaram;
+  `processos_por_base.py` também não.
 
