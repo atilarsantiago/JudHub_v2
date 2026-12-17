@@ -576,3 +576,218 @@ class ProjurisNoAtualizarTest(TestCase):
         with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
             r = api.incremental(cliente=cli)["garantia"]
         self.assertEqual((r["maior_id"], r["completo"]), (260, True))
+
+
+class ReleituraTest(TestCase):
+    def setUp(self):
+        base = Path(settings.PASTA_DADOS) / "tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        self.raiz = Path(tempfile.mkdtemp(prefix="teste_pjrel_", dir=base))
+        self.ov = override_settings(PASTA_DADOS=self.raiz)
+        self.ov.enable()
+        self.livre = mock.patch.object(api, "extracao_rodando", return_value=None)
+        self.livre.start()
+
+    def tearDown(self):
+        self.livre.stop()
+        self.ov.disable()
+        shutil.rmtree(self.raiz, ignore_errors=True)
+
+    def _base(self, ids, valor=10):
+        api._gravar("garantia", pd.DataFrame({"id-processo-garantia": [str(i) for i in ids],
+                                              "valor": [str(i * valor) for i in ids]}).astype("string"))
+
+    def _cli(self, srv):
+        return api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+
+    def _reler(self, srv, **kw):
+        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            return api.releitura(cliente=self._cli(srv), **kw)["garantia"]
+
+    def test_traz_mudancas_e_tira_apagados(self):
+        self._base(range(1, 121), valor=7)  # valores antigos diferentes dos do ProJuris (i*10)
+        r = self._reler(_Servidor([i for i in range(1, 131) if i != 30]))
+        self.assertEqual((r["completo"], r["apagados"], r["novos"], r["mudados"], r["depois"], r["diferenca_total"]),
+                         (True, 1, 10, 119, 129, 0))
+        df = api.carregar("garantia")
+        self.assertNotIn("30", set(df["id-processo-garantia"]))
+        self.assertEqual(df.loc[df["id-processo-garantia"] == "5", "valor"].iloc[0], "50")
+        self.assertFalse(api.arq_sessao().exists())
+
+    def test_apagado_abaixo_no_meio_recua_sem_pular(self):
+        self._base(range(1, 200))
+
+        class Apaga(_Servidor):
+            def antes_da_pagina(self, start):
+                if start == 49 and 10 in self.ids:
+                    self.ids.remove(10)  # a tabela anda uma posição para cima no meio da leitura
+        r = self._reler(Apaga(list(range(1, 200))))
+        df = api.carregar("garantia")
+        self.assertTrue(r["completo"])
+        # o 10 foi lido antes de ser apagado (sai na próxima releitura); o que importa: nenhum registro pulado
+        self.assertEqual(set(df["id-processo-garantia"].astype(int)), set(range(1, 200)))
+        self.assertGreaterEqual(r["paginas"], 6)  # houve recuo
+
+    def test_sem_chegar_ao_fim_junta_e_nao_apaga(self):
+        self._base(range(1, 2000), valor=7)
+        relogio = iter(range(0, 100000, 50))
+        with mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)):
+            r = self._reler(_Servidor(list(range(2, 2000))), prazo_s=400)
+        self.assertFalse(r["completo"])
+        self.assertGreater(r["lidos"], 0)
+        df = api.carregar("garantia")
+        self.assertEqual(len(df), 1999)  # o 1 (apagado lá) não sai sem a leitura completa
+        self.assertEqual(df.loc[df["id-processo-garantia"] == "2", "valor"].iloc[0], "20")  # a mudança lida vale
+
+    def test_tabela_vazia_nao_apaga_a_base(self):
+        self._base(range(1, 10))
+        r = self._reler(_Servidor([]))
+        self.assertFalse(r["completo"])
+        self.assertEqual(len(api.carregar("garantia")), 9)
+
+    def test_agendador_inicia_de_madrugada_uma_vez_e_em_outro_processo(self):
+        from django.utils import timezone
+        import datetime as dt
+        for s in api.SERVICOS:
+            api._gravar(s, pd.DataFrame({api.chave(s): ["1"]}).astype("string"))
+        madrugada = timezone.make_aware(dt.datetime(2026, 12, 18, 3, 0))
+        tarde = timezone.make_aware(dt.datetime(2026, 12, 18, 15, 0))
+        self.assertFalse(api.releitura_devida(tarde))
+        self.assertTrue(api.releitura_devida(madrugada))
+        with mock.patch("subprocess.Popen") as popen:
+            popen.return_value.pid = 4242
+            self.assertEqual(api.iniciar_releitura(), 4242)
+        self.assertIn("reler", popen.call_args.args[0])
+        self.assertFalse(api.releitura_devida(madrugada + dt.timedelta(minutes=30)))  # uma vez por dia
+        with mock.patch.object(api, "extracao_rodando", return_value="extração rodando"):
+            Conferencia.objects.all().delete()
+            self.assertFalse(api.releitura_devida(madrugada))  # nunca por cima da extração
+
+    def test_registra_na_tela(self):
+        from django.contrib.auth.models import Group, User
+        from django.urls import reverse
+        for s in api.SERVICOS:
+            api._gravar(s, pd.DataFrame({api.chave(s): ["1"]}).astype("string"))
+        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            c = api.reler_e_registrar(cliente=self._cli(_Servidor([1, 2, 3])))
+        self.assertEqual(c.resultado, "atualizada")
+        u = User.objects.create_user("t_rel")
+        u.groups.add(Group.objects.get(name="Analista da Judicialização"))
+        self.client.force_login(u)
+        t = self.client.get(reverse("motor:atualizar")).content.decode()
+        self.assertIn("Releitura completa (de madrugada)", t)
+        self.assertIn("garantia: lida inteira, 0 mudados, 0 apagados lá, 2 novos", t)
+
+    def test_pagina_curta_sem_bater_o_total_e_apagados_demais_nao_apagam(self):
+        self._base(range(1, 200))
+
+        class Corta(_Servidor):
+            def total(self):
+                return len(self.ids) + 7  # o servidor cortou a última página: faltam registros
+        r = self._reler(Corta(list(range(1, 150))))
+        self.assertFalse(r["completo"])
+        self.assertIn("página curta", r["aviso"])
+        self.assertEqual(len(api.carregar("garantia")), 199)  # nada apagado
+        r = self._reler(_Servidor(list(range(1, 100))))  # sumiriam 100 de 199 (mais de 1%)
+        self.assertFalse(r["completo"])
+        self.assertIn("apagaria", r["aviso"])
+        self.assertEqual(len(api.carregar("garantia")), 199)
+
+    def test_rodizio_e_prazo_por_tamanho(self):
+        for s in ("garantia", "quitacao"):
+            api._gravar(s, pd.DataFrame({api.chave(s): [str(i) for i in range(1, 30)]}).astype("string"))
+        api._gravar_releitura("garantia", "2026-12-18T03:00:00")
+        srv = _Servidor(list(range(1, 30)))
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("garantia", "quitacao")}):
+            r = api.releitura(cliente=self._cli(srv))
+        self.assertEqual(list(r), ["quitacao", "garantia"])  # a relida há mais tempo primeiro
+        self.assertTrue(all(v["completo"] for v in r.values()))
+
+    def test_popen_que_falha_nao_trava_o_dia(self):
+        for s in api.SERVICOS:
+            api._gravar(s, pd.DataFrame({api.chave(s): ["1"]}).astype("string"))
+        with mock.patch("subprocess.Popen", side_effect=OSError("x")):
+            with self.assertRaises(OSError):
+                api.iniciar_releitura()
+        self.assertFalse(Conferencia.objects.filter(fonte_nome=api.NOME_RELEITURA).exists())
+
+    def test_tabela_que_nao_cabe_no_tempo_continua_no_dia_seguinte(self):
+        self._base(range(1, 2000), valor=7)
+        relogio = iter(range(0, 100000, 50))
+        with mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)):
+            r = self._reler(_Servidor(list(range(1, 2000))), prazo_s=400)
+        self.assertTrue(r["continua_amanha"])
+        lidos1 = r["lidos"]
+        r = self._reler(_Servidor(list(range(1, 2000))))  # dia seguinte: continua de onde parou
+        self.assertTrue(r["retomada"])
+        self.assertFalse(r["completo"])  # continuação não apaga nada (só a leitura inteira numa vez)
+        self.assertLess(r["lidos"], 1999 - lidos1 + 60)
+        df = api.carregar("garantia")
+        self.assertTrue((df["valor"] == (df["id-processo-garantia"].astype(int) * 10).astype(str)).all())  # tudo relido
+        r = self._reler(_Servidor(list(range(1, 2000))))  # terceiro dia: do início de novo, inteira
+        self.assertTrue(r["completo"])
+
+    def test_retomada_no_fim_e_falha_no_meio(self):
+        self._base(range(1, 101))
+        api._gravar_releitura("garantia", "x", {"start": 99, "anterior": 100})  # parou logo antes do fim
+        r = self._reler(_Servidor(list(range(1, 101))))
+        self.assertTrue(r["fim_da_tabela"])
+        self.assertIsNone(api._releituras()["garantia"]["retomar"])  # próxima recomeça do início (não trava)
+
+        class Cai(_Servidor):
+            def __call__(self, req, timeout=None, context=None):
+                if "<start>98</start>" in req.data.decode("utf-8"):
+                    raise urllib.error.HTTPError("u", 400, "x", {}, io.BytesIO(b"nada"))
+                return super().__call__(req, timeout, context)
+        self._base(range(1, 300), valor=7)
+        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+            c = api.reler_e_registrar(cliente=self._cli(Cai(list(range(1, 300)))))
+        self.assertEqual(c.resultado, "erro")
+        self.assertEqual(c.detalhe["servicos"]["garantia"]["lidos"], 99)  # o que leu antes de cair foi juntado
+        self.assertEqual(api._releituras()["garantia"]["retomar"], {"start": 98, "anterior": 99})
+        df = api.carregar("garantia")
+        self.assertEqual(df.loc[df["id-processo-garantia"] == "50", "valor"].iloc[0], "500")
+
+    def test_juncao_parcial_mantem_coluna_so_da_carga(self):
+        self._base(range(1, 2000), valor=7)
+        df = api.carregar("garantia"); df["so_csv"] = "x"; api._gravar("garantia", df.astype("string"))
+        relogio = iter(range(0, 100000, 50))
+        with mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)):
+            r = self._reler(_Servidor(list(range(1, 2000))), prazo_s=400)
+        self.assertFalse(r["completo"])
+        df = api.carregar("garantia")
+        self.assertTrue((df["so_csv"] == "x").all())
+
+    def test_tabela_sem_pagina_lida_nao_perde_a_vez(self):
+        for s in ("garantia", "quitacao"):
+            api._gravar(s, pd.DataFrame({api.chave(s): [str(i) for i in range(1, 30)]}).astype("string"))
+        relogio = iter(range(0, 10 ** 7, 1000))  # cada consulta ao relógio passa 1000 s: o tempo acaba antes da 1ª página
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("garantia", "quitacao")}), \
+                mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)):
+            api.releitura(cliente=self._cli(_Servidor(list(range(1, 30)))), prazo_s=10)
+        self.assertEqual(api._releituras(), {})
+        ponto = {"quando": "2026-12-16T03:00:00", "retomar": {"start": 9, "anterior": 10}}
+        api._gravar_releitura("garantia", ponto["quando"], ponto["retomar"])
+        api._gravar_releitura("quitacao", "2026-12-17T03:00:00")
+        relogio = iter(range(0, 10 ** 7, 1000))
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("garantia", "quitacao")}), \
+                mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)):
+            api.releitura(cliente=self._cli(_Servidor(list(range(1, 30)))), prazo_s=10)
+        self.assertEqual(api._releituras()["garantia"], ponto)  # nem o quando nem o ponto mudam
+        self.assertEqual(api._releituras()["quitacao"]["quando"], "2026-12-17T03:00:00")
+
+    def test_dados_inconsistentes_na_primeira_tabela_nao_para_as_outras(self):
+        for s in ("garantia", "quitacao"):
+            api._gravar(s, pd.DataFrame({api.chave(s): [str(i) for i in range(1, 30)]}).astype("string"))
+
+        class Fora(_Servidor):
+            def __call__(self, req, timeout=None, context=None):
+                self.garantia = "id-processo-garantia" in req.data.decode("utf-8").lower().replace("_", "-")
+                return super().__call__(req, timeout, context)
+
+            def ordena(self, ids):
+                return list(reversed(ids)) if self.garantia else ids  # garantia vem fora de ordem
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("garantia", "quitacao")}):
+            r = api.releitura(cliente=self._cli(Fora(list(range(1, 30)))))
+        self.assertIn("ordem", r["garantia"]["erro"])
+        self.assertTrue(r["quitacao"]["completo"])

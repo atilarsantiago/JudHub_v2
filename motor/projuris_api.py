@@ -3,7 +3,10 @@
 Fase 1 (este módulo): base própria do FarolJud, à parte, em JUDHUB_PASTA_DADOS/projuris_api/<servico>.parquet.
 - carga inicial: importa a extração completa feita pela outra frente (C:\\JudHub\\dados\\projuris\\extracao\\<servico>.csv),
   só das tabelas que ela terminou, sem duplicidade (um registro por chave);
-- incremental: pede ao ProJuris só os registros com ID acima do maior ID já guardado e faz upsert pela chave;
+- incremental (de hora em hora e antes de cada rodada): os serviços IGNORAM o filtro por ID (teste ao vivo de 17/12/2026);
+  lê em ordem crescente a partir da posição guardada (cursor.json), emendando as páginas, e faz upsert pela chave;
+- releitura completa (de madrugada, uma vez por dia, em outro processo): traz as mudanças em registros antigos e tira
+  da base o que foi apagado no ProJuris;
 - conferência: compara as contagens com as bases prontas do ProJuris que o motor usa.
 O motor NÃO lê esta base ainda: as prontas seguem valendo até a conferência bater número a número (e com o OK do Átila).
 
@@ -14,7 +17,10 @@ Protocolo combinado com a outra frente (a extração completa, extrair_projuris.
   (nem se houver processo extrair_projuris vivo);
 - o FarolJud grava projuris_api/sessao.json enquanto usa a API (renova a hora a cada página e apaga ao terminar, também
   em erro): antes de cada página ela confere esse arquivo, encerra a sessão dela e espera; parado há mais de 2 h conta
-  como abandonado.
+  como abandonado;
+- para pedir a vez à extração (uma janela para o FarolJud), crie projuris/parar_extracao.flag: ela para no fim da página
+  e sai; depois é preciso relançá-la (quem cuida da extração faz isso). O FarolJud NÃO cria esse arquivo sozinho: a
+  releitura e o incremental só usam o ProJuris quando a extração não está rodando.
 Usuário e senha vêm do arquivo de configuração (PROJURIS_*); nunca vão para log, registro ou tela.
 """
 import datetime as dt
@@ -522,6 +528,181 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
     return resumo
 
 
+def releitura(servicos=None, cliente=None, prazo_s=None):
+    """Relê as tabelas inteiras (de madrugada, uma vez por dia): traz as mudanças em registros antigos (liberada, paga,
+    estornada) que a busca de novidades não vê, e tira da base o que foi apagado no ProJuris.
+    Lê em ordem crescente desde o início. Cada página tem de começar num ID que já foi lido (ou antes): se começar
+    depois, a tabela andou para cima (apagado abaixo) e a leitura recua uma página, sem pular nada. Inclusões abaixo da
+    posição (ID antigo gravado tarde) podem ficar para a releitura seguinte.
+    Só com a tabela lida até o fim a base é trocada pelo que veio (inclusive sem os apagados). Sem chegar ao fim (tempo,
+    falha), o que veio é juntado por chave (as mudanças valem) e nada é apagado.
+    Recusa se a extração da outra frente estiver rodando; segura a trava (sessao.json) o tempo todo."""
+    servicos = list(servicos or SERVICOS)
+    fim = time.monotonic() + prazo_s if prazo_s else None
+    sem_base = [s for s in servicos if not arq_base(s).is_file()]
+    if sem_base:
+        raise ApiIndisponivel("sem carga inicial (importe a extração completa antes): " + ", ".join(sem_base))
+
+    def livre():
+        ocupado = extracao_rodando()
+        if ocupado:
+            raise ApiIndisponivel(f"não chamei o ProJuris: {ocupado}")
+    livre()
+    cli = cliente or Cliente()
+    _pegar_trava("FarolJud (releitura completa)")
+    resumo = {}
+    try:
+        cli.antes_de_repetir = livre
+        livre()
+        cli.entrar()
+        feitas = _releituras()
+        servicos = sorted(servicos, key=lambda x: feitas.get(x, {}).get("quando", ""))  # rodízio: a mais antiga primeiro
+        tamanho = {x: max(1, len(carregar(x) if arq_base(x).is_file() else [])) for x in servicos}
+        for i_s, s in enumerate(servicos):
+            k = chave(s)
+            lidos, start, anterior, paginas, recuos, alcancou, esperado = {}, 0, None, 0, 0, False, None
+            retomar = feitas.get(s, {}).get("retomar")  # a releitura anterior não chegou ao fim: continua de onde parou
+            try:
+                start, anterior = (int(retomar["start"]), int(retomar["anterior"])) if retomar else (0, None)
+            except (TypeError, KeyError, ValueError):
+                retomar, start, anterior = None, 0, None  # ponto de retomada ilegível: do início
+            do_inicio = not retomar  # só uma leitura do início ao fim numa vez só pode apagar
+            # o tempo que resta é dividido pelo tamanho das tabelas que faltam (uma grande não come o das outras)
+            resto = sum(tamanho[x] for x in servicos[i_s:])
+            fim_s = None if fim is None else time.monotonic() + max(0.0, fim - time.monotonic()) * tamanho[s] / resto
+            falha = None
+            try:
+                while True:
+                    if fim_s is not None and time.monotonic() > fim_s:
+                        break
+                    livre()
+                    _renovar_trava()
+                    regs = cli.pagina(s, start=start)
+                    paginas += 1
+                    if cli.ultimo_total is not None:
+                        esperado = cli.ultimo_total
+                    ids = [int(r[k]) for r in regs if str(r.get(k, "")).isdigit()]
+                    if len(ids) != len(regs):
+                        raise DadosInconsistentes(f"{s}: registro sem ID; parei")
+                    if any(b <= a for a, b in zip(ids, ids[1:])):
+                        raise DadosInconsistentes(f"{s}: o ProJuris não devolveu os registros em ordem crescente de ID")
+                    if anterior is not None and (not ids or ids[0] > anterior):
+                        # a página não alcança o último lido: a tabela andou para cima (apagados abaixo); recua
+                        recuos += 1
+                        if recuos > 1000 or start == 0:
+                            raise DadosInconsistentes(f"{s}: a tabela mudou demais durante a releitura; parei")
+                        start = max(0, start - POR_PAGINA)
+                        continue
+                    for r_, i in zip(regs, ids):
+                        if anterior is None or i > anterior:
+                            lidos[i] = r_
+                    if len(regs) < POR_PAGINA:
+                        # fim da tabela só se a própria resposta confirmar: posição + registros = total informado
+                        alcancou = cli.ultimo_total is not None and start + len(regs) == cli.ultimo_total
+                        if not alcancou:
+                            resumo.setdefault(s, {})["aviso"] = (f"página curta sem bater com o total ({start}+{len(regs)}"
+                                                                 f" x {cli.ultimo_total}): juntei sem apagar")
+                            start = None  # resposta suspeita: a próxima releitura recomeça do início
+                        break
+                    anterior, start = ids[-1], start + POR_PAGINA - 1
+            except DadosInconsistentes as e:
+                resumo[s] = {"lidos": len(lidos), "completo": False, "erro": str(e)[:300]}
+                alcancou = False
+                start = None  # a próxima releitura desta tabela recomeça do início
+            except (FalhaApi, ApiIndisponivel) as e:
+                falha = e  # rede, sessão ou a extração começou: junta o que leu, guarda de onde continuar e para tudo
+            agora_txt = dt.datetime.now().isoformat(timespec="seconds")
+            base = carregar(s)
+            antes = 0 if base is None else len(base)
+            r = resumo.setdefault(s, {})
+            r.update(lidos=len(lidos), paginas=paginas, esperados=esperado, antes=antes, retomada=not do_inicio)
+            velhos = set() if base is None else set(base[k].astype("int64"))
+            if alcancou and do_inicio and (not lidos and antes or len(velhos - set(lidos)) > max(5, antes // 100)):
+                # vazia, ou mais de 1% sumiria de uma vez: não confio na leitura; junta sem apagar e avisa
+                r["aviso"] = (f"a releitura apagaria {len(velhos - set(lidos))} de {antes} registros: juntei sem apagar"
+                              " (conferir no ProJuris)")
+                alcancou, start = False, None  # e a próxima recomeça do início
+            # não chegou ao fim: a próxima releitura continua daqui (chega ao fim em alguns dias, mesmo sem tempo)
+            continuar = None if alcancou or start is None or anterior is None else {"start": start, "anterior": anterior}
+            if lidos:
+                novos = pd.DataFrame(list(lidos.values())).astype("string")
+                if alcancou and do_inicio:
+                    ids_lidos = set(lidos)
+                    mudou = _mudancas(s, base, novos)
+                    nova = upsert(s, None, novos)  # a tabela inteira como está agora (sem os apagados lá)
+                    so_base = [c for c in (base.columns if base is not None else []) if c not in nova.columns]
+                    if so_base:  # coluna que só a carga inicial tinha: fica, pela chave
+                        nova = nova.merge(base[[k] + so_base].astype("string"), on=k, how="left")
+                    r.update(apagados=len(velhos - ids_lidos), novos=len(ids_lidos - velhos), mudados=mudou)
+                    _gravar(s, nova)
+                    _gravar_cursor(s, max(0, len(lidos) - 1), agora_txt)
+                    r.update(diferenca_total=(len(nova) - esperado) if esperado is not None else None)
+                else:
+                    r.update(mudados=_mudancas(s, base, novos))
+                    nova = upsert(s, base, novos)  # parcial ou continuação: as mudanças valem, nada é apagado
+                    so_base = [c for c in (base.columns if base is not None else []) if c not in novos.columns]
+                    if so_base:  # coluna que só a carga inicial tinha: o valor dela fica, pela chave
+                        nova = nova.drop(columns=so_base).merge(base[[k] + so_base].astype("string"), on=k, how="left")
+                    _gravar(s, nova)
+                r.update(depois=len(nova))
+            r.update(completo=bool(alcancou and do_inicio), fim_da_tabela=bool(alcancou), continua_amanha=bool(continuar))
+            # sem nenhuma página lida (acabou o tempo antes, ou falha logo na 1ª) a vez dela não passa: o "quando" fica
+            if paginas:
+                _gravar_releitura(s, agora_txt, continuar)
+            elif continuar != retomar:
+                _gravar_releitura(s, feitas.get(s, {}).get("quando", ""), continuar)
+            if r.get("fim_da_tabela") and not r.get("completo") and r.get("retomada"):
+                r["aviso"] = r.get("aviso") or ("tabela grande: lida em mais de uma madrugada; o que foi apagado lá "
+                                                "só sai daqui numa leitura inteira")
+            if falha is not None:
+                falha.resumo = resumo
+                raise falha
+    finally:
+        try:
+            cli.sair()
+        finally:
+            _soltar_trava()
+    return resumo
+
+
+def arq_releituras():
+    return pasta() / "releituras.json"
+
+
+def _releituras():
+    try:
+        d = json.loads(arq_releituras().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+
+
+def _gravar_releitura(servico, quando, retomar=None):
+    d = _releituras()
+    d[servico] = {"quando": quando, "retomar": retomar}
+    pasta().mkdir(parents=True, exist_ok=True)
+    tmp = arq_releituras().with_name("releituras.json.parcial")
+    tmp.write_text(json.dumps(d), encoding="utf-8")
+    os.replace(tmp, arq_releituras())
+
+
+def _mudancas(servico, base, novos):
+    """Quantos registros que já existiam vieram diferentes (alguma coluna mudou)."""
+    if base is None or not len(novos):
+        return 0
+    k = chave(servico)
+    cols = [c for c in novos.columns if c in base.columns]
+    a = base[cols].astype("string").fillna("").set_index(k)
+    b = novos[cols].astype("string").fillna("").set_index(k)
+    comum = a.index.intersection(b.index)
+    if not len(comum):
+        return 0
+    a, b = a.loc[comum].sort_index(), b.loc[comum].sort_index()
+    a = a[~a.index.duplicated()]
+    b = b[~b.index.duplicated()]
+    return int((a != b).any(axis=1).sum())
+
+
 def conferir_com_prontas(prontas):
     """Contagens da base da API x bases prontas do ProJuris (as que o motor usa). Só contagens: a conferência número a
     número (valores por processo) vem antes de o motor passar a usar a API."""
@@ -607,6 +788,84 @@ def buscou_ha_pouco():
     return idade < dt.timedelta(minutes=10) or (u.resultado == "erro" and idade < dt.timedelta(minutes=15))
 
 
+NOME_RELEITURA = "ProJuris (API): releitura"
+HORAS_RELEITURA = (2, 5)  # de madrugada (hora local): começa entre 2h e 5h
+PRAZO_RELEITURA_S = 3 * 3600
+
+
+def releitura_devida(agora=None):
+    """A releitura completa do dia ainda não começou e é madrugada (e o ProJuris está livre)."""
+    from django.utils import timezone
+
+    from .models import Conferencia
+    if not tem_carga_inicial():
+        return False
+    agora = agora or timezone.now()
+    if not (HORAS_RELEITURA[0] <= timezone.localtime(agora).hour < HORAS_RELEITURA[1]):
+        return False
+    ultima = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA).order_by("-quando").first()
+    if ultima is not None and ultima.quando > agora - dt.timedelta(hours=20):
+        return False
+    try:
+        d = json.loads(arq_sessao().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = None
+    return extracao_rodando() is None and not (d and _trava_viva(d))
+
+
+def iniciar_releitura():
+    """Começa a releitura em outro processo (leva de minutos a horas: a passada do agendador não fica presa). Registra o
+    início antes, para não começar duas no mesmo dia."""
+    import subprocess
+    import sys
+
+    from .models import Conferencia
+    marca = Conferencia.objects.create(fonte_nome=NOME_RELEITURA, resultado="iniciada", detalhe={})
+    try:
+        pasta_log = pasta() / "releituras"
+        pasta_log.mkdir(parents=True, exist_ok=True)
+        log = open(pasta_log / f"{dt.datetime.now():%Y-%m-%d_%H%M%S}.txt", "w", encoding="utf-8")
+    except BaseException:
+        marca.delete()  # não começou: a próxima passada tenta de novo
+        raise
+    try:
+        extra = {}
+        if sys.platform == "win32":
+            extra["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        else:
+            extra["start_new_session"] = True
+        p = subprocess.Popen([sys.executable, str(Path(settings.BASE_DIR) / "manage.py"), "projuris_api", "reler"],
+                             cwd=settings.BASE_DIR, env=dict(os.environ, PYTHONIOENCODING="utf-8"), stdout=log,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **extra)
+    except BaseException:
+        marca.delete()
+        raise
+    finally:
+        log.close()
+    return p.pid
+
+
+def reler_e_registrar(cliente=None, prazo_s=PRAZO_RELEITURA_S, servicos=None):
+    """A releitura com o registro na tela (Conferencia). Ocupado/fora do ar: aviso; tenta na madrugada seguinte."""
+    from .models import Conferencia
+    try:
+        r = releitura(servicos, cliente=cliente, prazo_s=prazo_s)
+        erros = {s: v["erro"] for s, v in r.items() if v.get("erro")}
+        resultado = "erro" if erros else ("atualizada" if all(v["completo"] for v in r.values()) else "incompleto")
+        detalhe = {"servicos": r}
+        if erros:
+            detalhe["erro"] = "; ".join(erros.values())[:300]
+    except ApiIndisponivel as e:
+        resultado, detalhe = "ocupado", {"motivo": str(e)[:300]}
+        if getattr(e, "resumo", None):
+            detalhe["servicos"] = e.resumo  # o que já foi relido antes de parar continua valendo
+    except Exception as e:
+        resultado, detalhe = "erro", {"erro": f"{type(e).__name__}: {e}"[:300]}
+        if getattr(e, "resumo", None):
+            detalhe["servicos"] = e.resumo
+    return Conferencia.objects.create(fonte_nome=NOME_RELEITURA, resultado=resultado, detalhe=detalhe)
+
+
 def incremental_devido(agora=None):
     from django.utils import timezone
 
@@ -625,5 +884,7 @@ def situacao():
     usa, motivo = pode_substituir_prontas()
     ok = Conferencia.objects.filter(fonte_nome=NOME_FONTE, resultado__in=("atualizada", "sem_mudanca")) \
         .order_by("-quando").first()
+    releitura_ = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA).exclude(resultado="iniciada") \
+        .order_by("-quando").first()
     return {"carga_inicial": tem_carga_inicial(), "ultima": ultima, "ultima_ok": ok, "usa_no_motor": usa,
-            "motivo": motivo}
+            "motivo": motivo, "releitura": releitura_}

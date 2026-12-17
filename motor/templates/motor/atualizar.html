@@ -36,6 +36,15 @@
     {% if u.resultado != "atualizada" and u.resultado != "sem_mudanca" and projuris_api.ultima_ok %}· última busca que deu certo: {{ projuris_api.ultima_ok.quando|date:"d/m/Y H:i" }}{% endif %}
   {% else %}Ainda não buscou: busca antes da próxima rodada do motor.{% endif %}</p>
   {% endwith %}
+  {% with r=projuris_api.releitura %}
+  <p>{% if r %}Releitura completa (de madrugada) {{ r.quando|date:"d/m/Y H:i" }}:
+    {% if r.resultado == "atualizada" %}<b style="color:#2e7d4f">feita</b>
+    {% elif r.resultado == "incompleto" %}<span class="aviso">em parte: nas tabelas não lidas até o fim, as mudanças lidas valem e nada foi apagado</span>
+    {% elif r.resultado == "ocupado" %}<span class="aviso">o ProJuris estava ocupado; tenta na madrugada seguinte</span>
+    {% else %}<span class="erro">com erro ({{ r.detalhe.erro|default:r.detalhe.motivo }}); tenta na madrugada seguinte</span>{% endif %}
+    {% for s, v in r.detalhe.servicos.items %}{% if v.mudados or v.apagados or v.novos or v.aviso or v.erro or not v.completo %}<br>· {{ s }}: {% if v.completo %}lida inteira{% elif v.fim_da_tabela %}continuação lida até o fim{% elif v.continua_amanha %}lida em parte, continua na próxima madrugada{% else %}não lida até o fim{% endif %}, {{ v.mudados|default:0 }} mudado{{ v.mudados|default:0|pluralize }}{% if v.completo %}, {{ v.apagados|default:0 }} apagado{{ v.apagados|default:0|pluralize }} lá, {{ v.novos|default:0 }} novo{{ v.novos|default:0|pluralize }}{% endif %}{% if v.aviso %} <span class="aviso">({{ v.aviso }})</span>{% endif %}{% if v.erro %} <span class="erro">({{ v.erro }})</span>{% endif %}{% endif %}{% endfor %}
+  {% else %}Releitura completa: ainda não rodou (roda de madrugada, uma vez por dia).{% endif %}</p>
+  {% endwith %}
   {% if not projuris_api.usa_no_motor %}<p class="suave">O motor ainda usa as bases prontas do ProJuris: a base da API só as substitui quando a conferência bater ({{ projuris_api.motivo }}).</p>{% endif %}
   {% endif %}
   <h3>Dados em uso nas telas</h3>
