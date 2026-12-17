@@ -1,0 +1,303 @@
+"""ProJuris pela API: cliente SOAP com servidor falso, carga inicial, upsert sem duplicidade e trava (sem rede)."""
+import io
+import json
+import shutil
+import tempfile
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+import pandas as pd
+from django.conf import settings
+from django.test import SimpleTestCase, override_settings
+
+from motor import projuris_api as api
+
+USU, SEN = "usuario_inventado", "senha_inventada_123"
+
+
+def _resp(corpo):
+    x = (f'<soapenv:Envelope xmlns:soapenv="{api.ENV}" xmlns:ns="{api.NS}"><soapenv:Body>{corpo}'
+         f'</soapenv:Body></soapenv:Envelope>')
+    return x.encode("iso-8859-1")
+
+
+class _Servidor:
+    """ProJuris falso: guarda os pedidos e responde páginas da tabela 'garantia' a partir do filtro de ID."""
+
+    def __init__(self, ids, falhas=()):
+        self.ids, self.pedidos, self.falhas = sorted(ids), [], list(falhas)
+
+    def __call__(self, req, timeout=None, context=None):
+        corpo = req.data.decode("utf-8")
+        self.pedidos.append(corpo)
+        if self.falhas:
+            raise self.falhas.pop(0)
+        if "IniciarSessao" in corpo:
+            return io.BytesIO(_resp("<ns:IniciarSessaoResponse><session>sess-1</session></ns:IniciarSessaoResponse>"))
+        if "EncerrarSessao" in corpo:
+            return io.BytesIO(_resp('<soapenv:Fault><faultstring>PJ002 sessão inválida</faultstring></soapenv:Fault>'))
+        import re
+        v1 = int(re.search(r"v1:\"(\d+)\"", corpo).group(1))
+        start = int(re.search(r"<start>(\d+)</start>", corpo).group(1))
+        acima = [i for i in self.ids if i > v1]
+        sel = self.ordena(acima)[start:start + api.POR_PAGINA]
+        if not sel:
+            return io.BytesIO(_resp("<soapenv:Fault><faultstring>Consulta não retornou registros.</faultstring>"
+                                    "</soapenv:Fault>"))
+        regs = "".join(f"<garantia-response><id-processo-garantia>{i}</id-processo-garantia><valor>{i * 10}</valor>"
+                       f"</garantia-response>" for i in sel)
+        return io.BytesIO(_resp(f"<ns:LazyListaResponse>{regs}<total>{self.total(acima)}</total></ns:LazyListaResponse>"))
+
+    def ordena(self, ids):
+        return ids
+
+    def total(self, acima):
+        return len(acima)
+
+
+class ProjurisApiTest(SimpleTestCase):
+    def setUp(self):
+        base = Path(settings.PASTA_DADOS) / "tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        self.raiz = Path(tempfile.mkdtemp(prefix="teste_pjapi_", dir=base))
+        self.ov = override_settings(PASTA_DADOS=self.raiz)
+        self.ov.enable()
+        self.ext = self.raiz / "projuris" / "extracao"
+        self.ext.mkdir(parents=True)
+        self.livre = mock.patch.object(api, "extracao_rodando", return_value=None)
+        self.livre.start()
+
+    def tearDown(self):
+        self.livre.stop()
+        self.ov.disable()
+        shutil.rmtree(self.raiz, ignore_errors=True)
+
+    def _csv(self, servico, ids, fim=True, total=None):
+        est = {"fim": fim, **({"total": total} if total is not None else {})}
+        (self.ext / f"estado_{servico}.json").write_text(json.dumps(est), encoding="utf-8")
+        linhas = ["id-processo-garantia;valor;obs"] + [f"{i};{i * 10};x" for i in ids]
+        csv = self.ext / f"{servico}.csv"
+        csv.write_text("\n".join(linhas), encoding="utf-8-sig")
+        import os
+        import time
+        t = time.time() + 1
+        os.utime(csv, (t, t))  # o CSV final é gravado depois do estado
+
+    def _cli(self, srv):
+        return api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+
+    def test_importa_so_extracao_concluida_e_sem_repetidos(self):
+        self._csv("garantia", [3, 1, 2, 2], fim=False)
+        self.assertFalse(api.importar_extracao("garantia")["importado"])
+        self._csv("garantia", [3, 1, 2, 2])
+        r = api.importar_extracao("garantia")
+        self.assertEqual((r["linhas_csv"], r["registros"], r["repetidos_no_csv"], r["maior_id"]), (4, 3, 1, 3))
+        self.assertEqual(list(api.carregar("garantia")["id-processo-garantia"]), ["1", "2", "3"])
+
+    def test_incremental_pagina_upsert_e_nao_duplica(self):
+        self._csv("garantia", range(1, 11))
+        api.importar_extracao("garantia")
+        srv = _Servidor(list(range(1, 131)))  # 120 novos: 3 páginas (50, 50, 20)
+        r = api.incremental(["garantia"], cliente=self._cli(srv))["garantia"]
+        self.assertEqual((r["antes"], r["recebidos"], r["depois"], r["maior_id"], r["paginas"]), (10, 120, 130, 130, 3))
+        df = api.carregar("garantia")
+        self.assertFalse(df["id-processo-garantia"].duplicated().any())
+        self.assertIn("EncerrarSessao", srv.pedidos[-1])  # fecha a sessão (o PJ002 ao fechar não é erro)
+        self.assertFalse(api.arq_sessao().exists())
+        # de novo: nada novo, nada repetido
+        r = api.incremental(["garantia"], cliente=self._cli(_Servidor(list(range(1, 131)))))["garantia"]
+        self.assertEqual((r["recebidos"], r["depois"]), (0, 130))
+
+    def test_senha_nunca_aparece_em_erro(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+
+        def falha(req, timeout=None, context=None):
+            return io.BytesIO(_resp(f"<soapenv:Fault><faultstring>PJ001 login {USU} {SEN} recusado em "
+                                    f"https://interno.invalido/x</faultstring></soapenv:Fault>"))
+        with self.assertRaises(api.FalhaApi) as e:
+            api.incremental(["garantia"], cliente=self._cli(falha))
+        self.assertIn("PJ001", str(e.exception))
+        for s in (USU, SEN, "interno.invalido"):
+            self.assertNotIn(s, str(e.exception))
+        self.assertFalse(api.arq_sessao().exists())
+
+    def test_novas_tentativas_em_falha_de_rede(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+        erro502 = urllib.error.HTTPError("u", 502, "x", {}, io.BytesIO(b""))
+        srv = _Servidor([1, 2], falhas=[TimeoutError(), erro502])
+        r = api.incremental(["garantia"], cliente=self._cli(srv))["garantia"]
+        self.assertEqual(r["depois"], 2)
+
+    def test_nao_chama_api_com_extracao_rodando_nem_sem_carga_inicial(self):
+        srv = _Servidor([1])
+        with self.assertRaises(api.ApiIndisponivel):
+            api.incremental(["garantia"], cliente=self._cli(srv))  # sem carga inicial
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+        with mock.patch.object(api, "extracao_rodando", return_value="extração em andamento (processo 1)"):
+            with self.assertRaises(api.ApiIndisponivel):
+                api.incremental(["garantia"], cliente=self._cli(srv))
+        self.assertEqual(srv.pedidos, [])  # nenhuma chamada ao ProJuris
+
+    def test_detecta_extracao_pelo_processo_e_pela_trava(self):
+        self.livre.stop()
+        try:
+            class P:
+                pid = 42
+                info = {"cmdline": ["python.exe", "-I", "-u", r"C:\x\extrair_projuris.py"]}
+            with mock.patch("psutil.process_iter", return_value=[P()]):
+                self.assertIn("42", api.extracao_rodando())
+            with mock.patch("psutil.process_iter", return_value=[]):
+                self.assertIsNone(api.extracao_rodando())
+                t = self.raiz / "projuris" / "extraindo.json"
+                import os
+                t.write_text(json.dumps({"pid": os.getpid(), "inicio": "x", "etapa": "processo"}), encoding="utf-8")
+                self.assertIn("processo", api.extracao_rodando())
+                t.write_text(json.dumps({"pid": 999999, "inicio": "x", "etapa": "processo"}), encoding="utf-8")
+                self.assertIsNone(api.extracao_rodando())  # órfã: o processo já morreu
+                t.write_text("{", encoding="utf-8")
+                self.assertIsNotNone(api.extracao_rodando())
+        finally:
+            self.livre.start()
+
+    def test_conferir_com_prontas(self):
+        self._csv("garantia", [1, 2, 3])
+        api.importar_extracao("garantia")
+        pr = self.raiz / "prontas" / "projuris" / "garantias"
+        pr.mkdir(parents=True)
+        pd.DataFrame({"x": [1, 2]}).to_parquet(pr / "2026-12-15.parquet")
+        r = api.conferir_com_prontas(self.raiz / "prontas")
+        self.assertEqual(r["garantia"], {"api": 3, "prontas": 2, "prontas_data": "2026-12-15", "diferenca": 1})
+        self.assertIsNone(r["quitacao"]["api"])
+
+    def test_importacao_recusa_csv_incompleto_ou_extracao_rodando(self):
+        self._csv("garantia", [1, 2, 3], total=4)
+        self.assertIn("informou 4", api.importar_extracao("garantia")["motivo"])
+        self._csv("garantia", [1, 2, 3], total=3)
+        import os
+        est = self.ext / "estado_garantia.json"
+        t = (self.ext / "garantia.csv").stat().st_mtime + 5
+        os.utime(est, (t, t))
+        self.assertIn("ainda não foi gravado", api.importar_extracao("garantia")["motivo"])
+        self._csv("garantia", [1, 2, 3], total=3)
+        with mock.patch.object(api, "extracao_rodando", return_value="extração (processo 9)"):
+            self.assertIn("rodando", api.importar_extracao("garantia")["motivo"])
+        self.assertTrue(api.importar_extracao("garantia")["importado"])
+
+    def test_para_se_o_servico_ignorar_o_filtro_de_id(self):
+        self._csv("garantia", [1, 2])
+        api.importar_extracao("garantia")
+
+        class Ignora(_Servidor):
+            def __call__(self, req, timeout=None, context=None):
+                corpo = req.data.decode("utf-8")
+                if "LazyLista" in corpo:
+                    req.data = corpo.replace('v1:"2"', 'v1:"0"').encode("utf-8")
+                return super().__call__(req, timeout, context)
+        with self.assertRaises(api.FalhaApi) as e:
+            api.incremental(["garantia"], cliente=self._cli(Ignora([1, 2, 3])))
+        self.assertIn("fora do filtro", str(e.exception))
+        self.assertEqual(len(api.carregar("garantia")), 2)  # nada gravado
+
+    def test_trava_unica_e_trava_velha_descartada(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+        import os
+        # trava de outro processo vivo: recusa sem chamar o ProJuris
+        with mock.patch.object(api, "_trava_viva", return_value=True):
+            api.arq_sessao().write_text(json.dumps({"pid": os.getpid() + 1, "criado": 1}), encoding="utf-8")
+            srv = _Servidor([1, 2])
+            with self.assertRaises(api.ApiIndisponivel):
+                api.incremental(["garantia"], cliente=self._cli(srv))
+            self.assertEqual(srv.pedidos, [])
+        self.assertTrue(api.arq_sessao().exists())  # não apagou a trava do outro
+        # trava de processo que já morreu: descartada
+        api.arq_sessao().write_text(json.dumps({"pid": 999999, "criado": 1}), encoding="utf-8")
+        r = api.incremental(["garantia"], cliente=self._cli(_Servidor([1, 2])))
+        self.assertEqual(r["garantia"]["depois"], 2)
+        self.assertFalse(api.arq_sessao().exists())
+
+    def test_sem_configuracao_nao_deixa_trava(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+        with mock.patch.dict("os.environ", {"PROJURIS_ENDERECO": "", "PROJURIS_USUARIO": "", "PROJURIS_SENHA": ""}):
+            with self.assertRaises(api.ApiIndisponivel):
+                api.incremental(["garantia"])
+        self.assertFalse(api.arq_sessao().exists())
+        with self.assertRaises(api.ApiIndisponivel):
+            api.Cliente("http://sem-tls.invalido", USU, SEN)
+
+    def test_limite_de_paginas_marca_incompleto(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+        r = api.incremental(["garantia"], cliente=self._cli(_Servidor(list(range(1, 200)))), max_paginas=2)["garantia"]
+        self.assertEqual((r["recebidos"], r["completo"]), (100, False))
+        r = api.incremental(["garantia"], cliente=self._cli(_Servidor(list(range(1, 200)))))["garantia"]
+        self.assertEqual((r["depois"], r["completo"]), (199, True))
+
+    def test_para_se_vier_fora_de_ordem_ou_faltando(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+
+        class Desc(_Servidor):
+            def ordena(self, ids):
+                return sorted(ids, reverse=True)
+        with self.assertRaises(api.FalhaApi) as e:
+            api.incremental(["garantia"], cliente=self._cli(Desc(list(range(1, 80)))))
+        self.assertIn("ordem crescente", str(e.exception))
+
+        class Falta(_Servidor):
+            def total(self, acima):
+                return len(acima) + 5
+        with self.assertRaises(api.FalhaApi) as e:
+            api.incremental(["garantia"], cliente=self._cli(Falta(list(range(1, 80)))))
+        self.assertIn("informou", str(e.exception))
+        self.assertEqual(len(api.carregar("garantia")), 1)  # nada gravado
+
+    def test_fora_do_ar_confere_a_extracao_antes_de_tentar_de_novo_e_login_nao_espera(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+        e503 = lambda: urllib.error.HTTPError("u", 503, "x", {}, io.BytesIO(b""))  # noqa: E731
+        # login com 503: desiste na hora, sem esperar 40 minutos
+        srv = _Servidor([1, 2], falhas=[e503()])
+        dormiu = []
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=dormiu.append)
+        with self.assertRaises(api.FalhaApi):
+            api.incremental(["garantia"], cliente=cli)
+        self.assertEqual(dormiu, [])
+        # 503 numa página: na volta da espera, a extração da outra frente começou -> não entra por cima
+        srv = _Servidor([1, 2])
+        cli = self._cli(srv)
+        real = srv.__call__
+        estado = {"n": 0}
+
+        def abrir(req, timeout=None, context=None):
+            if "LazyLista" in req.data.decode("utf-8") and estado["n"] == 0:
+                estado["n"] += 1
+                raise e503()
+            return real(req, timeout, context)
+        cli._abrir = abrir
+        ocupado = iter([None, None, None, "extração começou"])
+        with mock.patch.object(api, "extracao_rodando", side_effect=lambda: next(ocupado)):
+            with self.assertRaises(api.ApiIndisponivel):
+                api.incremental(["garantia"], cliente=cli)
+        self.assertFalse(api.arq_sessao().exists())
+
+    def test_trava_sai_mesmo_se_encerrar_a_sessao_falhar(self):
+        self._csv("garantia", [1])
+        api.importar_extracao("garantia")
+        srv = _Servidor([1, 2])
+        real = srv.__call__
+
+        def abrir(req, timeout=None, context=None):
+            if "EncerrarSessao" in req.data.decode("utf-8"):
+                raise urllib.error.HTTPError("u", 503, "x", {}, io.BytesIO(b""))
+            return real(req, timeout, context)
+        dormiu = []
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=abrir, dormir=dormiu.append)
+        api.incremental(["garantia"], cliente=cli)
+        self.assertEqual(dormiu, [])  # não espera 20 min para encerrar
+        self.assertFalse(api.arq_sessao().exists())
