@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block titulo %}Novas na PBL (relatórios diários) · FarolJud{% endblock %}
+{% block conteudo %}
+<div class="cartao">
+  <h2 style="margin-top:0">Novas na PBL desde a extração completa (relatórios diários)</h2>
+  <p class="suave">Liminares e bloqueios dos relatórios diários que a PBL manda por e-mail, com ID acima do maior ID da extração completa em uso. Cada registro entra uma vez (vale o relatório mais novo). Quando chega uma extração completa nova, os que ela já tem saem daqui sozinhos.
+  <b>Estes números não entram no painel gerencial</b>: são um aviso do que já chegou e ainda não está nele.</p>
+  {% if fonte %}<p class="suave">Pasta dos relatórios: <code>{{ fonte.caminho }}</code>{% if not fonte.ativa %} (fonte inativa){% endif %} · conferida a cada {{ fonte.intervalo_min }} min{% if fonte.ultima_conferencia %} · última conferência {{ fonte.ultima_conferencia|date:"d/m/Y H:i" }}{% endif %}{% if fonte.situacao == "erro" %} · <span class="erro">{{ fonte.erro }}</span>{% elif fonte.erro %} · <span class="aviso">{{ fonte.erro }}</span>{% endif %}</p>{% endif %}
+  {% if erro %}<p class="erro">Não consegui ler a base dos relatórios diários ({{ erro }}).</p>
+  {% elif not r %}<p class="aviso">Ainda não há relatórios diários lidos. Salve os .zip (ou .xlsm) que chegam por e-mail na pasta acima; o FarolJud confere sozinho.</p>
+  {% else %}
+  <p>Atualizado em {{ r.gerado_em|slice:"8:10" }}/{{ r.gerado_em|slice:"5:7" }} às {{ r.gerado_em|slice:"11:16" }}.{% for a in r.avisos %}<br><span class="aviso">Aviso: {{ a }}</span>{% endfor %}</p>
+  {% for t in r.tipos %}
+  <h3>{{ t.rotulo }}: {{ t.n }} nova{{ t.n|pluralize:"s" }}{% if t.tipo == "bloqueio" and t.n %} · R$ {{ t.valor|floatformat:"2g" }} bloqueados{% endif %}</h3>
+  <p class="suave">Extração completa em uso: {{ t.extracao_data|default:"(não encontrada)" }}, maior ID {{ t.extracao_maior_id|default:"?" }}{% if t.ids %} · IDs novos {{ t.ids.0 }} a {{ t.ids.1 }}{% endif %}</p>
+  {% if t.n %}
+  <div style="display:flex;flex-wrap:wrap;gap:24px">
+    <table class="tabela"><thead><tr><th>Criada em</th><th>Qtde</th></tr></thead><tbody>{% for d, n in t.por_dia %}<tr><td>{{ d }}</td><td>{{ n }}</td></tr>{% endfor %}</tbody></table>
+    <table class="tabela"><thead><tr><th>Classificação</th><th>Qtde</th></tr></thead><tbody>{% for d, n in t.por_classificacao %}<tr><td>{{ d }}</td><td>{{ n }}</td></tr>{% endfor %}</tbody></table>
+    <table class="tabela"><thead><tr><th>Atualmente com</th><th>Qtde</th></tr></thead><tbody>{% for d, n in t.por_com %}<tr><td>{{ d }}</td><td>{{ n }}</td></tr>{% endfor %}</tbody></table>
+  </div>
+  {% endif %}
+  {% endfor %}
+  {% if ver_processos and r.linhas %}
+  <h3>Lista</h3>
+  <div style="overflow-x:auto"><table class="tabela">
+    <thead><tr><th>Tipo</th><th>ID</th><th>Criada em</th><th>Processo</th><th>Solicitação</th><th>Valor bloqueado</th><th>Classificação</th><th>Atualmente com</th><th>Relatório</th></tr></thead>
+    <tbody>{% for l in r.linhas %}<tr><td>{{ l.tipo }}</td><td>{{ l.id }}</td><td>{{ l.criado_em|date:"d/m/Y" }}</td><td>{{ l.numero_processo|default:"" }}</td><td>{{ l.tipo_solicitacao|default:"" }}</td><td>{% if l.valor_bloqueio %}{{ l.valor_bloqueio|floatformat:"2g" }}{% endif %}</td><td>{{ l.classificacao|default:"" }}</td><td>{{ l.atualmente_com|default:"" }}</td><td class="suave">{{ l.relatorio }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

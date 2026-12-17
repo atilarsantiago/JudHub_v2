@@ -325,6 +325,8 @@ def conferir(fonte, esperar_s=ESPERA_ESTAVEL_S):
     try:
         if fonte.formato == Fonte.Formato.PLANILHA:
             conf = _conferir_planilha(fonte, esperar_s)
+        elif fonte.formato == Fonte.Formato.DIARIOS:
+            conf = _conferir_diarios(fonte)
         else:
             conf = _conferir_prontas(fonte, esperar_s)
     except FonteIndisponivel as e:
@@ -358,6 +360,39 @@ def conferir(fonte, esperar_s=ESPERA_ESTAVEL_S):
     if pub is not None:
         pub.concluir()  # só depois de gravada a conferência: se parar antes, o agendador desfaz e confere de novo
     return conf
+
+
+def _prontas_em_uso():
+    """As bases prontas que o motor leria agora (a área das fontes, se completa; senão, a consolidação)."""
+    from . import execucao as ex
+    area = Path(settings.AREA_FONTES) / "prontas"
+    if (area / "publicando.json").exists():
+        raise FonteMudando("as bases do FarolJud estão sendo atualizadas: confere de novo em seguida")
+    return area if (area / "pronta.json").is_file() else ex.prontas_da_consolidacao()
+
+
+def _conferir_diarios(fonte):
+    """Relatórios diários da PBL: quando a lista de arquivos da pasta ou a extração completa em uso muda, refaz a base
+    à parte (motor/pbl_diarios.py). Não publica nada na área do motor e não pede rodada: os números do motor não mudam."""
+    from . import pbl_diarios
+    pasta = Path(fonte.caminho)
+    if not pasta.is_dir():
+        raise FonteIndisponivel(f"pasta não encontrada: {pasta}")
+    prontas = _prontas_em_uso()
+    lista = [[a.name, a.stat().st_size, a.stat().st_mtime_ns] for a in pbl_diarios.listar(pasta)]
+    extracao = {t: [[str(p), p.stat().st_size, p.stat().st_mtime_ns]
+                    for p in sorted(Path(prontas, "pbl", t).glob("????-??-??.parquet"))[-1:]]
+                for t in ("liminares", "bloqueios")}
+    assinatura = {"caminho": str(pasta), "arquivos": lista, "extracao": extracao}
+    if fonte.assinatura == assinatura and pbl_diarios.arq_base().is_file():
+        fonte.situacao, fonte.erro = Fonte.Situacao.SEM_MUDANCA, ""
+        return _registrar(fonte, "sem_mudanca", "pbl_diarios")
+    r = pbl_diarios.consolidar(pasta, prontas)
+    fonte.assinatura, fonte.ultima_mudanca = assinatura, timezone.now()
+    fonte.situacao = Fonte.Situacao.ATUALIZADA
+    fonte.erro = ("Avisos: " + "; ".join(r["avisos"]))[:2000] if r["avisos"] else ""
+    return _registrar(fonte, "atualizada", "pbl_diarios", arquivos=r["arquivos"], liminares=r["liminares"],
+                      bloqueios=r["bloqueios"], extracao=r["extracao"], avisos=len(r["avisos"]))
 
 
 def _estavel(p, esperar_s):
@@ -716,13 +751,17 @@ def limpar_rodadas_antigas(agora=None):
     return apagadas
 
 
-def caminho_permitido(caminho):
+def caminho_permitido(caminho, formato=None):
     """Uma fonte só é lida: não pode apontar para dentro de C:\\JudHub\\dados (onde o JudHub grava), nem chegar lá por um
-    caminho de rede desta mesma máquina."""
+    caminho de rede desta mesma máquina. Exceção: os relatórios diários da PBL podem ficar na caixa de entrada
+    C:\\JudHub\\dados\\pbl_diarios (e subpastas), onde o FarolJud só lê."""
     texto = str(caminho).strip()
     if texto.startswith(("\\\\", "//")):
         host = re.split(r"[\\/]", texto.lstrip("\\/"), maxsplit=1)[0].lower()
         if host in ("localhost", "127.0.0.1", "::1", ".", "?", os.environ.get("COMPUTERNAME", "").lower()) or "$" in texto:
             return False
     p = Path(texto).resolve()
-    return not p.is_relative_to(Path(settings.PASTA_DADOS).resolve())
+    dados = Path(settings.PASTA_DADOS).resolve()
+    if formato == Fonte.Formato.DIARIOS and p.is_relative_to(dados / "pbl_diarios"):
+        return True
+    return not p.is_relative_to(dados)
