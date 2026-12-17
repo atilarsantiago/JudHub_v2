@@ -18,6 +18,7 @@ from auditoria.models import RegistroAuditoria
 from contas.perfis import ADMINISTRADOR, ANALISTA, GESTAO
 from motor import atualizacao, fontes
 from motor import execucao as ex
+from motor.management.commands import agendador as cmd_agendador
 from motor.models import Conferencia, Fonte
 
 
@@ -546,6 +547,97 @@ class AgendadorTest(TestCase):
             f.refresh_from_db()
             self.assertEqual(f.situacao, Fonte.Situacao.NOVA)
             self.assertFalse(Conferencia.objects.exists())
+
+    def test_pedido_da_tela_confere_todas_as_fontes_e_roda_em_nome_de_quem_pediu(self, _fechar):
+        with _Pastas() as t:
+            orig = t.origem / "pbl"
+            _tocar(orig / "liminares" / "2026-12-15.parquet", b"x")
+            futuro = timezone.now() + dt.timedelta(hours=1)  # nenhuma vencida: só o pedido faz conferir
+            f1 = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig), proxima=futuro)
+            f2 = _fonte(nome="Desligada", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS, caminho=str(orig), ativa=False)
+            nulo = open(os.devnull, "w")
+            with mock.patch.object(atualizacao, "iniciar") as iniciar:
+                call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
+                iniciar.assert_not_called()  # sem pedido e sem fonte vencida: nada
+                atualizacao.pedir("a_analista")
+                self.assertEqual(atualizacao.pedir("outro")["usuario"], "a_analista")  # pedido em aberto vale
+                with mock.patch.object(fontes, "conferir", wraps=fontes.conferir) as conferir:
+                    call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
+                self.assertEqual([c.args[0].pk for c in conferir.call_args_list], [f1.pk])  # todas as ativas
+                iniciar.assert_called_once_with("a_analista")  # mesmo com a área incompleta, como o botão sempre fez
+                self.assertIsNone(atualizacao.ler_pedido())
+                self.assertEqual(Conferencia.objects.get(resultado="rodada_iniciada").detalhe["pedido_por"], "a_analista")
+                call_command("agendador", "--uma-vez", "--sem-espera", stdout=nulo)
+                self.assertEqual(iniciar.call_count, 1)  # pedido atendido uma vez só
+            f2.refresh_from_db()
+            self.assertEqual(f2.situacao, Fonte.Situacao.NOVA)
+
+    def test_pedido_espera_rodada_em_andamento_e_pedido_velho_sai(self, _fechar):
+        with _Pastas():
+            atualizacao.pedir("a_analista")
+            atualizacao._criar({"codigo": "c", "pid": os.getpid(), "usuario": "alguém", "desde": ""})
+            try:
+                with mock.patch.object(atualizacao, "iniciar") as iniciar:
+                    call_command("agendador", "--uma-vez", "--sem-espera", stdout=open(os.devnull, "w"))
+                    iniciar.assert_not_called()
+                self.assertIsNotNone(atualizacao.ler_pedido())  # fica para depois da rodada
+            finally:
+                atualizacao.soltar("c")
+            velho = (dt.datetime.now() - dt.timedelta(hours=3, minutes=1)).isoformat(timespec="seconds")
+            atualizacao.arq_pedido().write_text('{"usuario": "x", "quando": "%s"}' % velho, encoding="utf-8")
+            self.assertIsNone(atualizacao.ler_pedido())
+            self.assertFalse(atualizacao.arq_pedido().exists())
+
+    def test_pedido_tomado_antes_de_iniciar_e_devolvido_se_outra_rodada_comecou(self, _fechar):
+        with _Pastas():
+            atualizacao.pedir("a_analista")
+            cmd = cmd_agendador.Command()
+            with mock.patch.object(atualizacao, "iniciar", side_effect=atualizacao.JaRodando("outra")):
+                cmd._rodar_pedido(atualizacao.ler_pedido())
+            self.assertEqual(atualizacao.ler_pedido()["usuario"], "a_analista")  # volta a valer
+            self.assertFalse(Conferencia.objects.exists())
+            def apagar_falha(*a, **k):
+                raise PermissionError("arquivo aberto pela página")
+            with mock.patch.object(atualizacao, "iniciar") as iniciar, mock.patch.object(atualizacao.time, "sleep"), \
+                    mock.patch.object(atualizacao.Path, "unlink", apagar_falha):
+                cmd._rodar_pedido(atualizacao.ler_pedido())
+                cmd._rodar_pedido(atualizacao.ler_pedido())
+            self.assertEqual(iniciar.call_count, 1)  # mesmo sem conseguir apagar, o pedido não gera segunda rodada
+            self.assertIsNone(atualizacao.ler_pedido())
+            self.assertEqual(Conferencia.objects.get(resultado="rodada_iniciada").detalhe["pedido_por"], "a_analista")
+
+    def test_tela_com_agendador_parado_roda_direto_e_descarta_pedido(self, _fechar):
+        self.client.force_login(_usuario("a_analista", ANALISTA))
+        with _Pastas(), mock.patch("motor.management.commands.agendador.agendador_vivo", return_value=None), \
+                mock.patch.object(atualizacao, "iniciar") as iniciar:
+            atualizacao.pedir("a_analista")
+            r = self.client.get(reverse("motor:atualizar"))
+            self.assertNotContains(r, "Pedido recebido")
+            self.assertContains(r, "atualização automática está desligada")
+            self.assertEqual(self.client.post(reverse("motor:atualizar")).status_code, 302)
+            iniciar.assert_called_once_with("a_analista")
+            self.assertIsNone(atualizacao.ler_pedido())
+
+    def test_tela_com_agendador_antigo_sem_pedidos_roda_direto(self, _fechar):
+        self.client.force_login(_usuario("a_analista", ANALISTA))
+        with _Pastas(), mock.patch("motor.management.commands.agendador.agendador_vivo", return_value={"pid": 1}), \
+                mock.patch.object(atualizacao, "iniciar") as iniciar:
+            self.assertEqual(self.client.post(reverse("motor:atualizar")).status_code, 302)
+            iniciar.assert_called_once_with("a_analista")  # agendador de antes desta versão não atende pedidos
+            self.assertIsNone(atualizacao.ler_pedido())
+
+    def test_tela_com_agendador_ligado_grava_pedido_sem_rodar_direto(self, _fechar):
+        self.client.force_login(_usuario("a_analista", ANALISTA))
+        with _Pastas(), mock.patch("motor.management.commands.agendador.agendador_vivo", return_value={"pid": 1, "atende_pedidos": True}), \
+                mock.patch.object(atualizacao, "iniciar") as iniciar:
+            f = _fonte(nome="PBL", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.PRONTAS,
+                       proxima=timezone.now() + dt.timedelta(hours=1))
+            self.assertEqual(self.client.post(reverse("motor:atualizar")).status_code, 302)
+            iniciar.assert_not_called()
+            self.assertEqual(atualizacao.ler_pedido()["usuario"], "a_analista")
+            f.refresh_from_db()
+            self.assertTrue(f.vencida())
+            self.assertContains(self.client.get(reverse("motor:atualizar")), "Pedido recebido")
 
     def test_um_agendador_por_maquina(self, _fechar):
         with _Pastas() as t:

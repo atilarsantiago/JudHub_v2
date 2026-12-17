@@ -95,10 +95,15 @@ class Command(BaseCommand):
                 return
             self._trava_presa = None
         agora = timezone.now()
-        vencidas = [f for f in Fonte.objects.filter(ativa=True) if f.vencida(agora)]
+        pedido = atualizacao.ler_pedido()  # botão "Atualizar agora": confere todas as fontes e roda o motor em seguida
+        ativas = list(Fonte.objects.filter(ativa=True))
+        vencidas = ativas if pedido else [f for f in ativas if f.vencida(agora)]
+        conferiu = False
         if (vencidas or fontes.publicacao_pendente() is not None) and atualizacao.ler_trava() is None:
-            self._conferir(vencidas, esperar_s)
-        if self._rodada_devida(agora) and atualizacao.ler_trava() is None:
+            conferiu = self._conferir(vencidas, esperar_s)
+        if pedido and (conferiu or not vencidas) and atualizacao.ler_trava() is None:
+            self._rodar_pedido(pedido)
+        elif self._rodada_devida(agora) and atualizacao.ler_trava() is None:
             self._rodar_motor()
         if agora.minute < 2:  # uma vez por hora, mais ou menos
             fontes.limpar_copias_antigas()
@@ -126,7 +131,7 @@ class Command(BaseCommand):
             atualizacao._criar({"codigo": codigo, "pid": os.getpid(), "usuario": f"{QUEM} (conferindo as fontes)",
                                 "desde": dt.datetime.now().isoformat(timespec="seconds")})
         except atualizacao.JaRodando:
-            return  # começou uma rodada agora: confere na próxima passada
+            return False  # começou uma rodada agora: confere na próxima passada
         try:
             # publicação que parou no meio: desfaz (a área volta ao conjunto anterior) e confere essas fontes primeiro
             refazer = fontes.recuperar_publicacao()
@@ -148,6 +153,27 @@ class Command(BaseCommand):
             atualizacao.soltar(codigo)
             if (atualizacao.ler_trava() or {}).get("codigo") == codigo:
                 self._trava_presa = codigo
+        return True
+
+    def _rodar_pedido(self, pedido):
+        """Pedido da tela: as fontes acabaram de ser conferidas; roda o motor em nome de quem pediu, mesmo sem mudança
+        (quem clica quer a rodada) e mesmo com a área incompleta (aí o motor lê a consolidação, como o botão sempre fez)."""
+        mudaram = list(Fonte.objects.filter(aguardando_rodada=True).values_list("nome", flat=True))
+        pedido = atualizacao.tomar_pedido()  # tomado antes de iniciar: um pedido nunca vira duas rodadas
+        if pedido is None:
+            return
+        try:
+            atualizacao.iniciar(pedido["usuario"])
+        except atualizacao.JaRodando:
+            atualizacao.devolver_pedido()  # outra rodada começou antes: o pedido volta a valer
+            return
+        except BaseException:
+            atualizacao.devolver_pedido()
+            raise
+        atualizacao.concluir_pedido()
+        Conferencia.objects.create(fonte_nome="(motor)", resultado="rodada_iniciada",
+                                   detalhe={"fontes": mudaram, "pedido_por": pedido["usuario"]})
+        self.stdout.write(f"{timezone.localtime():%d/%m %H:%M} rodada pedida por {pedido['usuario']} iniciada")
 
     def _rodar_motor(self):
         mudaram = list(Fonte.objects.filter(aguardando_rodada=True).values_list("nome", flat=True))
@@ -179,7 +205,7 @@ class Command(BaseCommand):
                     pass
                 continue
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"pid": os.getpid(), "criado": _inicio_do_processo(os.getpid()),
+                json.dump({"pid": os.getpid(), "criado": _inicio_do_processo(os.getpid()), "atende_pedidos": True,
                            "desde": dt.datetime.now().isoformat(timespec="seconds")}, f)
             return
         raise CommandError("Não consegui marcar o agendador como ativo.")
@@ -189,7 +215,9 @@ class Command(BaseCommand):
         try:
             d = json.loads(a.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            d = {"pid": os.getpid()}
+            # leitura falhou (a página lendo o arquivo neste instante): o sinal fica para a próxima passada. Regravar sem
+            # "criado" faria as telas acharem que o agendador está parado
+            return
         if d.get("pid") != os.getpid():
             raise CommandError("Outro agendador assumiu nesta máquina; este sai.")
         d["ultimo_sinal"] = dt.datetime.now().isoformat(timespec="seconds")

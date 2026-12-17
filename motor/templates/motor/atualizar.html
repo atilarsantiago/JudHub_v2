@@ -1,14 +1,18 @@
 {% extends "base.html" %}
 {% block titulo %}Atualizar os dados · FarolJud{% endblock %}
 {% block conteudo %}
-{% if rodando %}<meta http-equiv="refresh" content="15">{% endif %}
+{% if rodando or pedido or conferindo %}<meta http-equiv="refresh" content="15">{% endif %}
 <div class="cartao">
   <h2 style="margin-top:0">Atualizar os dados</h2>
-  <p>Roda o motor gerencial sobre as bases mais recentes da pasta das bases prontas e o histórico mais recente do painel de auditoria. Gera o painel (versões interna e externa) e a base da busca. Leva de 3 a 5 minutos; o painel e a busca continuam mostrando a rodada anterior até a nova ficar pronta.</p>
+  <p>Primeiro confere na hora <b>todas as fontes de dados</b> (planilha, PBL, ProJuris, deliberação) e traz o que mudou; depois roda o motor gerencial com essas bases e o histórico mais recente do painel de auditoria. Gera o painel (versões interna e externa) e a base da busca. Leva alguns minutos (mais, se a planilha mudou e precisa ser convertida); o painel e a busca continuam mostrando a rodada anterior até a nova ficar pronta.</p>
+  {% if not agendador %}<p class="aviso">A atualização automática está desligada: o botão roda o motor com as bases como estão, sem conferir as fontes. Abra o FarolJud pelo ícone "Abrir FarolJud" para ligá-la.</p>{% endif %}
   {% if aviso %}<p class="aviso">{{ aviso }}</p>{% endif %}
-  {% if rodando %}
+  {% if pedido %}
+    <p class="aviso"><b>Pedido recebido</b> de {{ pedido.usuario }} às {{ pedido.quando|slice:"11:16" }}: conferindo as fontes; o motor começa em seguida. Esta página se atualiza sozinha.</p>
+  {% elif rodando %}
     <p class="aviso"><b>Rodando</b>, pedida por {{ rodando.usuario }} em {{ rodando.desde|slice:"11:16" }}. Esta página se atualiza sozinha.</p>
   {% else %}
+    {% if conferindo %}<p class="suave">A atualização automática está conferindo as fontes agora.</p>{% endif %}
     <form method="post">{% csrf_token %}<button type="submit">Atualizar agora</button></form>
   {% endif %}
   <h3>Última tentativa</h3>

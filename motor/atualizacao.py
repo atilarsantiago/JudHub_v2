@@ -174,6 +174,92 @@ def soltar(codigo):
                 time.sleep(0.5)
 
 
+# ---- pedido de atualização completa (botão "Atualizar agora" com o agendador ligado) -----------------------------------
+# O botão não roda o motor direto: grava o pedido e o agendador, na passada seguinte (até 1 minuto), confere TODAS as fontes
+# ativas (puxa o que mudou) e só então roda o motor em nome de quem pediu. Assim "Atualizar" usa sempre o que há de mais novo.
+PEDIDO_VALIDADE_S = 3 * 60 * 60  # sobra antiga (o agendador estava parado): descartada. Agendador parado: a tela já descarta
+
+
+def arq_pedido():
+    return Path(settings.PASTA_DADOS) / "motor" / "pedido_atualizar.json"
+
+
+def ler_pedido():
+    """O pedido em aberto ({"usuario", "quando"}) ou None. Pedido velho demais é descartado."""
+    a = arq_pedido()
+    try:
+        p = json.loads(a.read_text(encoding="utf-8"))
+        quando = dt.datetime.fromisoformat(p["quando"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if (dt.datetime.now() - quando).total_seconds() > PEDIDO_VALIDADE_S:
+        apagar_pedido()
+        return None
+    return p
+
+
+def _arq_atendendo():
+    return arq_pedido().with_name("pedido_atualizar.atendendo.json")
+
+
+def tomar_pedido():
+    """O agendador toma o pedido ANTES de iniciar a rodada (renomeia para .atendendo): um pedido nunca gera duas rodadas,
+    mesmo que apagar o arquivo falhe depois. Devolve o pedido tomado ou None."""
+    p = ler_pedido()
+    if p is None:
+        return None
+    for _ in range(5):  # no Windows, a página pode estar lendo o arquivo neste instante
+        try:
+            os.replace(arq_pedido(), _arq_atendendo())
+            return p
+        except FileNotFoundError:
+            return None
+        except OSError:
+            time.sleep(0.5)
+    return None  # não conseguiu tomar: tenta na próxima passada
+
+
+def devolver_pedido():
+    """A rodada não começou (outra começou antes): o pedido volta a valer."""
+    try:
+        os.replace(_arq_atendendo(), arq_pedido())
+    except OSError:
+        pass
+
+
+def concluir_pedido():
+    _apagar(_arq_atendendo())
+
+
+def pedir(usuario):
+    """Grava o pedido (se já houver um em aberto, ele vale: devolve o existente)."""
+    atual = ler_pedido()
+    if atual:
+        return atual
+    p = {"usuario": usuario, "quando": dt.datetime.now().isoformat(timespec="seconds")}
+    a = arq_pedido()
+    a.parent.mkdir(parents=True, exist_ok=True)
+    parcial = a.with_name(a.name + ".parcial")
+    parcial.write_text(json.dumps(p), encoding="utf-8")
+    os.replace(parcial, a)
+    return p
+
+
+def _apagar(a):
+    for _ in range(5):  # no Windows, a página pode estar lendo o arquivo neste instante
+        try:
+            a.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.5)
+
+
+def apagar_pedido():
+    _apagar(arq_pedido())
+
+
 def iniciar(usuario):
     """Chamado pela tela: cria a trava e inicia o rodar_motor em segundo plano. JaRodando se já houver um."""
     codigo = secrets.token_hex(8)
