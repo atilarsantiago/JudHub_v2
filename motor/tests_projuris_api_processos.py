@@ -191,6 +191,7 @@ class ProcessosTest(Base):
         pm.ligar(True, "t"); pm.ligar(True, "t", "processos")
         p, info = pm.preparar_para_rodada(self.prontas, self.raiz / "r1", hoje=dt.date.today())
         self.assertTrue(info["usada"])  # o financeiro entra
+        self.assertIn("lista de processos", info["datas"])  # com a lista de reserva, e a data dela
         self.assertFalse(info["processos"]["usada"])
         self.assertIn("releitura completa de 'processo'", info["processos"]["motivo"])
         self.assertEqual(sorted(a.name for a in (p / "projuris" / "processos").glob("*.parquet")), ["2026-12-15.parquet"])

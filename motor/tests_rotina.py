@@ -153,9 +153,16 @@ class RotinaAuditoriaTest(RotinaTest):
         self.assertTrue(Conferencia.objects.filter(fonte_nome=cmd.NOME_ROTINA).exists())
 
     def test_rotina_busca_mesmo_com_busca_recente(self):
+        # sem ninguém esperando: o prazo inteiro, para trazer tudo
+        self._busca_do_pedido(cmd.ROTINA, True).assert_called_once_with(api.PRAZO_S)
+
+    def test_pedido_da_tela_busca_com_prazo_curto(self):
+        self._busca_do_pedido("t_ana", False).assert_called_once_with(api.PRAZO_ANTES_DA_RODADA_S)
+
+    def _busca_do_pedido(self, quem, buscou):
         c = cmd.Command()
-        atualizacao.pedir(cmd.ROTINA)
-        with mock.patch.object(cmd.projuris_api, "buscou_ha_pouco", return_value=True), \
+        atualizacao.pedir(quem)
+        with mock.patch.object(cmd.projuris_api, "buscou_ha_pouco", return_value=buscou), \
                 mock.patch.object(cmd.timezone, "now", return_value=_hora(14, 0)), \
                 mock.patch.object(c, "_conferir", return_value=True), mock.patch.object(c, "_projuris_api") as busca, \
                 mock.patch.object(c, "_rodar_pedido"), \
@@ -165,7 +172,7 @@ class RotinaAuditoriaTest(RotinaTest):
             c.stdout = io.StringIO()
             c._trava_presa = None
             c.passada(0)
-        busca.assert_called_once_with(api.PRAZO_S)  # sem ninguém esperando: o prazo inteiro, para trazer tudo
+        return busca
 
     def test_pedido_perdido_aparece(self):
         p = Conferencia.objects.create(fonte_nome=cmd.NOME_ROTINA, resultado="pedida", detalhe={"dia": "2026-12-18"})
