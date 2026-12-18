@@ -115,7 +115,7 @@ class DatasDasBasesTest(SimpleTestCase):
     def test_cada_base_com_a_sua_data(self):
         for externo in (False, True):
             html = painel.montar_html(b'{"x": 1}', externo=externo)
-            self.assertIn("dbr(D.meta.bases['projuris/garantias'])", html)
+            self.assertIn("dbr(DPJ('garantias'))", html)
             self.assertNotIn("base de ' + dbr(D.meta.tot.lim.base)", html)
             self.assertNotIn("'Bases: ProJuris ' + dbr(", html)
             self.assertNotIn("situação em ' + FOTOS.map(dbr)", html)

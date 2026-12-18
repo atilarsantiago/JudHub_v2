@@ -36,9 +36,11 @@ async function petLoad(){ if (PETM) return PETM; const I = await iaLoad(), s = I
 # na versão externa não há tabela por processo: o filtro fica escondido
 PET_EXTERNO = "const IA_TEM = () => false; async function petLoad(){ return new Map(); }\n"
 
-AJUDA = r"""// FarolJud 18/12: a data de cada base do ProJuris, no cabeçalho
+AJUDA = r"""// FarolJud 18/12: a data de cada base do ProJuris. A versão externa não traz meta.bases: usa as datas da Visão total
+const DPJ = k => { const b = D.meta.bases, t = D.meta.tot || D.TOT || {}, d = x => (x && (x.data || x.base)) || '';
+  return b ? b['projuris/' + k] || '' : ({andamentos:d(t.lim), processos:d(t.risco), garantias:d(t.lib), liberacoes:d(t.lib), movimentacao_financeira:d(t.mov)})[k] || ''; };
 const DATAS_PJ = () => [['andamentos', 'andamentos'], ['processos', 'processos'], ['garantias', 'garantias'], ['liberacoes', 'liberações'], ['requisicoes', 'requisições'],
-  ['movimentacao_financeira', 'movimentação financeira']].filter(x => D.meta.bases['projuris/' + x[0]]).map(x => x[1] + ' ' + dbr(D.meta.bases['projuris/' + x[0]])).join(', ');
+  ['movimentacao_financeira', 'movimentação financeira']].filter(x => DPJ(x[0])).map(x => x[1] + ' ' + dbr(DPJ(x[0]))).join(', ');
 // FarolJud 18/12: filtros "Tema" e "Petição pelo escritório"; Jurídico separado pelo perfil da PBL (motor/painel_farol.py)
 const TEMAS = [['TEA', ['TERAPIA TEA / NEURODESENVOLVIMENTO', 'TERAPIA MULTIDISCIPLINAR (OUTROS)']], ['Home care', ['HOME CARE / INTERNAÇÃO DOMICILIAR']]];
 const TEMA_OK = i => { const t = TEMAS.find(x => x[0] === F.tema); return !!t && t[1].includes(dv('n3', i)); };
@@ -112,9 +114,9 @@ TROCAS = [
      " · situação das liminares em ' + dbr(FOTOS[FOTOS.length - 1]) + (FOTOS.length > 1 ? ' (comparações com ' +"
      " FOTOS.slice(0, -1).map(dbr).join(' e ') + ')' : '') + ' · datas do ProJuris: ' + DATAS_PJ() + ' · gerado em '"),
     ("'ProJuris · garantias e liberações · base de ' + dbr(D.meta.tot.lim.base)",
-     "'ProJuris · garantias de ' + dbr(D.meta.bases['projuris/garantias']) + ' · liberações de ' + dbr(D.meta.bases['projuris/liberacoes'])"),
+     "'ProJuris · garantias de ' + dbr(DPJ('garantias')) + ' · liberações de ' + dbr(DPJ('liberacoes'))"),
     ("'<tr><td><b>ProJuris</b><br><small>' + dbr(L.base) + '</small></td>",
-     "'<tr><td><b>ProJuris</b><br><small>liminares: ' + dbr(L.base) + '<br>bloqueios: ' + dbr(D.meta.bases['projuris/garantias']) + '</small></td>"),
+     "'<tr><td><b>ProJuris</b><br><small>liminares: ' + dbr(L.base) + '<br>bloqueios: ' + dbr(DPJ('garantias')) + '</small></td>"),
     ("// ---------- filtros: montagem ----------", AJUDA + "// ---------- filtros: montagem ----------"),
 ]
 # trechos que só existem na versão interna (a externa sai sem os blocos /*INT*/)
