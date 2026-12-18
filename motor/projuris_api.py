@@ -399,14 +399,19 @@ class Cliente:
             pass  # PJ002 ao fechar sessão já fechada, ou fora do ar: não é erro (a sessão expira no ProJuris)
         self.sessao = None
 
-    def pagina(self, servico, start=0, decrescente=False, ordenar=None, limite=None):
+    def pagina(self, servico, start=0, decrescente=False, ordenar=None, limite=None, mod_desde=None):
         """Uma página (até 50) da tabela inteira, em ordem crescente de ID, a partir da posição start.
         Teste ao vivo (17/12/2026): os serviços financeiros IGNORAM o filtro por ID (como os eventos), mas respeitam a
-        ordem; o <total> é o da tabela inteira e vem dentro de cada registro."""
+        ordem; o <total> é o da tabela inteira e vem dentro de cada registro.
+        mod_desde (datetime.date): só os modificados desse dia em diante (o <total> passa a ser o deles). Teste ao vivo
+        (18/12/2026): o filtro por ULTIMA_MODIFICACAO vale sem o ctx, com a data em DD/MM/AAAA, e ">" exclui o dia."""
         _nao_pausado()  # pausado no meio de uma busca: para aqui (o trecho deste serviço vem de novo na próxima busca)
         self.ultimo_total = None
         ws, ctx, campo, el = SERVICOS[servico]
         filtro = '{gA:[{c:{ctx:"%s",o:">",f:"%s",v1:"0",vc:"0"}}]}' % (ctx, campo)
+        if mod_desde is not None:
+            vespera = (mod_desde - dt.timedelta(days=1)).strftime("%d/%m/%Y")
+            filtro = '{gA:[{c:{f:"ULTIMA_MODIFICACAO",o:">",v1:"%s",vc:"%s"}}]}' % (vespera, vespera)
         pedido = (f"<impl:LazyListaRequest><{el}><dir>{'DESC' if decrescente else 'ASC'}</dir>"
                   f"<sort>{ordenar or campo}</sort><filtro>{escape(filtro)}</filtro><paginate>true</paginate>"
                   f"<start>{start}</start><limit>{limite or POR_PAGINA}</limit></{el}></impl:LazyListaRequest>")
@@ -444,7 +449,6 @@ class Cliente:
 DIAS_RELEITURA_INTEIRA = (5, 6)
 PRAZO_MODIFICADOS_S = 90 * 60
 SUFIXO_MODIFICADOS = " (modificados)"
-SO_DE_MADRUGADA = {"processo"}  # ~28 s por página na ordem por modificação: não cabe na busca de hora em hora
 
 
 def _modificados(cli, servicos, resumo, prazo_fim, livre, para_busca=False, com_processo=True):
@@ -453,8 +457,7 @@ def _modificados(cli, servicos, resumo, prazo_fim, livre, para_busca=False, com_
     'servicos', lidos à parte) — só no pedido sem nomes e fora da busca de hora em hora."""
     from . import projuris_api_modificados as md
     alvo = [s for s in md.SERVICOS if arq_base(s).is_file()
-            and ((s in servicos and s != "processo") or (s == "processo" and com_processo))
-            and not (para_busca and s in SO_DE_MADRUGADA)]
+            and ((s in servicos and s != "processo") or (s == "processo" and com_processo))]
     alvo.sort(key=lambda x: (x not in PRIORIDADE, x == "processo"))
     for s in alvo:
         nome = s + SUFIXO_MODIFICADOS
@@ -659,6 +662,9 @@ def _importar_processo():
         for c in campos:
             df[c] = df[c].map(_conserta, na_action="ignore").astype("string")
         lidas = len(df)
+        if not arq_base(s).is_file():  # base nova, da extração: as passadas de antes não valem para ela
+            from . import projuris_api_modificados as md
+            md.esquecer(s)
         base = upsert(s, carregar(s), df, prevalece="base")  # o que já veio pela API (mais novo) fica
         _gravar(s, base)
         _gravar_cursor(s, max(0, len(base) - 1), "")
@@ -722,6 +728,11 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
     com_eventos = _eventos_no_pedido(servicos)
     com_modificados = True
     servicos = [s for s in (servicos or _com_base()) if s not in DECRESCENTES]
+    from . import projuris_api_modificados as md
+    # processos: os novos também têm data de modificação, então o filtro por ela traz novos e mudados (a busca em ordem
+    # de ID, lá no fim da tabela de 306 mil, passou a estourar o tempo em 18/12/2026 e levava os eventos junto)
+    pelo_filtro = [s for s in servicos if md.pelo_filtro(s)]
+    servicos = [s for s in servicos if s not in pelo_filtro]
     fim = time.monotonic() + prazo_s if prazo_s else None
     sem_base = [s for s in servicos if not arq_base(s).is_file()]
     if sem_base:
@@ -835,8 +846,8 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
                 break
         if com_modificados:  # as mudanças em registros antigos (as do motor), com o tempo que sobrar
             # rede ou extração no meio delas: não chama mais o ProJuris nesta vez
-            com_eventos = _modificados(cli, servicos, resumo, fim, livre, para_busca=True, com_processo=False) \
-                and com_eventos
+            com_modificados = _modificados(cli, servicos, resumo, fim, livre, para_busca=True, com_processo=False)
+            com_eventos = com_modificados and com_eventos
         if com_eventos:  # os eventos (opcional) por último: uma falha deles não segura as outras
             from . import projuris_api_eventos as ev
             try:
@@ -849,6 +860,17 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
                 resumo[ev.S] = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0,
                                 "maior_id": None, "completo": False, "diferenca_total": None,
                                 "erro": f"{type(e).__name__}: {e}"[:300]}
+        for s in pelo_filtro:  # por último, com o tempo que sobrar: o que não der continua na próxima vez
+            vazio = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0, "maior_id": None,
+                     "completo": False, "diferenca_total": None}
+            try:
+                if not com_modificados or (fim is not None and time.monotonic() > fim):
+                    resumo[s] = vazio
+                    continue
+                r = md.buscar(cli, s, prazo_fim=fim, livre=livre, com_amostra=False)
+                resumo[s] = {**vazio, **r, "recebidos": r["mudados"], "depois": _linhas(s)}
+            except Exception as e:  # noqa: BLE001 — opcional: a falha fica com ele
+                resumo[s] = {**vazio, "erro": f"{type(e).__name__}: {e}"[:300]}
     finally:
         try:
             cli.sair()
@@ -908,7 +930,15 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
         # relida há mais tempo antes
         grupo = lambda x: 0 if x in PRIORIDADE else (2 if x in SEGUNDO_PLANO else 1)  # noqa: E731
         servicos = sorted(servicos, key=lambda x: (grupo(x), feitas.get(x, {}).get("quando", "")))
-        tamanho = {x: max(1, _linhas(x)) for x in servicos}
+        tamanho = {}
+        for x in list(servicos):
+            try:
+                tamanho[x] = max(1, _linhas(x))
+            except Exception as e:  # noqa: BLE001 — base ilegível da de segundo plano: as outras seguem
+                if x not in SEGUNDO_PLANO:
+                    raise
+                resumo[x] = {"lidos": 0, "completo": False, "erro": f"base ilegível: {type(e).__name__}: {e}"[:300]}
+                servicos.remove(x)
 
         def eventos():
             # a janela dos eventos (opcional), por último, com prazo próprio curto (uns 10 dias, ~25 min): uma falha
@@ -929,9 +959,17 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
         # é todo dela, para caber numa madrugada só (só assim os apagados saem)
         mod_ok = _modificados(cli, [] if inteira else servicos, resumo,
                               None if fim is None else min(fim, time.monotonic() + PRAZO_MODIFICADOS_S),
-                              livre_no_prazo, com_processo=pedido_padrao and not inteira)
+                              livre_no_prazo, com_processo=False)
         if com_eventos and not inteira and mod_ok:  # rede ou extração no meio das passadas: não chama mais
             eventos()  # depois das do motor: uma falha dos eventos (opcional) não as segura
+        if pedido_padrao and not inteira and mod_ok:  # processo por último: uma falha dele não leva os eventos
+            _modificados(cli, [], resumo, None if fim is None else min(fim, time.monotonic() + PRAZO_MODIFICADOS_S),
+                         livre_no_prazo, com_processo=True)
+        # na leitura inteira automática, os processos vêm só pelas modificações (no fim): lê-los inteiros leva mais de 12 h,
+        # nunca caberia numa madrugada e tomaria o tempo dos eventos. Pelo nome ("reler processo"), são lidos inteiros
+        processo_no_fim = bool(inteira and pedido_padrao and "processo" in servicos and _pelo_filtro("processo"))
+        if processo_no_fim:
+            servicos = [x for x in servicos if x != "processo"]
         if not inteira:
             servicos = []  # dia de semana: as mudanças vieram pela ordem de modificação; a leitura inteira é no fim de semana
         for i_s, s in enumerate(servicos):
@@ -990,7 +1028,13 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
             except (FalhaApi, ApiIndisponivel) as e:
                 falha = e  # rede, sessão ou a extração começou: junta o que leu, guarda de onde continuar e para tudo
             agora_txt = dt.datetime.now().isoformat(timespec="seconds")
-            base = carregar(s)
+            try:
+                base = carregar(s)
+            except Exception as e:  # noqa: BLE001
+                if s not in SEGUNDO_PLANO:
+                    raise
+                resumo[s] = {"lidos": len(lidos), "completo": False, "erro": f"base ilegível: {type(e).__name__}: {e}"[:300]}
+                continue
             antes = 0 if base is None else len(base)
             r = resumo.setdefault(s, {})
             r.update(lidos=len(lidos), paginas=paginas, esperados=esperado, antes=antes, retomada=not do_inicio)
@@ -1032,17 +1076,31 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
             if r.get("fim_da_tabela") and not r.get("completo") and r.get("retomada"):
                 r["aviso"] = r.get("aviso") or ("tabela grande: lida em mais de uma madrugada; o que foi apagado lá "
                                                 "só sai daqui numa leitura inteira")
-            if falha is not None:
+            if falha is not None and s in SEGUNDO_PLANO and pedido_padrao:
+                r["aviso"] = str(falha)[:300]  # a última da fila e lenta no fim da tabela: não leva os eventos junto
+            elif falha is not None:
                 falha.resumo = resumo
                 raise falha
         if com_eventos and inteira and (fim is None or time.monotonic() < fim):
             eventos()  # no fim de semana, a janela dos eventos fica para depois da leitura inteira (o tempo que sobrar)
+        if processo_no_fim and (fim is None or time.monotonic() < fim):
+            _modificados(cli, [], resumo, None if fim is None else min(fim, time.monotonic() + PRAZO_MODIFICADOS_S),
+                         livre_no_prazo, com_processo=True)
+    except Exception as e:
+        if not getattr(e, "resumo", None):
+            e.resumo = resumo  # o que já foi relido e gravado antes do erro vale: vai no registro
+        raise
     finally:
         try:
             cli.sair()
         finally:
             _soltar_trava()
     return resumo
+
+
+def _pelo_filtro(s):
+    from . import projuris_api_modificados as md
+    return md.pelo_filtro(s)
 
 
 def arq_releituras():
@@ -1143,7 +1201,8 @@ def atualizar_antes_do_motor(cliente=None, max_paginas=PAGINAS_POR_VEZ, prazo_s=
         else:
             resultado = "atualizada" if recebidos else "sem_mudanca"
         detalhe = {"recebidos": recebidos, "servicos": {s: {k: v.get(k) for k in ("recebidos", "depois", "completo",
-                                                                                 "diferenca_total", "erro")}
+                                                                                 "diferenca_total", "erro", "aviso")
+                                                        if k != "aviso" or v.get(k)}
                                                        for s, v in r.items()}}
         if erros:
             detalhe["erro"] = "; ".join(erros.values())[:300]
@@ -1293,9 +1352,11 @@ def reler_e_registrar(cliente=None, prazo_s=None, servicos=None, inteira=None):
         # o resultado geral é o das tabelas financeiras (inteiras ou pelas modificações); processo e eventos valem
         # por serviço (detalhe["servicos"]) e não seguram o resto
         principal = lambda s: s not in OPCIONAIS and not s.startswith("processo")  # noqa: E731
+        if servicos:  # pedidas pelo nome: o resultado é o delas
+            principal = lambda s: s in servicos  # noqa: E731
         principais = [v for s, v in r.items() if principal(s)]
         resultado = ("erro" if any(principal(s) for s in erros) else
-                     ("atualizada" if all(v["completo"] for v in principais) else "incompleto"))
+                     ("atualizada" if principais and all(v.get("completo") for v in principais) else "incompleto"))
         detalhe = {"servicos": r}
         if erros:
             detalhe["erro"] = "; ".join(erros.values())[:300]
