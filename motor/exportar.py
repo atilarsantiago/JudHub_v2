@@ -38,7 +38,7 @@ MAX_VALORES = 3000  # categoria com mais valores diferentes que isto não é cat
 RETIRADO = "(retirado)"
 # condição de saúde ou tratamento (sem acento, minúsculo): no valor de uma categoria ou no nome de uma tabela
 SAUDE = re.compile(r"terap|\btea\b|_tea\b|autis|cirurg|opme|onco|home ?care|medicament|medicac|quimio|radio(?!dif)|internac|internad|"
-                   r"\bleito|\buti\b|matern|\bpartos?\b|gestac|gestante|gravid|buco|maxilo|neuro|multidisc|enferm|diagnos|prognos|tratamento|"
+                   r"\bleito|\buti\b|matern|\bpartos?\b|gestac|gestante|gravid|buco|maxilo|neuro|multidisc|enferm|diagnos|tratamento|"
                    r"medprev|\bobito|\bexames?\b|protese|ortese|farmac|laborat|fono|fisio|psico|psiq|transplant|dialis|"
                    r"contraindic|domicil|nutri|dieta|doenc|patolog|deficien|cancer|tumor|reabilit|insulin|bariatr|"
                    r"procedimento (medic|cirur)|consulta(s)? (medic|com)|saude mental|alta complexidade")
@@ -85,7 +85,7 @@ def valores_liberados(contagem):
     for v, n in contagem.items():
         t = str(v).strip()
         pode = not t or (n >= MIN_REPETE and len(t) <= 120 and "@" not in t
-                         and not re.search(r"\d{8,}", re.sub(r"[\s().\-/]", "", t)) and not SAUDE.search(sem_acento(t)))
+                         and not re.search(r"\d{8,}", re.sub(r"[\s().\-/]", "", re.sub(r"\b\d\d/\d\d/\d{4}\b", "", t))) and not SAUDE.search(sem_acento(t)))
         if pode:
             livres.append(v)
     return livres
@@ -163,7 +163,7 @@ def _t(v):
     return "'" + str(v).replace("'", "''") + "'"
 
 
-DATA = r"^\s*(\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?|\d{2}/\d{2}/\d{4}( \d{2}:\d{2}(:\d{2})?)?)"
+DATA = r"^\s*(\d{4}-\d{2}(-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?)?|\d{2}/\d{2}/\d{4}( \d{2}:\d{2}(:\d{2})?)?)"
 CPF = r"\d{3}\.\d{3}\.\d{3}[-/ ]?\d{2}"
 
 
@@ -178,7 +178,7 @@ def _expressao(coluna, modo, livres=None):
         n = f"trim(regexp_replace({t}, '^\\s*R\\$', ''))"
         return f"CASE WHEN regexp_full_match({n}, '-?[0-9][0-9.,]{{0,24}}(e[-+]?[0-9]+)?') AND NOT regexp_matches({n}, {_t(CPF)}) THEN {n} END"
     if modo == "id":
-        return f"CASE WHEN regexp_full_match({t}, '[0-9]{{1,18}}(\\.0)?') THEN {t} END"
+        return f"CASE WHEN regexp_full_match({t}, '[0-9]{{1,18}}(\\.0|-[0-9]{{1,6}})?') THEN {t} END"
     if modo == "codigo":
         return f"CASE WHEN regexp_full_match({t}, '[A-Z]{{1,6}}(-[0-9]{{1,10}}){{1,3}}') THEN {t} END"
     if modo == "chave":

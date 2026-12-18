@@ -29,11 +29,12 @@ id-processo-honorario id-processo-lancamento id-processo-objeto id-processo-quit
 id-publicacao-id-publicacao id-requisicao id-requisicao-garantia id-requisicao-garantia-list
 id-requisicao-lancamento id-requisicao-quitacao id-status-segura-custom id-tipo-bloqueio-custom
 id-tipo-pagamento-custom id_fonte id_liminar idbloqueio idetapa idheranca idliminar idlista idmedida
-idmedidaheranca idpeticao idpreenchimentoform idprocesso n_do_andamento_no_projuris pbl_id_do_registro
+idmedidaheranca idpeticao idprocesso n_do_andamento_no_projuris pbl_id_do_registro
 """.split())
 
 # só a data (e a hora); o texto que vier junto é cortado
 DATAS = frozenset("""
+mes mes_decisao
 aberto_em abre_em atualizada_em cancelada_em com_garantia_desde criada_em criadoem cumprida_em
 cumprimento_integral_em cumprimento_parcial_em data data-base-correcao data-base-juros data-cadastro
 data-cumprimento data-devida data-encerramento data-estorno data-fim data-final data-final-text data-id-evento
@@ -77,7 +78,7 @@ desbloqueado_voltou_direto despesamento_foi_para_o_adverso dias_corridos_apos_da
 dias_uteis_decisao_ate_cumprimento escritorio_requisicoes_abertas escritorio_requisicoes_qtd
 escritorio_ultima_dias_corridos fracao garantias_ativas_quantidade garantias_em_conta_judicial
 garantias_quantidade liberacao_desbloqueio liberacao_resgate_judicial liminares_desde_corte
-liminares_sem_desfecho maior_valor_em_conta_do_periodo mes n_da_obrigacao n_de_devolucoes
+liminares_sem_desfecho maior_valor_em_conta_do_periodo n_da_obrigacao n_de_devolucoes
 n_de_entregas_parciais n_de_perguntas novadiferencacustociclo obrigacoes_cumpridas obrigacoes_nao_cumpridas
 obrigacoes_pendentes obrigacoes_total parcela parcela-conciliacao pbl_bloqueio_assistencial
 pbl_bloqueio_nao_assistencial pbl_prazo_em_horas pbl_valor_do_risco_de_bloqueio percentual-bain-custom
@@ -124,7 +125,7 @@ id-status-segura-custom-nome id-tipo-acao-tipo-acao id-tipo-bloqueio-custom-nome
 id-tipo-liminar-custom-nome id-tipo-pagamento-custom-nome id-unidade-organizacional-cent
 id-vertical-custom-nome item-quitacao item_quitacao jc_cadastrado_no_projuris jc_movimentado_pbl
 jc_tipo_de_evidencia kanban_fila liberada liberar ligacao liminarencerrada lista listar-andamento
-listar_como_andamento manifestacao_tempestiva mes_decisao metodo_de_atualizacao moeda
+listar_como_andamento manifestacao_tempestiva metodo_de_atualizacao moeda
 momiventado_pbl_ou_projuris montante-integral montante_integral motivo-estorno motivo_da_liberacao
 motivo_do_estorno motivo_encerramento motivobloqueioencerrado motivoliminarencerrada
 movimentado_pbl_ou_projuris multiplas-parcelas na_pbl na_planilha na_pulso nao_pode_esperar natureza

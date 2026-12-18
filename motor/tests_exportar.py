@@ -46,7 +46,8 @@ class ColunasTest(SimpleTestCase):
         self.assertEqual([c for c in todas if ex.SAUDE.search(ex.sem_acento(c.replace("_", " ")))], [])
 
     def test_valores_de_categoria(self):
-        bons = ["Em andamento", "Jurídico - Gestão", "Bloqueio judicial", "AGUARDANDO CUMPRIMENTO", "Protesto", "Pleito", "Indébito"]
+        bons = ["Em andamento", "Jurídico - Gestão", "Bloqueio judicial", "AGUARDANDO CUMPRIMENTO", "Protesto", "Pleito", "Indébito",
+                "Reclassificação de prognóstico", "não medido (antes de 18/09/2026)"]
         ruins = ["Terapias TEA", "TEA", "Home Care", "HOMECARE", "Cirurgia eletiva", "Oncológico", "Internação domiciliar",
                  "Medicamento", "fulana@exemplo.com", "tel (85) 9999" + "9-1234", "123 456" + " 789-09", CPF, "x" * 121]
         self.assertEqual(ex.valores_liberados({v: 50 for v in bons + ruins}), bons)
@@ -60,8 +61,8 @@ class ColunasTest(SimpleTestCase):
             c.execute(f"CREATE TABLE t ({coluna} VARCHAR)")
             c.executemany("INSERT INTO t VALUES (?)", [(v,) for v in valores])
             return [r[0] for r in c.execute(f"SELECT {ex._expressao(coluna, modo)} FROM t").fetchall()]
-        self.assertEqual(sai("data", "12/03/2026 - Fulana", "2026-03-12 10:20:30.0", "Fulana", "a 12/03/2026"),
-                         ["12/03/2026", "2026-03-12 10:20:30", None, None])
+        self.assertEqual(sai("data", "12/03/2026 - Fulana", "2026-03-12 10:20:30.0", "Fulana", "a 12/03/2026", "2026-03"),
+                         ["12/03/2026", "2026-03-12 10:20:30", None, None, "2026-03"])
         self.assertEqual(sai("numero", "R$ 1.234,56", "-3.5", "1e-05", CPF, "10 reais"), ["1.234,56", "-3.5", "1e-05", None, None])
         self.assertEqual(sai("id", "123", "123.0", "Fulana"), ["123", "123.0", None])
         self.assertEqual(sai("codigo", "CASO-2026-1", "Fulana-1"), ["CASO-2026-1", None])
