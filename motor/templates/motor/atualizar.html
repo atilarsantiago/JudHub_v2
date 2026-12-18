@@ -85,6 +85,13 @@
   {% else %}<p class="suave">Requisições e movimentação financeira no motor: pelos relatórios do ProJuris{% if not p.carregada %} (a base de requisições da API ainda não foi carregada){% endif %}.</p>{% endif %}
   {% if perms.contas.administrar_fontes and p.carregada %}<form method="post" action="{% url 'motor:projuris_api_no_motor' %}">{% csrf_token %}<input type="hidden" name="parte" value="requisicoes"><input type="hidden" name="ligar" value="{% if p.ligado %}0{% else %}1{% endif %}"><button type="submit">{% if p.ligado %}Requisições: voltar aos relatórios{% else %}Requisições: completar com a API{% endif %}</button> <span class="suave">as requisições novas e mudadas depois dos relatórios entram se a base estiver em dia e a conferência com eles passar; senão o motor usa só os relatórios e avisa aqui</span></form>{% endif %}
   {% endwith %}
+  {% with p=m.foto %}
+  {% if p.ligado %}
+    <p>Foto caso a caso: <b>feita pelo FarolJud em cada rodada</b> (ligado por {{ p.chave.por }} em {{ p.chave.quando|slice:":10" }}).
+    {% if p.ultima %}Última rodada ({{ p.ultima.quando|date:"d/m/Y H:i" }}): {% if p.ultima.resultado == "atualizada" %}<b style="color:#2e7d4f">foto de {{ p.ultima.detalhe.data }}, com {{ p.ultima.detalhe.casos }} casos</b> (ProJuris {{ p.ultima.detalhe.bases.ProJuris }}, planilha {{ p.ultima.detalhe.bases.Planilha }}, passagens entre áreas da PBL {{ p.ultima.detalhe.bases.PBL }}){% else %}<span class="aviso">usou a última foto boa{% if p.ultima.detalhe.data %}, de {{ p.ultima.detalhe.data }}{% endif %}: {{ p.ultima.detalhe.motivo }}</span>{% endif %}{% endif %}</p>
+  {% else %}<p class="suave">Foto caso a caso: a última feita fora do FarolJud, no painel de auditoria.</p>{% endif %}
+  {% if perms.contas.administrar_fontes %}<form method="post" action="{% url 'motor:projuris_api_no_motor' %}">{% csrf_token %}<input type="hidden" name="parte" value="foto"><input type="hidden" name="ligar" value="{% if p.ligado %}0{% else %}1{% endif %}"><button type="submit">{% if p.ligado %}Foto: voltar à do painel de auditoria{% else %}Foto: fazer no FarolJud{% endif %}</button> <span class="suave">vale a partir da próxima rodada; a foto nova é conferida com a anterior e, se não bater, o motor usa a anterior e avisa aqui</span></form>{% endif %}
+  {% endwith %}
   {% endwith %}
   {% endif %}
   {% if pulso %}

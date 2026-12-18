@@ -286,7 +286,8 @@ def _chaves():
 
 def ligado(parte="financeiro"):
     """parte "financeiro": garantias e liberações; "processos": a base de processos; "andamentos": os eventos
-    recentes; "requisicoes": requisições e movimentação financeira (cada uma com chave própria, desligada até alguém ligar)."""
+    recentes; "requisicoes": requisições e movimentação financeira (cada uma com chave própria, desligada até alguém ligar);
+    "foto": a foto caso a caso feita pelo FarolJud (motor/foto.py)."""
     d = _chaves()
     d = d if parte == "financeiro" else d.get(parte)
     return bool(isinstance(d, dict) and d.get("ligado"))
@@ -304,6 +305,9 @@ def ligar(ligado_, quem, parte="financeiro"):
     tmp = arq_chave().with_name("usar_no_motor.json.parcial")
     tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, arq_chave())
+    if parte == "foto" and not ligado_:
+        from . import foto
+        foto.descartar()
 
 
 def conferir_conversao(prontas, convertidas):
@@ -608,6 +612,7 @@ def preparar_financeiro(prontas, tmp, hoje=None):
 
 
 def situacao_no_motor():
+    from . import foto
     from . import projuris_api_requisicoes as rq
     from .models import Conferencia
     try:
@@ -627,7 +632,9 @@ def situacao_no_motor():
             "requisicoes": {"ligado": ligado("requisicoes"), "chave": chave.get("requisicoes") or {},
                             "carregada": rq.tem_base(),
                             "ultima": Conferencia.objects.filter(fonte_nome=rq.NOME_NO_MOTOR)
-                            .order_by("-quando").first()}}
+                            .order_by("-quando").first()},
+            "foto": {"ligado": ligado("foto"), "chave": chave.get("foto") or {},
+                     "ultima": Conferencia.objects.filter(fonte_nome=foto.NOME).order_by("-quando").first()}}
 
 
 def _eventos_carregados():

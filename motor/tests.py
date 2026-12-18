@@ -85,15 +85,19 @@ class BloqueiosIguaisTest(TestCase):
         self.assertIn("_BG = data_de(F['projuris/garantias'])", s)
 
 
+# rotina da foto caso a caso, copiada do painel de auditoria (motor/foto.py)
+FOTO = ("comum.py", "e1c_consolidado.py", "e2b_pbl_caminhos.py", "e3_planilha.py", "e4_casos.py")
+
+
 class CopiasTest(TestCase):
     def test_md5_das_copias_bate_com_origem_md(self):
         """regras.py, areas.py e ia_processos.py são cópias exatas; gerencial_dados.py tem o md5 registrado depois do encaixe."""
         texto = ORIGEM.read_text(encoding="utf-8")
-        for nome in ("regras.py", "areas.py", "gerencial_dados.py", "ia_processos.py", "pbl_diarios.py"):
+        for nome in ("regras.py", "areas.py", "gerencial_dados.py", "ia_processos.py", "pbl_diarios.py", *FOTO):
             m = re.search(rf"\| `{re.escape(nome)}` \| `([0-9a-f]{{32}})` \| `([0-9a-f]{{32}})` \|", texto)
             self.assertIsNotNone(m, f"{nome} sem linha no ORIGEM.md")
             self.assertEqual(_md5(ex.NUCLEO / nome), m.group(2), f"{nome} mudou sem atualizar o ORIGEM.md")
-            if nome not in ("gerencial_dados.py", "pbl_diarios.py"):
+            if nome not in ("gerencial_dados.py", "pbl_diarios.py", "e1c_consolidado.py", "e4_casos.py"):
                 self.assertEqual(m.group(1), m.group(2), f"{nome} deveria ser cópia exata")
 
     def test_originais_da_consolidacao_nao_mudaram_depois_da_copia(self):
