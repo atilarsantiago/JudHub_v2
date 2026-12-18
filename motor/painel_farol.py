@@ -22,13 +22,16 @@ class TrechoAusente(Exception):
 
 
 PET_INTERNO = r"""const IA_TEM = () => { const el = document.getElementById('ia_proc_A'); return !!(el && el.textContent.trim() && typeof iaLoad === 'function'); };
-async function petLoad(){ if (PETM) return PETM; const I = await iaLoad(), s = I.hA.indexOf('escritorio_ultima_situacao'), b = I.hA.indexOf('bases'), pp = I.hA.indexOf('pastas_projuris'), m = new Map(), mp = new Map();
+async function petLoad(){ if (PETM) return PETM; const I = await iaLoad(), s = I.hA.indexOf('escritorio_ultima_situacao'), b = I.hA.indexOf('bases'), pp = I.hA.indexOf('pastas_projuris'), m = new Map(), mp = new Map(), mq = new Map();
   if (s < 0) throw new Error('tabela por processo sem escritorio_ultima_situacao');
   for (let i = 1; i < I.A.length; i++){ const t = I.A[i], x = t.split(';'), v = x[s], cat = v === 'Aguardando execução' ? PETS[0] : (v === 'Finalizada' || v === 'Executada') ? PETS[1] : v ? PETS[2] : PETS[3];
     m.set(t.slice(0, t.indexOf(';')).replace(/\D/g, ''), cat);
     // requisição cujo número não é o da pasta (linha "Só na requisição..."): vale para os casos dessa pasta
-    if (v && b >= 0 && pp >= 0 && /^Só na requisição/.test(x[b])) String(x[pp]).split(/[;, ]+/).filter(p => p).forEach(p => mp.set(p.replace(/^0+/, ''), cat)); }
-  PETP = mp; PETM = m; return PETM; }
+    const ps = pp >= 0 ? String(x[pp]).split(/[;, ]+/).filter(p => p).map(p => p.replace(/^0+/, '')) : [];
+    if (v && b >= 0 && /^Só na requisição/.test(x[b])) ps.forEach(p => mp.set(p, cat));
+    // pasta -> situação (a mais pendente dos processos da pasta): para as linhas sem caso (bloqueio sem liminar/antes do corte)
+    ps.forEach(p => { const o = mq.get(p); if (!o || PRIO(cat) < PRIO(o)) mq.set(p, cat); }); }
+  PETP = mp; PETQ = mq; PETM = m; return PETM; }
 """
 # na versão externa não há tabela por processo: o filtro fica escondido
 PET_EXTERNO = "const IA_TEM = () => false; async function petLoad(){ return new Map(); }\n"
@@ -37,7 +40,10 @@ AJUDA = r"""// FarolJud 18/12: filtros "Tema" e "Petição pelo escritório"; Ju
 const TEMAS = [['TEA', ['TERAPIA TEA / NEURODESENVOLVIMENTO', 'TERAPIA MULTIDISCIPLINAR (OUTROS)']], ['Home care', ['HOME CARE / INTERNAÇÃO DOMICILIAR']]];
 const TEMA_OK = i => { const t = TEMAS.find(x => x[0] === F.tema); return !!t && t[1].includes(dv('n3', i)); };
 const PETS = ['Aguardando execução', 'Concluída (finalizada ou executada)', 'Outra situação (aguardando aprovação ou informações, reprovada, cancelada ou em requisição)', 'Sem pedido ao escritório'];
-let PETM = null, PETP = new Map(), SYNCN = 0;
+let PETM = null, PETP = new Map(), PETQ = new Map(), SYNCN = 0;
+const PRIO = c => [0, 2, 1, 3][PETS.indexOf(c)];  // aguardando, outra, concluída, sem pedido
+// linha de bloqueio sem caso na foto (D.LX: 'F' + pasta + '-' + origem; D.L: pasta-n): pela pasta
+const PET_L = r => PETQ.get(String(r[0]).replace(/^F/, '').split('-')[0].replace(/^0+/, '')) || PETS[3];
 __PET__const PET = c => { const v = PETM && PETM.get(String(c[1]).replace(/\D/g, '')); if (v && v !== PETS[3]) return v;
   return PETP.get(String(c[0]).split('-')[0].replace(/^0+/, '')) || v || PETS[3]; };
 // sem perfil preenchido (vazio) vai para 'Jurídico (outros)': cada barra tem o seu valor de filtro. Sem a coluna
@@ -75,7 +81,7 @@ TROCAS = [
     ("if (!ig.n3 && F.n3 && dv('n3', r[6]) !== F.n3) return false;",
      "if (!ig.n3 && F.n3 && dv('n3', r[6]) !== F.n3) return false; if (F.tema && !TEMA_OK(r[6])) return false;"),
     ("if (F.area || F.etapa || F.desf || F.falta || F.sinal || F.laba || F.lsit){",
-     "if (F.pet){ const cp = CBY[F.foto] && CBY[F.foto].get(r[0]); if ((cp ? PET(cp) : PETS[3]) !== F.pet) return false; }"
+     "if (F.pet){ const cp = CBY[F.foto] && CBY[F.foto].get(r[0]); if ((cp ? PET(cp) : PET_L(r)) !== F.pet) return false; }"
      " if (F.area || F.etapa || F.desf || F.falta || F.sinal || F.laba || F.lsit){"),
     ("if ((F.n1 || F.n2 || F.n3 || F.uf || F.r12 || F.mul) && !l) return false;",
      "if ((F.n1 || F.n2 || F.n3 || F.uf || F.r12 || F.mul || F.tema) && !l) return false;"),

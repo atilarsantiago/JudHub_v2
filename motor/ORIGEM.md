@@ -315,6 +315,9 @@ A cópia do modelo (`gerencial_template.html`) não muda: `motor/painel_farol.py
 - **Filtro "Petição pelo escritório"** (só na versão interna com as tabelas por processo): situação da requisição mais recente
   ao escritório, a mesma regra das colunas `escritorio_*` da tabela `ia_proc_A`: aguardando execução; concluída (finalizada
   ou executada); outra situação; sem pedido.
+  O caso vale pelo número do processo; sem requisição por ele, pela pasta (linhas "Só na requisição"). Bloqueio sem caso
+  na foto (sem liminar ou antes do corte) vale pela pasta: a situação mais pendente entre os processos dela. As quatro
+  somam o total.
 - **"Onde está na PBL (área)"**: o grupo Jurídico separado pelo perfil "PBL - Com quem está" em Jurídico - Gestão, Jurídico -
   Cadastro e Jurídico (outros), com a mesma soma. O estoque da PBL por área (contado no motor) não separa: com um desses
   perfis no filtro, ele mostra o Jurídico inteiro e avisa.
