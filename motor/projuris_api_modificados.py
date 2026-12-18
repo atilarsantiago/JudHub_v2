@@ -27,6 +27,7 @@ import json
 import os
 import time
 
+import numpy as np
 import pandas as pd
 
 from . import projuris_api as api
@@ -186,6 +187,103 @@ def _posicao_confere(cli, s):
         return n, ok
     except Exception:  # noqa: BLE001 — a conferência é só a condição do atalho; a passada já está gravada
         return None, False
+
+
+MAX_APAGADOS = 30  # mais que isso, espera a releitura inteira do fim de semana (cada um custa ~17 chamadas)
+
+
+def _achar_apagados(cli, s, prazo_fim=None, livre=None, max_apagados=MAX_APAGADOS):
+    """IDs da base que não existem mais no ProJuris (apagados lá depois da extração), por bissecção nas posições em
+    ordem crescente de ID: enquanto nada foi apagado antes de p, o ID da posição p lá é o p-ésimo da base; o primeiro p
+    em que não é marca um apagado (o ID lá é maior). Tira-o da conta e procura o próximo a partir dali.
+    Devolve a lista (vazia: nada a tirar) ou None se não deu para concluir: sem tempo, falha de rede, mais de
+    max_apagados, ou um registro lá que falta aqui (ID lá menor: não se resolve tirando, espera a releitura inteira)."""
+    k = api.chave(s)
+    try:
+        ids = np.sort(pd.read_parquet(api.arq_base(s), columns=[k])[k].astype("int64").to_numpy())
+        cache = {}
+
+        def la(p):
+            if p not in cache:
+                if prazo_fim is not None and time.monotonic() > prazo_fim:
+                    raise SemTempo()
+                if livre:
+                    livre()
+                api._renovar_trava()
+                r = cli.pagina(s, start=p, limite=1)
+                cache[p] = int(r[0][k]) if r else None
+            return cache[p]
+
+        def confirmar(lo, vivos, no_fim):
+            if lo == 0:
+                return False  # lá não teria nada: não se tira a base inteira
+            if prazo_fim is not None and time.monotonic() > prazo_fim:
+                raise SemTempo()
+            if livre:
+                livre()
+            api._renovar_trava()
+            r = cli.pagina(s, start=lo - 1, limite=2)
+            if not r or int(r[0][k]) != int(vivos[lo - 1]):
+                return False
+            if no_fim:
+                return len(r) == 1 and cli.ultimo_total == lo
+            return len(r) == 2 and int(r[1][k]) > int(vivos[lo])
+
+        # piso dos apagados: lá o total só cresce com os novos; se já passa do máximo, desiste sem bissecção (auditoria)
+        la(0)  # (a posição n-1 pode cair depois do fim lá, e a resposta vazia não traz o total)
+        if cli.ultimo_total is not None and len(ids) - cli.ultimo_total > max_apagados:
+            return None
+        apagados, ini = [], 0
+        while True:
+            vivos = np.delete(ids, np.searchsorted(ids, apagados)) if apagados else ids
+            n = len(vivos)
+            if not n:
+                return None
+            fim = la(n - 1)
+            if fim == int(vivos[-1]):
+                return apagados  # as posições batem até o maior ID: nada mais apagado
+            lo, hi = ini, n - 1  # o primeiro p em [lo, hi] em que lá != aqui (em hi não bate)
+            while lo < hi:
+                m = (lo + hi) // 2
+                if la(m) == int(vivos[m]):
+                    lo = m + 1
+                else:
+                    hi = m
+            v = la(lo)
+            if v is not None and v < int(vivos[lo]):
+                return None  # lá tem um registro que falta aqui: tirar não resolve
+            # confirma numa leitura nova (resposta vazia por engano ou registro apagado lá no meio da busca não tiram
+            # nada): lá, a posição lo-1 é o vivos[lo-1] e a seguinte é maior que vivos[lo] (ou a tabela acaba ali)
+            if not confirmar(lo, vivos, v is None):
+                return None
+            if v is None:  # lá acaba em lo (as anteriores batem): os daqui de lo em diante não existem mais lá
+                apagados += [int(x) for x in vivos[lo:]]
+            else:
+                apagados.append(int(vivos[lo]))
+            apagados.sort()
+            if len(apagados) > max_apagados:
+                return None
+            ini = lo
+            # o cache das posições >= lo foi lido com o registro apagado ainda na conta da base: continua valendo (lá
+            # não mudou); a comparação é que passa a ser com a base sem ele
+    except SemTempo:
+        return None
+    except Exception:  # noqa: BLE001 — rede, ProJuris ocupado ou erro daqui: não conclui, a base fica como está
+        return None
+
+
+def _tirar_apagados(s, apagados):
+    """Tira da base os IDs apagados no ProJuris e guarda as linhas tiradas em projuris_api/apagados/ (não se perdem)."""
+    k = api.chave(s)
+    base = api.carregar(s)
+    fora = base[k].astype("int64").isin(apagados)
+    if not fora.any():
+        return 0
+    arq = api.pasta() / "apagados" / f"{s}_{dt.datetime.now():%Y%m%d_%H%M%S}.parquet"
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    base[fora].to_parquet(arq, index=False)
+    api._gravar(s, base[~fora].reset_index(drop=True))
+    return int(fora.sum())
 
 
 AMOSTRA_POSICOES = 200  # ~9 min a 2,6 s: na prática, de madrugada (a busca de hora em hora não tem esse tempo)
@@ -402,6 +500,13 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
         if alcancou:
             no_prazo = prazo_fim is None or time.monotonic() < prazo_fim
             linhas, confere = _posicao_confere(cli, s) if no_prazo else (None, False)
+            tirados = est.get("apagados_tirados", 0)
+            if not confere and linhas and com_amostra and no_prazo and not incerta and _atalho_possivel(s, est, limite):
+                # apagados lá depois da extração: acha por bissecção, tira da base (guardados à parte) e confere de novo
+                ap = _achar_apagados(cli, s, prazo_fim=prazo_fim, livre=livre)
+                if ap:
+                    tirados += _tirar_apagados(s, ap)
+                    linhas, confere = _posicao_confere(cli, s)
             amostra = est.get("amostra_ok")  # True/False: já conferida (uma vez por carga); None: ainda não
             if amostra is None and com_amostra and confere and no_prazo and not incerta \
                     and _atalho_possivel(s, est, limite):  # (não na busca de hora em hora: não cabe nos 120 s)
@@ -412,7 +517,8 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
                                "passada": None, "sem_data": inicio, "colunas_api": colunas_api,
                                "cobre_desde": est.get("cobre_desde") or limite, "incerta": incerta,
                                "incerta_em": incerta_em, "amostra_ok": amostra,
-                               "total": total, "linhas": linhas, "total_confere": confere})
+                               "total": total, "linhas": linhas, "total_confere": confere,
+                               "apagados_tirados": tirados})
         else:
             _gravar_estado(s, {**est, "marca": marca, "sem_data": inicio,
                                "colunas_api": colunas_api,
