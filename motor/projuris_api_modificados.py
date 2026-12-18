@@ -193,7 +193,8 @@ def em_dia_pelo_filtro(s):
     as passadas, emendadas, cobrem desde antes do começo da extração, e o número de registros bate com o total do
     ProJuris lido no mesmo momento (_total_confere). None se alguma não valer.
     Limite: registros que a extração tivesse pulado e nunca mais mudaram só aparecem como falta no total se não houver
-    apagados lá compensando, ou se passarem de FALTA_TOTAL; a releitura inteira dos fins de semana é que resolve."""
+    apagados lá compensando, ou se passarem de FALTA_TOTAL. Os apagados no ProJuris ficam na base (tirá-los pede uma
+    leitura inteira de uma vez só); passando da tolerância, deixa de estar em dia e o motor volta ao relatório."""
     e = estado().get(s, {})
     cobre, carga = e.get("cobre_desde"), e.get("carga_desde")
     if s not in FILTRADOS or not (cobre and carga and e.get("completa_em") and _total_confere(e)) or e.get("incerta"):
@@ -483,13 +484,13 @@ def _ler_empate(cli, s, desde, t, pos, prazo_fim=None, livre=None):
     """O grupo de registros com a mesma data 't' (alteração em lote) que enche a página, na lista filtrada: a ordem dentro
     dele pode mudar de uma chamada para outra, então lê o grupo inteiro e confere pela contagem (os IDs diferentes lidos
     = o tamanho do grupo pelas posições), repetindo até bater. Devolve ({id: registro}, posição depois do grupo,
-    o grupo é o fim da lista?, páginas lidas); os três primeiros None se não bateu (a passada para ali e tenta depois)."""
-    k, paginas, grupo, antes = api.chave(s), 0, {}, None
+    o grupo é o fim da lista?, páginas lidas). Se não bateu: ({o que veio: vale, só não fecha o grupo}, None, None, páginas)."""
+    k, paginas, grupo, antes, veio = api.chave(s), 0, {}, None, {}
     for _ in range(6):
         p, ini, fim, total, mudou, no_fim = max(0, pos - 1), None, None, None, False, False
         while True:
             if prazo_fim is not None and time.monotonic() > prazo_fim:
-                return None, None, None, paginas
+                return veio, None, None, paginas
             if livre:
                 livre()
             api._renovar_trava()
@@ -509,6 +510,7 @@ def _ler_empate(cli, s, desde, t, pos, prazo_fim=None, livre=None):
             if ini is not None and antes is not None and antes[0] != ini:
                 grupo, antes = {}, None  # a lista andou: só vale o que for lido daqui em diante
             grupo.update(novos)
+            veio.update(novos)
             menor = next((i for i, d in enumerate(datas) if d < t), None)
             if menor is not None:
                 fim = p + menor
@@ -525,7 +527,7 @@ def _ler_empate(cli, s, desde, t, pos, prazo_fim=None, livre=None):
         antes = (ini, fim)
         if len(grupo) == fim - ini:
             return grupo, fim, no_fim, paginas
-    return None, None, None, paginas
+    return veio, None, None, paginas
 
 
 def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amostra=True):
@@ -568,7 +570,7 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
     # data no futuro (relógio errado num registro) não vira marca: travaria a marca lá e nada mais seria lido
     teto = (dt.datetime.now() + FOLGA).strftime("%Y-%m-%d %H:%M:%S")
     futuro = 0
-    alcancou, aviso_fim, total_filtro = False, None, None
+    alcancou, aviso_fim, total_filtro, vazias = False, None, None, 0
     try:
         while paginas < max_paginas:
             if prazo_fim is not None and time.monotonic() > prazo_fim:
@@ -586,6 +588,9 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
                 if start > inicio and cresceu >= api.POR_PAGINA:
                     start += cresceu - FOLGA_REGS
                     continue
+            if desde is not None and not n_pag and start > inicio and not vazias:
+                vazias += 1  # pode ser uma resposta vazia passageira: pergunta de novo uma vez
+                continue
             if desde is not None and not n_pag and start > inicio:
                 # a lista encolheu para antes daqui: recomeça do topo
                 ultima, ref_ids, start, topo, iniciada, grande = None, set(), inicio, None, agora_ini, False
@@ -639,10 +644,12 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             if desde is not None and len(datas) - datas.index(datas[-1]) + 1 >= n_pag:
                 grupo, depois, no_fim, n = _ler_empate(cli, s, desde, datas[-1], start + datas.index(datas[-1]), prazo_fim, livre)
                 paginas += n
-                if grupo is None:
+                lidos.update(grupo)
+                if depois is None:
+                    # a próxima começa do topo: as mudanças novas não esperam o grupo fechar (o que já veio está na base)
+                    ultima, ref_ids, start, topo, iniciada, grande = None, set(), inicio, None, agora_ini, False
                     aviso_fim = "muitos registros com a mesma data e a lista mudando: marca mantida, tento de novo na próxima vez"
                     break
-                lidos.update(grupo)
                 if no_fim:
                     alcancou = True
                     break

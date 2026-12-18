@@ -846,8 +846,8 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
                 break
         if com_modificados:  # as mudanças em registros antigos (as do motor), com o tempo que sobrar
             # rede ou extração no meio delas: não chama mais o ProJuris nesta vez
-            com_eventos = _modificados(cli, servicos, resumo, fim, livre, para_busca=True, com_processo=False) \
-                and com_eventos
+            com_modificados = _modificados(cli, servicos, resumo, fim, livre, para_busca=True, com_processo=False)
+            com_eventos = com_modificados and com_eventos
         if com_eventos:  # os eventos (opcional) por último: uma falha deles não segura as outras
             from . import projuris_api_eventos as ev
             try:
@@ -930,7 +930,15 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
         # relida há mais tempo antes
         grupo = lambda x: 0 if x in PRIORIDADE else (2 if x in SEGUNDO_PLANO else 1)  # noqa: E731
         servicos = sorted(servicos, key=lambda x: (grupo(x), feitas.get(x, {}).get("quando", "")))
-        tamanho = {x: max(1, _linhas(x)) for x in servicos}
+        tamanho = {}
+        for x in list(servicos):
+            try:
+                tamanho[x] = max(1, _linhas(x))
+            except Exception as e:  # noqa: BLE001 — base ilegível da de segundo plano: as outras seguem
+                if x not in SEGUNDO_PLANO:
+                    raise
+                resumo[x] = {"lidos": 0, "completo": False, "erro": f"base ilegível: {type(e).__name__}: {e}"[:300]}
+                servicos.remove(x)
 
         def eventos():
             # a janela dos eventos (opcional), por último, com prazo próprio curto (uns 10 dias, ~25 min): uma falha
@@ -1015,7 +1023,13 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
             except (FalhaApi, ApiIndisponivel) as e:
                 falha = e  # rede, sessão ou a extração começou: junta o que leu, guarda de onde continuar e para tudo
             agora_txt = dt.datetime.now().isoformat(timespec="seconds")
-            base = carregar(s)
+            try:
+                base = carregar(s)
+            except Exception as e:  # noqa: BLE001
+                if s not in SEGUNDO_PLANO:
+                    raise
+                resumo[s] = {"lidos": len(lidos), "completo": False, "erro": f"base ilegível: {type(e).__name__}: {e}"[:300]}
+                continue
             antes = 0 if base is None else len(base)
             r = resumo.setdefault(s, {})
             r.update(lidos=len(lidos), paginas=paginas, esperados=esperado, antes=antes, retomada=not do_inicio)
@@ -1170,7 +1184,8 @@ def atualizar_antes_do_motor(cliente=None, max_paginas=PAGINAS_POR_VEZ, prazo_s=
         else:
             resultado = "atualizada" if recebidos else "sem_mudanca"
         detalhe = {"recebidos": recebidos, "servicos": {s: {k: v.get(k) for k in ("recebidos", "depois", "completo",
-                                                                                 "diferenca_total", "erro")}
+                                                                                 "diferenca_total", "erro", "aviso")
+                                                        if k != "aviso" or v.get(k)}
                                                        for s, v in r.items()}}
         if erros:
             detalhe["erro"] = "; ".join(erros.values())[:300]
@@ -1320,9 +1335,11 @@ def reler_e_registrar(cliente=None, prazo_s=None, servicos=None, inteira=None):
         # o resultado geral é o das tabelas financeiras (inteiras ou pelas modificações); processo e eventos valem
         # por serviço (detalhe["servicos"]) e não seguram o resto
         principal = lambda s: s not in OPCIONAIS and not s.startswith("processo")  # noqa: E731
+        if servicos:  # pedidas pelo nome: o resultado é o delas
+            principal = lambda s: s in servicos  # noqa: E731
         principais = [v for s, v in r.items() if principal(s)]
         resultado = ("erro" if any(principal(s) for s in erros) else
-                     ("atualizada" if all(v["completo"] for v in principais) else "incompleto"))
+                     ("atualizada" if principais and all(v.get("completo") for v in principais) else "incompleto"))
         detalhe = {"servicos": r}
         if erros:
             detalhe["erro"] = "; ".join(erros.values())[:300]

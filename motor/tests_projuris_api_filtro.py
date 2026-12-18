@@ -205,6 +205,20 @@ class FiltroTest(SimpleTestCase):
         self.assertTrue(self._buscar(srv)["completo"])
         self.assertEqual(len(api.carregar("processo")), len(srv.regs))
 
+    def test_lote_que_nao_fecha_nao_segura_as_mudancas_novas(self):
+        regs = {i: (_t(1), "lote") for i in range(1, 401)}
+        _base({i: (_t(5000), "velho") for i in regs})
+        md._gravar_estado("processo", {"marca": _t(2)[:19]})
+        srv = _Filtra(regs)
+        with mock.patch.object(md, "_ler_empate", side_effect=lambda cli, s, desde, t, pos, *a: ({"7": {"id-processo": "7",
+                               "ultima-modificacao": _t(1), "status": "lote"}}, None, None, 3)):
+            self.assertFalse(self._buscar(srv)["completo"])
+            srv.regs[9000] = (_t(0.1), "novo")
+            self.assertFalse(self._buscar(srv)["completo"])
+        b = api.carregar("processo").set_index("id-processo")["status"]
+        self.assertEqual((b["9000"], b["7"]), ("novo", "lote"))
+        self.assertTrue(self._buscar(srv)["completo"])
+
     def test_resposta_curta_nao_deixa_incerta(self):
         regs = _tabela(67)
         _base(regs)
@@ -296,6 +310,22 @@ class BuscaDeHoraEmHoraTest(TestCase):
         cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=_Filtra(_tabela(10), cair=("ProcessoWS",)), dormir=lambda s: None)
         c = api.reler_e_registrar(cliente=cli, servicos=["processo"])
         self.assertNotEqual(c.resultado, "atualizada")
+
+    def test_madrugada_com_base_de_processos_ilegivel(self):
+        _base(_tabela(3))
+        (api.arq_base("processo")).write_bytes(b"estragado")
+        for inteira in (False, True):
+            cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=_Filtra({}), dormir=lambda s: None)
+            r = api.releitura(cliente=cli, inteira=inteira)
+            self.assertTrue(r["processo"]["erro"], inteira)
+            self.assertTrue(r["evento"]["completo"], inteira)
+
+    def test_reler_processo_sem_terminar_nao_e_atualizada(self):
+        _base(_tabela(10))
+        for kw in ({"prazo_s": 1e-9}, {"inteira": False}):
+            cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=_Filtra(_tabela(10)), dormir=lambda s: None)
+            c = api.reler_e_registrar(cliente=cli, servicos=["processo"], **kw)
+            self.assertEqual(c.resultado, "incompleto", kw)
 
     def _madrugada(self, inteira, cair):
         _base(_tabela(10))
