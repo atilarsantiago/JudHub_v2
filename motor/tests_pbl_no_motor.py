@@ -144,6 +144,9 @@ class PblNoMotorTest(TestCase):
         _zip(self.caixa / "r1.zip", lim=[_lim(101)])  # acabou de chegar (pode estar sendo gravado)
         rel, fora = pbl_no_motor.relatorios(self.caixa)
         self.assertEqual((rel, fora), ([], 1))
+        agora = (self.caixa / "r1.zip").stat().st_mtime
+        for d in (-0.01, 0, 1):  # o relógio do disco pode estar um instante à frente do programa
+            self.assertEqual(pbl_no_motor.relatorios(self.caixa, agora=agora + d), ([], 1))
 
     def test_api_e_depois_pbl_mantem_o_registro_das_datas_montadas(self):
         # a cópia da API (links) leva o diarios.json como cópia: a etapa da PBL e o motor continuam vendo a data montada
