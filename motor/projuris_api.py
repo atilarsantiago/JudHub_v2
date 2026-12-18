@@ -662,6 +662,9 @@ def _importar_processo():
         for c in campos:
             df[c] = df[c].map(_conserta, na_action="ignore").astype("string")
         lidas = len(df)
+        if not arq_base(s).is_file():  # base nova, da extração: as passadas de antes não valem para ela
+            from . import projuris_api_modificados as md
+            md.esquecer(s)
         base = upsert(s, carregar(s), df, prevalece="base")  # o que já veio pela API (mais novo) fica
         _gravar(s, base)
         _gravar_cursor(s, max(0, len(base) - 1), "")
@@ -1054,7 +1057,7 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
             if r.get("fim_da_tabela") and not r.get("completo") and r.get("retomada"):
                 r["aviso"] = r.get("aviso") or ("tabela grande: lida em mais de uma madrugada; o que foi apagado lá "
                                                 "só sai daqui numa leitura inteira")
-            if falha is not None and s in SEGUNDO_PLANO:
+            if falha is not None and s in SEGUNDO_PLANO and pedido_padrao:
                 r["aviso"] = str(falha)[:300]  # a última da fila e lenta no fim da tabela: não leva os eventos junto
             elif falha is not None:
                 falha.resumo = resumo

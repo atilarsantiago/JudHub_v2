@@ -29,6 +29,7 @@ class _Filtra:
 
     def __init__(self, regs, mudar=None, cair=()):
         self.regs, self.mudar, self.cair, self.pedidos = dict(regs), mudar, cair, []
+        self.ordem, self.so = (lambda i: (self.regs[i][0], i)), None
 
     def __call__(self, req, timeout=None, context=None):
         corpo = req.data.decode("utf-8").replace("&quot;", '"').replace("&gt;", ">")
@@ -49,8 +50,8 @@ class _Filtra:
                 self.mudar(self, start)
             d = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
             ids = [i for i in self.regs if self.regs[i][0][:10] > d]
-            ids.sort(key=lambda i: (self.regs[i][0], i), reverse=True)
-        sel = ids[start:start + lim]
+            ids.sort(key=self.ordem, reverse=True)
+        sel = ids[start:start + lim][:self.so]
         if not sel:
             return io.BytesIO(_resp("<soapenv:Fault><faultstring>Consulta não retornou registros.</faultstring>"
                                     "</soapenv:Fault>"))
@@ -167,12 +168,82 @@ class FiltroTest(SimpleTestCase):
             e = md.estado()["processo"]
             self.assertEqual((r["completo"], e["incerta"], bool(md.em_dia_pelo_filtro("processo"))), (True, False, True), datas)
 
-    def test_empate_que_enche_a_pagina_continua_incerta(self):
+    def test_lote_com_a_mesma_data_em_ordem_instavel(self):
+        import random
+        rnd = random.Random(7)
+        for lote, resto in ((49, 30), (130, 80), (60, 0)):
+            regs = {i: (_t(200 - i), f"v{i}") for i in range(1, resto + 1)}
+            regs.update({1000 + i: (_t(1), "lote") for i in range(lote)})
+            regs.update({3000 + i: (_t(0.5 - i / 100), "topo") for i in range(10)})
+            _base({i: (_t(5000), "velho") for i in regs})
+            md._gravar_estado("processo", {"marca": _t(190)})
+            srv = _Filtra(regs)
+            srv.ordem = lambda i: (srv.regs[i][0], rnd.random())
+            for _ in range(5):
+                if self._buscar(srv)["completo"]:
+                    break
+            e = md.estado()["processo"]
+            self.assertEqual((e["passada"], e["incerta"]), (None, False), (lote, resto))
+            b = api.carregar("processo").set_index("id-processo")["status"]
+            self.assertEqual([i for i, (t, v) in regs.items() if t[:19] >= _t(190)[:19] and b[str(i)] != v], [], (lote, resto))
+
+    def test_lote_que_nao_confere_nao_anda_a_marca(self):
         regs = {i: (_t(1), "v") for i in range(1, 131)}
         _base(regs)
+        marca = _t(2)[:19]
+        md._gravar_estado("processo", {"marca": marca})
+        srv = _Filtra(regs)
+        srv.ordem = lambda i: (srv.regs[i][0], i)
+
+        def mudar(x, start):  # um cadastro a cada chamada: o total nunca para
+            x.regs[10000 + len(x.pedidos)] = (_t(0.1), "novo")
+        srv.mudar = mudar
+        r = self._buscar(srv)
+        e = md.estado()["processo"]
+        self.assertEqual((r["completo"], e["marca"], e["incerta"]), (False, marca, False))
+        srv.mudar = None
+        self.assertTrue(self._buscar(srv)["completo"])
+        self.assertEqual(len(api.carregar("processo")), len(srv.regs))
+
+    def test_resposta_curta_nao_deixa_incerta(self):
+        regs = _tabela(67)
+        _base(regs)
+        marca = _t(60)[:19]
+        md._gravar_estado("processo", {"marca": marca})
+        srv = _Filtra(regs)
+        srv.so = 1  # devolve 1 registro, com o total de 67
+        r = self._buscar(srv)
+        self.assertEqual((r["completo"], md.estado()["processo"]["marca"]), (False, marca))
+        srv.so = None
+        self.assertTrue(self._buscar(srv)["completo"])
+        self.assertFalse(md.estado()["processo"]["incerta"])
+
+    def test_continuacao_pula_o_que_entrou_no_comeco_e_recomeca_se_encolheu(self):
+        regs = _tabela(1000)
+        _base({i: (_t(5000), "velho") for i in regs})
+        md._gravar_estado("processo", {"marca": _t(900)})
+        srv = _Filtra(regs)
+        self._buscar(srv, max_paginas=10)
+        srv.regs.update({2000 + i: (_t(0.5), "novo") for i in range(40)} | {3000 + i: (_t(0.4), "novo") for i in range(160)})
+        antes = len(srv.pedidos)
+        r = self._buscar(srv)
+        self.assertTrue(r["completo"], r)
+        self.assertLessEqual(len(srv.pedidos) - antes, 13)  # sem reler as 200 posições novas
+        self.assertTrue(self._buscar(srv)["completo"])
+        b = api.carregar("processo").set_index("id-processo")["status"]
+        self.assertEqual([i for i in srv.regs if i > 110 and b.get(str(i)) != srv.regs[i][1]], [])
+        e = md.estado()["processo"]
+        md._gravar_estado("processo", {**e, "passada": {"marca": e["marca"], "start": 700, "topo": _t(0.1)[:19], "ultima": _t(9)[:19]}})
+        self.assertFalse(self._buscar(srv)["completo"])
+        self.assertTrue(self._buscar(srv)["completo"])
+
+    def test_data_futura_corrigida_la(self):
+        regs = _tabela(20)
+        _base({**regs, 5: ("2090-01-01 00:00:00.0", "errado")})
         md._gravar_estado("processo", {"marca": _t(1)[:19]})
-        self.assertTrue(self._buscar(_Filtra(regs))["completo"])
-        self.assertTrue(md.estado()["processo"]["incerta"])
+        srv = _Filtra({**regs, 5: (_t(0.5), "certo")})
+        self._buscar(srv)
+        self.assertEqual(api.carregar("processo").set_index("id-processo")["status"]["5"], "certo")
 
     def test_total_relido_quando_nao_bate(self):
         regs = _tabela(50)
@@ -211,6 +282,20 @@ class BuscaDeHoraEmHoraTest(TestCase):
         s = self._rodar(_Filtra(_tabela(10), cair=("ProcessoWS",)))
         self.assertTrue(s["evento"]["completo"])
         self.assertIn("FalhaApi", s["processo"]["erro"])
+
+    def test_base_de_processos_ilegivel_nao_leva_as_outras(self):
+        api._gravar("garantia", pd.DataFrame({"id-processo-garantia": ["1"]}).astype("string"))
+        (api.arq_base("processo")).write_bytes(b"estragado")
+        self.assertTrue(md.pelo_filtro("processo"))
+        s = self._rodar(_Filtra({}))
+        self.assertTrue(s["evento"]["completo"])
+        self.assertTrue(s["processo"]["erro"])
+
+    def test_reler_so_processo_fora_do_ar_e_erro(self):
+        _base(_tabela(10))
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=_Filtra(_tabela(10), cair=("ProcessoWS",)), dormir=lambda s: None)
+        c = api.reler_e_registrar(cliente=cli, servicos=["processo"])
+        self.assertNotEqual(c.resultado, "atualizada")
 
     def _madrugada(self, inteira, cair):
         _base(_tabela(10))

@@ -70,6 +70,12 @@ def _gravar_estado(s, v):
     os.replace(tmp, arq_estado())
 
 
+def esquecer(s):
+    """Sem passadas registradas para 's' (a base foi refeita do zero)."""
+    if s in estado():
+        _gravar_estado(s, {})
+
+
 def _ts(v):
     """'2026-12-18 02:27:06.0' -> o mesmo texto sem a fração (compara como texto)."""
     if v is None or (not isinstance(v, str) and pd.isna(v)):
@@ -156,10 +162,16 @@ def em_dia(s):
 
 
 def pelo_filtro(s):
-    """'s' é lido pelo filtro de modificação (e a base tem a data)?"""
+    """'s' é lido pelo filtro de modificação (e a base tem a data)? Base ilegível: sim, para o erro aparecer só na
+    leitura dela (buscar), e não antes de todas as tabelas."""
     import pyarrow.parquet as pq
-    return (s in FILTRADOS and api.arq_base(s).is_file() and COL in pq.read_schema(api.arq_base(s)).names
-            and bool((estado().get(s) or {}).get("marca") or _marca_inicial(s)))
+    if s not in FILTRADOS or not api.arq_base(s).is_file():
+        return False
+    try:
+        return (COL in pq.read_schema(api.arq_base(s)).names
+                and bool((estado().get(s) or {}).get("marca") or _marca_inicial(s)))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 TOLERANCIA_TOTAL = 0.001  # processos a mais na base que no total do ProJuris (apagados lá): até 1 em mil
@@ -181,7 +193,7 @@ def em_dia_pelo_filtro(s):
     as passadas, emendadas, cobrem desde antes do começo da extração, e o número de registros bate com o total do
     ProJuris lido no mesmo momento (_total_confere). None se alguma não valer.
     Limite: registros que a extração tivesse pulado e nunca mais mudaram só aparecem como falta no total se não houver
-    apagados lá compensando; a releitura inteira dos fins de semana é que resolve os dois."""
+    apagados lá compensando, ou se passarem de FALTA_TOTAL; a releitura inteira dos fins de semana é que resolve."""
     e = estado().get(s, {})
     cobre, carga = e.get("cobre_desde"), e.get("carga_desde")
     if s not in FILTRADOS or not (cobre and carga and e.get("completa_em") and _total_confere(e)) or e.get("incerta"):
@@ -200,13 +212,15 @@ def _total_confere(e):
     return -FALTA_TOTAL <= linhas - total <= max(20, TOLERANCIA_TOTAL * total)
 
 
-def _total_geral(cli, s, est):
+def _total_geral(cli, s, est, livre=None):
     """O total da tabela inteira no ProJuris e as linhas da base no mesmo momento, uma vez por dia (de novo na passada
     seguinte se não bater); numa falha ficam os anteriores."""
     hoje = dt.date.today().isoformat()
     if est.get("total_geral_em") == hoje and _total_confere(est):
         return {}
     try:
+        if livre:
+            livre()
         cli.pagina(s, start=0, limite=1)
         return {"total_geral": cli.ultimo_total, "total_geral_em": hoje, "linhas_no_total": api._linhas(s)} \
             if cli.ultimo_total else {}
@@ -465,6 +479,55 @@ def _inicio_das_datas(cli, s, total, palpite=None, primeiro=None, prazo_fim=None
     return lo
 
 
+def _ler_empate(cli, s, desde, t, pos, prazo_fim=None, livre=None):
+    """O grupo de registros com a mesma data 't' (alteração em lote) que enche a página, na lista filtrada: a ordem dentro
+    dele pode mudar de uma chamada para outra, então lê o grupo inteiro e confere pela contagem (os IDs diferentes lidos
+    = o tamanho do grupo pelas posições), repetindo até bater. Devolve ({id: registro}, posição depois do grupo,
+    o grupo é o fim da lista?, páginas lidas); os três primeiros None se não bateu (a passada para ali e tenta depois)."""
+    k, paginas, grupo, antes = api.chave(s), 0, {}, None
+    for _ in range(6):
+        p, ini, fim, total, mudou, no_fim = max(0, pos - 1), None, None, None, False, False
+        while True:
+            if prazo_fim is not None and time.monotonic() > prazo_fim:
+                return None, None, None, paginas
+            if livre:
+                livre()
+            api._renovar_trava()
+            regs = _pagina(cli, s, p, desde=desde)
+            paginas += 1
+            datas = [_ts(r.get(COL)) for r in regs]
+            if not regs or not cli.ultimo_total or any(b > a for a, b in zip(datas, datas[1:])):
+                break
+            mudou = mudou or (total is not None and cli.ultimo_total != total)
+            total = cli.ultimo_total
+            if ini is None:
+                if datas[0] <= t and p > 0:  # a lista subiu: o grupo começa antes daqui
+                    pos = max(0, p - api.POR_PAGINA)
+                    break
+                ini = next((p + i for i, d in enumerate(datas) if d <= t), None)
+            novos = {r[k]: r for r, d in zip(regs, datas) if d == t}
+            if ini is not None and antes is not None and antes[0] != ini:
+                grupo, antes = {}, None  # a lista andou: só vale o que for lido daqui em diante
+            grupo.update(novos)
+            menor = next((i for i, d in enumerate(datas) if d < t), None)
+            if menor is not None:
+                fim = p + menor
+                break
+            if p + len(regs) >= total:
+                fim, no_fim = p + len(regs), True
+                break
+            if len(regs) < api.POR_PAGINA:
+                break  # página curta no meio: resposta suspeita
+            p += len(regs)
+        if ini is None or fim is None or mudou or (antes is not None and antes != (ini, fim)):
+            grupo, antes = {}, None
+            continue
+        antes = (ini, fim)
+        if len(grupo) == fim - ini:
+            return grupo, fim, no_fim, paginas
+    return None, None, None, paginas
+
+
 def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amostra=True):
     """Uma passada (ou a continuação dela) das mudanças de 's'. Devolve o resumo."""
     if not api.arq_base(s).is_file():
@@ -505,7 +568,7 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
     # data no futuro (relógio errado num registro) não vira marca: travaria a marca lá e nada mais seria lido
     teto = (dt.datetime.now() + FOLGA).strftime("%Y-%m-%d %H:%M:%S")
     futuro = 0
-    alcancou, aviso_fim = False, None
+    alcancou, aviso_fim, total_filtro = False, None, None
     try:
         while paginas < max_paginas:
             if prazo_fim is not None and time.monotonic() > prazo_fim:
@@ -516,6 +579,19 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             regs = _pagina(cli, s, start, **({"desde": desde} if desde is not None else {}))
             paginas += 1
             n_pag, n0 = len(regs), 0
+            if desde is not None and primeira and passada.get("total_filtro"):
+                # continuação: os modificados desde a parada entraram no começo e empurraram a lista; pula o que já leu
+                # (se pular demais, a página não emenda e a leitura recua)
+                cresceu, passada = (cli.ultimo_total or 0) - passada["total_filtro"], {}
+                if start > inicio and cresceu >= api.POR_PAGINA:
+                    start += cresceu - FOLGA_REGS
+                    continue
+            if desde is not None and not n_pag and start > inicio:
+                # a lista encolheu para antes daqui: recomeça do topo
+                ultima, ref_ids, start, topo, iniciada, grande = None, set(), inicio, None, agora_ini, False
+                aviso_fim = "a lista encolheu: a passada recomeçou"
+                break
+            total_filtro = cli.ultimo_total
             datas = [_ts(r.get(COL)) for r in regs]
             if primeira or not ultima:
                 primeira = False
@@ -553,11 +629,26 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             if datas and datas[-1] < limite:
                 alcancou = True  # passou da marca (menos a folga)
                 break
-            if desde is not None and 0 < n_pag < api.POR_PAGINA and cli.ultimo_total and start + n_pag >= cli.ultimo_total:
-                # fim da lista filtrada: não há página seguinte para emendar (num dia com 1 ou 2 mudanças, o empate do
-                # fim parece encher a página e deixaria a tabela "incerta" para sempre)
-                alcancou = True
+            if desde is not None and n_pag < api.POR_PAGINA:
+                # fim da lista filtrada, se a própria resposta confirmar (não há página seguinte para emendar). Com o
+                # filtro, o registro da marca sempre volta: lista vazia é resposta suspeita, não "nada mudou"
+                alcancou = bool(n_pag and cli.ultimo_total) and start + n_pag >= cli.ultimo_total
+                if not alcancou:
+                    aviso_fim = f"página curta sem bater com o total ({start}+{n_pag} x {cli.ultimo_total}): marca mantida"
                 break
+            if desde is not None and len(datas) - datas.index(datas[-1]) + 1 >= n_pag:
+                grupo, depois, no_fim, n = _ler_empate(cli, s, desde, datas[-1], start + datas.index(datas[-1]), prazo_fim, livre)
+                paginas += n
+                if grupo is None:
+                    aviso_fim = "muitos registros com a mesma data e a lista mudando: marca mantida, tento de novo na próxima vez"
+                    break
+                lidos.update(grupo)
+                if no_fim:
+                    alcancou = True
+                    break
+                # a próxima página começa no último do grupo: emenda pelos IDs dele
+                ultima, ref_ids, grande, start = datas[-1], set(map(str, grupo)), True, depois - 1
+                continue
             passo = n_pag  # sem registro com data nesta página (só sem data do começo): anda a página inteira
             if datas:
                 ultima, ref_ids = datas[-1], set(ids[-FOLGA_REGS:])
@@ -575,7 +666,6 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
                 # fim da tabela só se a própria resposta confirmar: posição + registros = total informado
                 t = cli.ultimo_total if n_pag else total
                 alcancou = bool(t) and start + n_pag >= t
-                # com o filtro, o registro da marca sempre volta: lista vazia é resposta suspeita, não "nada mudou"
                 if not alcancou:
                     aviso_fim = f"página curta sem bater com o total ({start}+{n_pag} x {t}): marca mantida"
                 break
@@ -592,7 +682,8 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             guard = pd.read_parquet(api.arq_base(s), columns=[k, COL] if tem_col else [k])
             ult = dict(zip(guard[k].astype(str), guard[COL].map(_ts) if tem_col else [""] * len(guard)))
             del guard
-            novos = [r for i, r in lidos.items() if i not in ult or _ts(r.get(COL)) > ult[i]]
+            novos = [r for i, r in lidos.items() if i not in ult or _ts(r.get(COL)) > ult[i]
+                     or (desde is not None and _ts(r.get(COL)) != ult[i])]  # data errada (futura) corrigida lá
             mudados = len(novos)
             if novos:
                 _juntar(s, novos, colunas_api)
@@ -603,7 +694,7 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             if desde is not None:  # a conferência da posição leria o fim da tabela em ordem de ID (lento): vale o total
                 linhas, confere = None, False
                 if no_prazo:
-                    geral = _total_geral(cli, s, est)
+                    geral = _total_geral(cli, s, est, livre)
                 if not est.get("carga_desde") and s == "processo" and inicio_da_carga_processos():
                     geral["carga_desde"] = inicio_da_carga_processos()
             else:
@@ -631,7 +722,8 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             _gravar_estado(s, {**est, "marca": marca, "sem_data": inicio,
                                "colunas_api": colunas_api,
                                "passada": {"marca": marca, "start": start, "topo": topo, "iniciada_em": iniciada,
-                                           "ultima": ultima, "ultimos_ids": sorted(ref_ids), "grande": grande},
+                                           "ultima": ultima, "ultimos_ids": sorted(ref_ids), "grande": grande,
+                                           **({"total_filtro": total_filtro} if total_filtro else {})},
                                "incerta": incerta, "incerta_em": incerta_em})
     del primeiro
     return {"lidos": len(lidos), "mudados": mudados, "paginas": paginas, "completo": alcancou, "marca": marca,
