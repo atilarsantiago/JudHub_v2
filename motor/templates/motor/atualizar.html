@@ -64,6 +64,13 @@
     {% if m.ultima %}Última rodada ({{ m.ultima.quando|date:"d/m/Y H:i" }}): {% if m.ultima.resultado == "atualizada" %}<b style="color:#2e7d4f">usou a base da API</b>{% else %}<span class="aviso">usou as bases prontas, porque a conferência com elas não passou: {{ m.ultima.detalhe.motivo }}</span>{% endif %}{% endif %}</p>
   {% else %}<p class="suave">Garantias e liberações no motor: pelas bases prontas do ProJuris (a base da API não está ligada no motor).</p>{% endif %}
   {% if perms.contas.administrar_fontes %}<form method="post" action="{% url 'motor:projuris_api_no_motor' %}">{% csrf_token %}<input type="hidden" name="ligar" value="{% if m.ligado %}0{% else %}1{% endif %}"><button type="submit">{% if m.ligado %}Voltar às bases prontas{% else %}Usar a base da API no motor{% endif %}</button> <span class="suave">vale a partir da próxima rodada; a cada rodada a conversão é conferida com as prontas e, se não bater, o motor usa as prontas e avisa aqui</span></form>{% endif %}
+  {% with p=m.processos %}
+  {% if p.ligado %}
+    <p>Processos no motor: <b>pela API</b> (ligado por {{ p.chave.por }} em {{ p.chave.quando|slice:":10" }}).
+    {% if p.ultima %}Última rodada ({{ p.ultima.quando|date:"d/m/Y H:i" }}): {% if p.ultima.resultado == "atualizada" %}<b style="color:#2e7d4f">usou a base da API</b>{% else %}<span class="aviso">usou o relatório de processos: {{ p.ultima.detalhe.motivo }}</span>{% endif %}{% endif %}</p>
+  {% else %}<p class="suave">Processos no motor: pelo relatório de processos do ProJuris{% if not p.carregada %} (a base de processos da API ainda não foi carregada){% endif %}.</p>{% endif %}
+  {% if perms.contas.administrar_fontes and p.carregada %}<form method="post" action="{% url 'motor:projuris_api_no_motor' %}">{% csrf_token %}<input type="hidden" name="parte" value="processos"><input type="hidden" name="ligar" value="{% if p.ligado %}0{% else %}1{% endif %}"><button type="submit">{% if p.ligado %}Processos: voltar ao relatório{% else %}Processos: usar a base da API{% endif %}</button> <span class="suave">os processos entram só depois de uma releitura completa deles e se a conferência com o relatório passar; senão o motor usa o relatório e avisa aqui</span></form>{% endif %}
+  {% endwith %}
   {% endwith %}
   {% endif %}
   {% if pulso %}

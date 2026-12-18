@@ -694,14 +694,25 @@ class ReleituraTest(TestCase):
         self.assertEqual(len(api.carregar("garantia")), 199)
 
     def test_rodizio_e_prazo_por_tamanho(self):
-        for s in ("garantia", "quitacao"):
+        for s in ("lancamento", "quitacao"):
             api._gravar(s, pd.DataFrame({api.chave(s): [str(i) for i in range(1, 30)]}).astype("string"))
-        api._gravar_releitura("garantia", "2026-12-18T03:00:00")
+        api._gravar_releitura("lancamento", "2026-12-18T03:00:00")
         srv = _Servidor(list(range(1, 30)))
-        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("garantia", "quitacao")}):
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("lancamento", "quitacao")}):
             r = api.releitura(cliente=self._cli(srv))
-        self.assertEqual(list(r), ["quitacao", "garantia"])  # a relida há mais tempo primeiro
+        self.assertEqual(list(r), ["quitacao", "lancamento"])  # a relida há mais tempo primeiro
         self.assertTrue(all(v["completo"] for v in r.values()))
+
+    def test_as_que_o_motor_usa_vem_antes_e_repartem_o_tempo_todo(self):
+        api._gravar("garantia", pd.DataFrame({"id-processo-garantia": [str(i) for i in range(1, 200)]}).astype("string"))
+        api._gravar("quitacao", pd.DataFrame({"id-processo-quitacao": [str(i) for i in range(1, 2000)]}).astype("string"))
+        api._gravar_releitura("garantia", "2026-12-18T03:00:00")  # relida há menos tempo, mas o motor usa
+        relogio = iter(range(0, 10 ** 6, 10))
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("garantia", "quitacao")}), \
+                mock.patch.object(api.time, "monotonic", side_effect=lambda: next(relogio)):
+            r = api.releitura(cliente=self._cli(_Servidor(list(range(1, 200)))), prazo_s=500)
+        self.assertEqual(list(r), ["garantia", "quitacao"])
+        self.assertTrue(r["garantia"]["completo"], r)  # pela divisão por tamanho teria só 1/11 do prazo
 
     def test_popen_que_falha_nao_trava_o_dia(self):
         for s in api.SERVICOS:

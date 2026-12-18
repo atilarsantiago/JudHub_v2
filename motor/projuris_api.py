@@ -53,9 +53,31 @@ SERVICOS = {
     "requisicao-garantia": ("RequisicaoGarantiaWS", "RQ", "ID_REQUISICAO_GARANTIA", "requisicao-garantia"),
     "requisicao-quitacao": ("RequisicaoQuitacaoWS", "RQ", "ID_REQUISICAO_QUITACAO", "requisicao-quitacao"),
     "requisicao-lancamento": ("RequisicaoLancamentoWS", "RQ", "ID_REQUISICAO_LANCAMENTO", "requisicao-lancamento"),
+    "processo": ("ProcessoWS", "PR", "ID_PROCESSO", "processo"),
 }
+# serviços que entram só depois da carga inicial própria (sem ela, ficam de fora da busca e da releitura, sem travar
+# os outros) e que, na releitura, usam só o tempo que sobra dos financeiros (a leitura continua na madrugada seguinte)
+OPCIONAIS = {"processo"}
+# as tabelas que o motor usa: na releitura de madrugada vêm antes e repartem o tempo todo entre elas (medido em
+# 18/12/2026: ~2,6 s por página de 50; garantia e liberação, 180 mil registros, cabem numa madrugada; as cinco
+# financeiras juntas, não)
+PRIORIDADE = {"garantia", "liberacao-garantia"}
+SEGUNDO_PLANO = {"processo"}
+# campos guardados (o registro de processo tem 566; o resto não é usado e não cabe na memória)
+CAMPOS = {"processo": (
+    "id-processo", "pasta", "pasta-anterior-custom", "serial-import", "status", "numero-sem-mascara",
+    "numero-processo-atual-num-ori", "id-tipo-acao-tipo-acao", "id-natureza-natureza", "cod-associado-custom",
+    "data-cadastro", "ultima-modificacao", "data-encerramento", "data-receb-liminar-custom", "id-empresa-custom-nome",
+    "id-gestao-escritorio-nome", "id-unidade-organizacional-cent", "id-periodicidade-custom-nome",
+    "id-status-liminar-custom-nome", "id-tipo-civel-custom-nome", "id-tipo-liminar-custom-nome", "valor-multa-custom",
+    "valor-maximo-multa-custom", "valor-perda-remota-atual", "valor-possivel-atual", "valor-provavel-atual",
+    "valor-pedido-atual", "valor-referencia", "id-vertical-custom-nome", "id-causa-raiz-nome", "id-causa-raiz-dois-nome",
+    "id-causa-raiz-tres-nome", "id-setor-nome", "id-area-escritorio-nome", "id-assunto-custom-nome", "diagnostico-custom",
+    "medicamento-procediment-custom", "id-encerramento-encerramento", "id-procedimento-procedimento",
+    "tem-aplicacao-multa-custom", "bloquear", "polo-acao-custom", "id-economia-custom-nome", "id-distribuicao-integracao",
+    "nome-autor-principal", "adverso-principal-esocial", "cliente-principal-esocial", "doc-adverso-principal")}
 # a base pronta que cada serviço corresponde (para a conferência de contagens)
-PRONTAS = {"garantia": "garantias", "liberacao-garantia": "liberacoes", "quitacao": "quitacoes"}
+PRONTAS = {"garantia": "garantias", "liberacao-garantia": "liberacoes", "quitacao": "quitacoes", "processo": "processos"}
 
 
 class ApiIndisponivel(Exception):
@@ -381,11 +403,60 @@ class Cliente:
         total = next((e.text for e in resp.iter() if self._local(e.tag) == "total" and e.text and e.text.strip().isdigit()),
                      None)  # total da tabela (repetido em cada registro)
         self.ultimo_total = int(total) if total else None
-        return [{self._local(c.tag): (c.text or "").strip() for c in r if len(c) == 0 and self._local(c.tag) not in META}
+        regs = [{self._local(c.tag): (c.text or "").strip() for c in r if len(c) == 0 and self._local(c.tag) not in META}
                 for r in regs]
+        if servico in CAMPOS:
+            regs = [{k: r.get(k, "") for k in CAMPOS[servico]} for r in regs]
+        return regs
 
 
 # ---- base própria: carga inicial, upsert e incremental -----------------------------------------------------------------
+
+def _com_base():
+    """Os serviços de sempre e os opcionais que já têm carga inicial."""
+    return [s for s in SERVICOS if s not in OPCIONAIS or arq_base(s).is_file()]
+
+
+def _linhas(servico):
+    """Quantos registros a base tem (sem carregar a tabela)."""
+    a = arq_base(servico)
+    if not a.is_file():
+        return 0
+    import pyarrow.parquet as pq
+    return pq.ParquetFile(a).metadata.num_rows
+
+
+class _Lidos:
+    """Registros lidos na releitura, por ID, guardados em blocos de tabela (centenas de milhares de registros como
+    dicionários não cabem na memória)."""
+    BLOCO = 20000
+
+    def __init__(self):
+        self._ids, self._buf, self._blocos = set(), [], []
+
+    def __setitem__(self, i, r):
+        self._ids.add(i)
+        self._buf.append(r)
+        if len(self._buf) >= self.BLOCO:
+            self._fecha()
+
+    def _fecha(self):
+        if self._buf:
+            self._blocos.append(pd.DataFrame(self._buf).astype("string"))
+            self._buf = []
+
+    def __len__(self):
+        return len(self._ids)
+
+    def __iter__(self):
+        return iter(self._ids)
+
+    def quadro(self):
+        self._fecha()
+        df = pd.concat(self._blocos, ignore_index=True) if self._blocos else pd.DataFrame()
+        self._blocos = []  # só o quadro fica na memória
+        return df
+
 
 def carregar(servico):
     a = arq_base(servico)
@@ -437,10 +508,94 @@ def extracao_concluida(servico):
     return bool(d and d.get("fim"))
 
 
+_TROCADO = re.compile("[\u00c2-\u00f4][\u0080-\u00bf]{1,3}")
+
+
+def _conserta(v):
+    """Texto da extração com acento trocado (UTF-8 lido como Latin-1, "Ã§" no lugar de "ç"): volta ao certo trecho a
+    trecho (o texto pode ter também travessão ou outro caractere que não é Latin-1); o resto fica igual."""
+    if not isinstance(v, str) or not v:
+        return v
+
+    def um(m):
+        try:
+            return m.group(0).encode("latin-1").decode("utf-8")
+        except UnicodeError:
+            return m.group(0)
+    return _TROCADO.sub(um, v)
+
+
+def _importar_processo():
+    """Carga inicial dos processos: a extração leu a tabela em dois trechos (processo.parcial, em ordem crescente até
+    um ID, e processo-recentes, todos os IDs acima dele): os dois juntos são a tabela inteira. Só com o trecho recente
+    terminado e a extração parada. Guarda só os campos de CAMPOS, com o acento consertado."""
+    import gzip
+    s = "processo"
+    d = _estado("processo-recentes")
+    if not (d and d.get("fim")):
+        return {"servico": s, "importado": False, "motivo": "a extração dos processos recentes não terminou"}
+    ocupado = extracao_rodando()
+    if ocupado:
+        return {"servico": s, "importado": False, "motivo": f"a extração está rodando ({ocupado})"}
+    parcial = pasta_extracao() / "processo.parcial.jsonl.gz"
+    csv = pasta_extracao() / "processo-recentes.csv"
+    est = pasta_extracao() / "estado_processo-recentes.json"
+    if not parcial.is_file() or not csv.is_file() or csv.stat().st_mtime < est.stat().st_mtime:
+        return {"servico": s, "importado": False, "motivo": "faltam os arquivos da extração dos processos"}
+    campos = list(CAMPOS[s])
+    _pegar_trava("FarolJud (importando processo)")
+    try:
+        linhas = []
+        with gzip.open(parcial, "rt", encoding="utf-8") as f:
+            for linha in f:
+                r = json.loads(linha)
+                linhas.append([r.get(c, "") for c in campos])
+        a = pd.DataFrame(linhas, columns=campos).astype("string")
+        del linhas
+        b = pd.read_csv(csv, sep=";", dtype=str, encoding="utf-8-sig", keep_default_na=False,
+                        usecols=lambda c: c in campos).reindex(columns=campos).astype("string")
+        total = d.get("total")
+        # o trecho recente foi lido do ID mais alto para baixo durante dias: processo apagado ou repetido no meio
+        # mexe um pouco na contagem (a releitura acerta depois); diferença grande = arquivo incompleto
+        if isinstance(total, int) and abs(len(b) - total) > max(50, total // 200):
+            return {"servico": s, "importado": False,
+                    "motivo": f"o CSV dos recentes tem {len(b)} linhas e o ProJuris informou {total}: não importei"}
+        # os dois trechos têm de emendar: o parcial vai até o corte (v1) e os recentes são todos acima dele
+        k = chave(s)
+        ida = pd.to_numeric(a[k], errors="coerce")
+        idb = pd.to_numeric(b[k], errors="coerce")
+        corte = pd.to_numeric(d.get("v1"), errors="coerce")
+        if ida.isna().any() or idb.isna().any() or not len(a) or not len(b):
+            return {"servico": s, "importado": False, "motivo": "há registro sem ID na extração: não importei"}
+        if pd.isna(corte) or ida.max() < corte or idb.min() <= corte:
+            return {"servico": s, "importado": False,
+                    "motivo": f"os dois trechos não emendam (parcial até {int(ida.max())}, recentes desde "
+                              f"{int(idb.min())}, corte {d.get('v1')}): não importei"}
+        tot_tabela = (_estado("processo") or {}).get("total")
+        n = int((ida <= corte).sum()) + len(b)
+        if isinstance(tot_tabela, int) and abs(n - tot_tabela) > max(50, tot_tabela // 200):
+            return {"servico": s, "importado": False,
+                    "motivo": f"os dois trechos somam {n} processos e a tabela tem {tot_tabela}: não importei"}
+        df = pd.concat([a[ida <= corte], b], ignore_index=True)
+        del a, b
+        for c in campos:
+            df[c] = df[c].map(_conserta, na_action="ignore").astype("string")
+        lidas = len(df)
+        base = upsert(s, carregar(s), df, prevalece="base")  # o que já veio pela API (mais novo) fica
+        _gravar(s, base)
+        _gravar_cursor(s, max(0, len(base) - 1), "")
+    finally:
+        _soltar_trava()
+    return {"servico": s, "importado": True, "linhas_extracao": lidas, "registros": len(base),
+            "repetidos_na_extracao": lidas - len(base), "maior_id": maior_id(s, base)}
+
+
 def importar_extracao(servico):
     """Carga inicial a partir do CSV da extração completa (só lê a pasta da outra frente). Devolve o resumo.
     Só importa um CSV terminado: extração parada, estado com fim=true, CSV gravado depois do estado e com o total que o
     ProJuris informou."""
+    if servico == "processo":
+        return _importar_processo()
     d = _estado(servico)
     if not (d and d.get("fim")):
         return {"servico": servico, "importado": False, "motivo": "a extração completa deste serviço não terminou"}
@@ -480,7 +635,7 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
     prazo_s: tempo máximo, dividido entre os serviços (confere antes de cada página); o trecho emendado é gravado e a
     próxima vez continua dali.
     curto: sem as esperas longas do guia (503 de 20 min etc.): desiste e tenta na próxima vez."""
-    servicos = list(servicos or SERVICOS)
+    servicos = list(servicos or _com_base())
     fim = time.monotonic() + prazo_s if prazo_s else None
     sem_base = [s for s in servicos if not arq_base(s).is_file()]
     if sem_base:
@@ -501,18 +656,24 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
         livre()
         cli.entrar()
         cursores = _cursores()
-        servicos = sorted(servicos, key=lambda x: cursores.get(x, {}).get("quando", ""))  # rodízio: o mais atrasado antes
+        # rodízio: o mais atrasado antes; os opcionais (processo) por último, com o tempo que sobrar
+        servicos = sorted(servicos, key=lambda x: (x in OPCIONAIS, cursores.get(x, {}).get("quando", "")))
         for i_s, s in enumerate(servicos):
             if fim is not None and time.monotonic() > fim:
                 resumo[s] = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0,
                              "maior_id": None, "completo": False, "diferenca_total": None}  # sem tempo: na próxima vez
                 continue
             try:
-                base = carregar(s)
-                antes, ultimo, k = len(base), maior_id(s, base), chave(s)
-                na_base = set(base[k].astype("int64")) if antes else set()
+                k = chave(s)
+                # só a coluna-chave (a base inteira de processos ocupa mais de 1 GB; ela só é lida se vier novidade)
+                ids_base = pd.read_parquet(arq_base(s), columns=[k])[k].astype("int64")
+                antes, ultimo = len(ids_base), (int(ids_base.max()) if len(ids_base) else 0)
+                na_base = set(ids_base)
+                del ids_base
                 # o tempo que resta é dividido entre os serviços que faltam (um atrasado não come o tempo de todos)
-                fim_s = None if fim is None else time.monotonic() + max(0.0, fim - time.monotonic()) / (len(servicos) - i_s)
+                faltam = sum(1 for x in servicos[i_s:] if x not in OPCIONAIS)
+                fim_s = (None if fim is None else fim if s in OPCIONAIS else
+                         time.monotonic() + max(0.0, fim - time.monotonic()) / max(1, faltam))
                 # começa pouco antes da posição do maior ID guardado (guardada da última vez; sem ela, estimada pela base)
                 pos = cursores.get(s, {}).get("pos")
                 start = max(0, (pos if pos is not None else antes - 1) - MARGEM)
@@ -557,15 +718,17 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
                         alcancou = True  # fim da tabela
                         break
                     anterior, start = ids[-1], start + POR_PAGINA - 1
+                depois, maior = antes, ultimo
                 if novos:  # tudo emendado: contínuo desde o maior ID guardado, sem buraco (mesmo sem chegar ao fim)
-                    base = upsert(s, base, list(novos.values()))
+                    base = upsert(s, carregar(s), list(novos.values()))
                     _gravar(s, base)
+                    depois, maior = len(base), maior_id(s, base)
+                    del base
                 if pos_ultimo is not None or pos_recuo is not None:
                     _gravar_cursor(s, pos_ultimo if pos_ultimo is not None else pos_recuo,
                                    dt.datetime.now().isoformat(timespec="seconds"))
-                depois = len(base)
                 resumo[s] = {"antes": antes, "recebidos": len(novos), "esperados": esperado, "depois": depois,
-                             "paginas": paginas, "maior_id": maior_id(s, base), "completo": alcancou,
+                             "paginas": paginas, "maior_id": maior, "completo": alcancou,
                              # base x total da tabela no ProJuris: a mais = registro apagado lá; faltando = conferir
                              "diferenca_total": (depois - esperado) if alcancou and esperado is not None else None}
             except DadosInconsistentes as e:
@@ -574,8 +737,15 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
                 resumo[s] = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0,
                              "maior_id": None, "completo": False, "diferenca_total": None, "erro": str(e)[:300]}
                 pos = cursores.get(s, {}).get("pos")
-                _gravar_cursor(s, pos if pos is not None else max(0, len(carregar(s)) - 1),
+                _gravar_cursor(s, pos if pos is not None else max(0, _linhas(s) - 1),
                                dt.datetime.now().isoformat(timespec="seconds"))
+            except (FalhaApi, ApiIndisponivel) as e:
+                if s not in OPCIONAIS:
+                    raise  # rede, sessão ou a extração começou: para tudo
+                # num opcional (o último da fila), a falha fica com ele: o que as tabelas de sempre trouxeram vale
+                resumo[s] = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0,
+                             "maior_id": None, "completo": False, "diferenca_total": None, "erro": str(e)[:300]}
+                break
     finally:
         try:
             cli.sair()
@@ -592,8 +762,9 @@ def releitura(servicos=None, cliente=None, prazo_s=None):
     posição (ID antigo gravado tarde) podem ficar para a releitura seguinte.
     Só com a tabela lida até o fim a base é trocada pelo que veio (inclusive sem os apagados). Sem chegar ao fim (tempo,
     falha), o que veio é juntado por chave (as mudanças valem) e nada é apagado.
-    Recusa se a extração da outra frente estiver rodando; segura a trava (sessao.json) o tempo todo."""
-    servicos = list(servicos or SERVICOS)
+    Recusa se a extração da outra frente estiver rodando; segura a trava (sessao.json) o tempo todo.
+    Os de SEGUNDO_PLANO (processo) vêm por último e usam só o tempo que sobrar."""
+    servicos = list(servicos or _com_base())
     fim = time.monotonic() + prazo_s if prazo_s else None
     from django.utils import timezone as _tz
     _ini = _tz.localtime()
@@ -626,20 +797,25 @@ def releitura(servicos=None, cliente=None, prazo_s=None):
         livre()
         cli.entrar()
         feitas = _releituras()
-        servicos = sorted(servicos, key=lambda x: feitas.get(x, {}).get("quando", ""))  # rodízio: a mais antiga primeiro
-        tamanho = {x: max(1, len(carregar(x) if arq_base(x).is_file() else [])) for x in servicos}
+        # primeiro as que o motor usa (PRIORIDADE), depois as outras, por fim as de segundo plano; em cada grupo, a
+        # relida há mais tempo antes
+        grupo = lambda x: 0 if x in PRIORIDADE else (2 if x in SEGUNDO_PLANO else 1)  # noqa: E731
+        servicos = sorted(servicos, key=lambda x: (grupo(x), feitas.get(x, {}).get("quando", "")))
+        tamanho = {x: max(1, _linhas(x)) for x in servicos}
         for i_s, s in enumerate(servicos):
             k = chave(s)
-            lidos, start, anterior, paginas, recuos, alcancou, esperado = {}, 0, None, 0, 0, False, None
+            lidos, start, anterior, paginas, recuos, alcancou, esperado = _Lidos(), 0, None, 0, 0, False, None
             retomar = feitas.get(s, {}).get("retomar")  # a releitura anterior não chegou ao fim: continua de onde parou
             try:
                 start, anterior = (int(retomar["start"]), int(retomar["anterior"])) if retomar else (0, None)
             except (TypeError, KeyError, ValueError):
                 retomar, start, anterior = None, 0, None  # ponto de retomada ilegível: do início
             do_inicio = not retomar  # só uma leitura do início ao fim numa vez só pode apagar
-            # o tempo que resta é dividido pelo tamanho das tabelas que faltam (uma grande não come o das outras)
-            resto = sum(tamanho[x] for x in servicos[i_s:])
-            fim_s = None if fim is None else time.monotonic() + max(0.0, fim - time.monotonic()) * tamanho[s] / resto
+            # o tempo que resta é dividido pelo tamanho das tabelas que faltam DO MESMO GRUPO: as que o motor usa
+            # repartem o tempo todo entre elas; as outras, o que sobrar; as de segundo plano, o resto
+            resto = sum(tamanho[x] for x in servicos[i_s:] if grupo(x) == grupo(s))
+            fim_s = (None if fim is None or s in SEGUNDO_PLANO else
+                     time.monotonic() + max(0.0, fim - time.monotonic()) * tamanho[s] / max(1, resto))
             falha = None
             try:
                 while True:
@@ -695,7 +871,7 @@ def releitura(servicos=None, cliente=None, prazo_s=None):
             # não chegou ao fim: a próxima releitura continua daqui (chega ao fim em alguns dias, mesmo sem tempo)
             continuar = None if alcancou or start is None or anterior is None else {"start": start, "anterior": anterior}
             if lidos:
-                novos = pd.DataFrame(list(lidos.values())).astype("string")
+                novos = lidos.quadro()
                 if alcancou and do_inicio:
                     ids_lidos = set(lidos)
                     mudou = _mudancas(s, base, novos)
@@ -779,7 +955,7 @@ def conferir_com_prontas(prontas):
     import duckdb
     out = {}
     for s, tabela in PRONTAS.items():
-        base = carregar(s)
+        base = None if not arq_base(s).is_file() else range(_linhas(s))  # só a contagem
         arqs = sorted(Path(prontas, "projuris", tabela).glob("????-??-??.parquet"))
         n_pr = None
         if arqs:
@@ -810,7 +986,7 @@ def pode_substituir_prontas():
 
 
 def tem_carga_inicial():
-    return all(arq_base(s).is_file() for s in SERVICOS)
+    return all(arq_base(s).is_file() for s in SERVICOS if s not in OPCIONAIS)
 
 
 def atualizar_antes_do_motor(cliente=None, max_paginas=PAGINAS_POR_VEZ, prazo_s=PRAZO_S):
@@ -823,9 +999,12 @@ def atualizar_antes_do_motor(cliente=None, max_paginas=PAGINAS_POR_VEZ, prazo_s=
         r = incremental(cliente=cliente, max_paginas=max_paginas, prazo_s=prazo_s, curto=True)
         recebidos = sum(v["recebidos"] for v in r.values())
         erros = {s: v["erro"] for s, v in r.items() if v.get("erro")}
-        if erros:
+        # o resultado geral é o das tabelas de sempre: o motor usa garantias e liberações por ele; os opcionais
+        # (processo) valem por serviço (detalhe["servicos"]) e não seguram o resto
+        principais = {s: v for s, v in r.items() if s not in OPCIONAIS}
+        if any(s not in OPCIONAIS for s in erros):
             resultado = "erro"  # o que os outros serviços trouxeram já está gravado
-        elif not all(v["completo"] for v in r.values()):
+        elif not all(v["completo"] for v in principais.values()):
             resultado = "incompleto"  # acabou o tempo: o resto vem na próxima vez
         else:
             resultado = "atualizada" if recebidos else "sem_mudanca"
@@ -977,7 +1156,9 @@ def reler_e_registrar(cliente=None, prazo_s=None, servicos=None):
     try:
         r = releitura(servicos, cliente=cliente, prazo_s=prazo_s)
         erros = {s: v["erro"] for s, v in r.items() if v.get("erro")}
-        resultado = "erro" if erros else ("atualizada" if all(v["completo"] for v in r.values()) else "incompleto")
+        principais = [v for s, v in r.items() if s not in SEGUNDO_PLANO]  # processo leva várias madrugadas
+        resultado = ("erro" if any(s not in SEGUNDO_PLANO for s in erros) else
+                     ("atualizada" if all(v["completo"] for v in principais) else "incompleto"))
         detalhe = {"servicos": r}
         if erros:
             detalhe["erro"] = "; ".join(erros.values())[:300]

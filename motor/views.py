@@ -183,8 +183,9 @@ def projuris_api_no_motor(request):
     from auditoria.models import RegistroAuditoria, registrar
 
     from . import projuris_api_motor
+    parte = "processos" if request.POST.get("parte") == "processos" else "financeiro"
     if request.method == "POST" and request.POST.get("ligar") in ("1", "0"):
         ligar = request.POST["ligar"] == "1"
-        projuris_api_motor.ligar(ligar, request.user.get_username())
-        registrar(request, RegistroAuditoria.Evento.FONTE, acao="projuris_api_no_motor", ligado=ligar)
+        projuris_api_motor.ligar(ligar, request.user.get_username(), parte)
+        registrar(request, RegistroAuditoria.Evento.FONTE, acao="projuris_api_no_motor", ligado=ligar, parte=parte)
     return redirect("motor:atualizar")
