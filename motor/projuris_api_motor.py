@@ -430,6 +430,8 @@ def em_dia(s, inteira_ate=None):
     emenda_na_inteira = inteira and cobre and cobre[:10] < inteira and not (incerta_em and incerta_em >= inteira)
     if pelas_mudancas and not (emenda_na_inteira or md.em_dia_desde_a_carga(s)):
         pelas_mudancas = None
+    if s in md.FILTRADOS:  # processos: a inteira levaria mais de 12 h; valem as passadas desde antes da extração
+        pelas_mudancas = pelas_mudancas or md.em_dia_pelo_filtro(s)
     datas = [d for d in (inteira, pelas_mudancas) if d]
     if not datas:
         raise SemDados(f"ainda não houve releitura completa de '{s}' nem passada pelas modificações")

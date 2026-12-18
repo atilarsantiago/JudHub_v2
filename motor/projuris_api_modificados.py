@@ -1,7 +1,7 @@
 """Registros MODIFICADOS no ProJuris, pela ordem de última modificação. SOMENTE LEITURA.
 
 Teste ao vivo de 18/12/2026, em processo, garantia, liberação, quitação e lançamento:
-- o filtro por última modificação é IGNORADO;
+- o filtro por última modificação é IGNORADO com o ctx; sem ele e com a data em DD/MM/AAAA, vale (ver FILTRADOS);
 - a ordem decrescente por ULTIMA_MODIFICACAO funciona;
 - os registros nunca modificados (data vazia) vêm todos primeiro: garantia 8.894, liberação 9.826, quitação 22.078,
   lançamento 83.529, os mesmos números da base local;
@@ -39,10 +39,12 @@ ARQ_ESTADO = "modificados.json"
 FOLGA = dt.timedelta(hours=1)
 FOLGA_REGS = 5  # registros repetidos entre páginas (apagados no meio da leitura não abrem buraco)
 DIAS_INICIAIS = 10  # 1ª passada: das mudanças dos 10 dias antes da mais nova que a base tem
-# processos: a extração leu o trecho antigo de 15/12 19:30 a 16/12 10:05 e o recente depois (a mais nova da base é de
-# 17/12): 2 dias para trás cobrem. Medido ao vivo em 18/12: a ordem por modificação no ProcessoWS custa ~28 s por página
-# (por ID, 7 s), então os processos só entram de madrugada (projuris_api.SO_DE_MADRUGADA)
+# processos: a extração leu o trecho antigo de 15/12 19:04 a 16/12 10:05 e o recente depois (a mais nova da base é de
+# 16/12 23:05): 2 dias para trás cobrem.
 DIAS_INICIAIS_POR_SERVICO = {"processo": 2}
+# Lidos só entre os modificados desde o dia da marca (filtro do ProJuris): todo processo tem data de modificação, o novo
+# também, então o filtro traz novos e mudados. Medido ao vivo em 18/12: ~4,5 s por página (na tabela inteira, ~28 s).
+FILTRADOS = {"processo"}
 MAX_PAGINAS = 3000
 MAX_DIAS_SEM_INTEIRA = 9  # o atalho "desde a carga" vale até tantos dias depois dela (como a releitura inteira)
 
@@ -66,6 +68,12 @@ def _gravar_estado(s, v):
     tmp = arq_estado().with_name(ARQ_ESTADO + ".parcial")
     tmp.write_text(json.dumps(d), encoding="utf-8")
     os.replace(tmp, arq_estado())
+
+
+def esquecer(s):
+    """Sem passadas registradas para 's' (a base foi refeita do zero)."""
+    if s in estado():
+        _gravar_estado(s, {})
 
 
 def _ts(v):
@@ -153,6 +161,111 @@ def em_dia(s):
     return q[:10] if q else None
 
 
+def pelo_filtro(s):
+    """'s' é lido pelo filtro de modificação (e a base tem a data)? Base ilegível: sim, para o erro aparecer só na
+    leitura dela (buscar), e não antes de todas as tabelas."""
+    import pyarrow.parquet as pq
+    if s not in FILTRADOS or not api.arq_base(s).is_file():
+        return False
+    try:
+        return (COL in pq.read_schema(api.arq_base(s)).names
+                and bool((estado().get(s) or {}).get("marca") or _marca_inicial(s)))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+TOLERANCIA_TOTAL = 0.001  # processos a mais na base que no total do ProJuris (apagados lá): até 1 em mil
+FALTA_TOTAL = 5  # e a menos: só os cadastrados entre a passada e a leitura do total (segundos depois)
+DIAS_TOTAL = 2  # o total lido há mais tempo que isso não vale mais
+
+
+def inicio_da_carga_processos():
+    """Quando a outra frente começou a extração dos processos que foi importada (o começo do parcial), ou None."""
+    try:
+        st = (api.pasta_extracao() / "processo.parcial.jsonl.gz").stat()
+    except OSError:
+        return None
+    return dt.datetime.fromtimestamp(getattr(st, "st_birthtime", st.st_ctime)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def em_dia_pelo_filtro(s):
+    """Dia até o qual a base de 's' (FILTRADOS) está em dia sem releitura inteira (a dos processos levaria mais de 12 h):
+    as passadas, emendadas, cobrem desde antes do começo da extração, e o número de registros bate com o total do
+    ProJuris lido no mesmo momento (_total_confere). None se alguma não valer.
+    Limite: registros que a extração tivesse pulado e nunca mais mudaram só aparecem como falta no total se não houver
+    apagados lá compensando, ou se passarem de FALTA_TOTAL. Os apagados no ProJuris ficam na base (tirá-los pede uma
+    leitura inteira de uma vez só); passando da tolerância, deixa de estar em dia e o motor volta ao relatório."""
+    e = estado().get(s, {})
+    cobre, carga = e.get("cobre_desde"), e.get("carga_desde")
+    if s not in FILTRADOS or not (cobre and carga and e.get("completa_em") and _total_confere(e)) or e.get("incerta"):
+        return None
+    if cobre > (pd.Timestamp(carga) - FOLGA).strftime("%Y-%m-%d %H:%M:%S"):
+        return None
+    return em_dia(s)
+
+
+def _total_confere(e):
+    """O total da tabela no ProJuris e as linhas da base, lidos juntos há pouco, batem? A mais, só os apagados lá (até a
+    tolerância); a menos, quase nada: registro que falta aqui não volta pelo filtro se não for modificado."""
+    total, linhas, em = e.get("total_geral"), e.get("linhas_no_total"), e.get("total_geral_em")
+    if not (total and linhas and em) or (dt.date.today() - dt.date.fromisoformat(em)).days > DIAS_TOTAL:
+        return False
+    return -FALTA_TOTAL <= linhas - total <= max(20, TOLERANCIA_TOTAL * total)
+
+
+def _total_geral(cli, s, est, livre=None):
+    """O total da tabela inteira no ProJuris e as linhas da base no mesmo momento, uma vez por dia (de novo na passada
+    seguinte se não bater); numa falha ficam os anteriores."""
+    hoje = dt.date.today().isoformat()
+    if est.get("total_geral_em") == hoje and _total_confere(est):
+        return {}
+    try:
+        if livre:
+            livre()
+        cli.pagina(s, start=0, limite=1)
+        return {"total_geral": cli.ultimo_total, "total_geral_em": hoje, "linhas_no_total": api._linhas(s)} \
+            if cli.ultimo_total else {}
+    except Exception:  # noqa: BLE001 — só a conferência; a passada já valeu
+        return {}
+
+
+def _juntar(s, novos, colunas_api):
+    """Grava 'novos' na base (por chave, vale o novo). Colunas que só a carga inicial tinha ficam com o valor dela: o WS
+    pode omitir um campo vazio num lote pequeno (o que a API já devolveu alguma vez fica vazio também aqui)."""
+    k = api.chave(s)
+    if s not in FILTRADOS:
+        base = api.carregar(s)
+        nova = api.upsert(s, base, novos)
+        so_base = [c for c in base.columns if c not in colunas_api]
+        if so_base:
+            nova = nova.drop(columns=so_base).merge(base[[k] + so_base].astype("string"), on=k, how="left")
+        api._gravar(s, nova)
+        return
+    # tabela grande (306 mil processos, 47 colunas; no pandas passa de 1 GB): no Arrow, de hora em hora
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+    destino = api.arq_base(s)
+    t = pq.read_table(destino)
+    df = api.upsert(s, None, novos)
+    so_base = [c for c in t.column_names if c not in colunas_api]
+    sai = pc.is_in(t[k], value_set=pa.array(df[k].tolist(), type=t.schema.field(k).type))
+    if so_base:
+        velhas = t.filter(sai).select([k] + so_base).to_pandas().astype("string")
+        df = df.drop(columns=[c for c in so_base if c in df.columns]).merge(velhas, on=k, how="left")
+    for c in df.columns:
+        if c not in t.column_names:
+            t = t.append_column(c, pa.nulls(t.num_rows, pa.large_string()))
+    esquema = t.schema
+    nt = pa.table({c: pa.array(df[c].astype(object).where(df[c].notna(), None).tolist() if c in df.columns
+                               else [None] * len(df), type=esquema.field(c).type) for c in esquema.names}, schema=esquema)
+    t = pa.concat_tables([t.filter(pc.invert(sai)), nt])
+    t = t.take(pc.sort_indices(pc.cast(t[k], pa.int64())))
+    parcial = destino.with_name(destino.name + ".parcial")
+    pq.write_table(t, parcial)
+    os.replace(parcial, destino)
+
+
 def _marca_inicial(s):
     import pyarrow.parquet as pq
     a = api.arq_base(s)
@@ -162,12 +275,17 @@ def _marca_inicial(s):
     if not len(v):
         return None
     dias = DIAS_INICIAIS_POR_SERVICO.get(s, DIAS_INICIAIS)
-    return (pd.Timestamp(v.max()) - pd.Timedelta(days=dias)).strftime("%Y-%m-%d %H:%M:%S")
+    marca = pd.Timestamp(v.max()) - pd.Timedelta(days=dias)
+    carga = inicio_da_carga_processos() if s in FILTRADOS else None
+    if carga:  # algo mais novo já na base (a busca por ID) não encurta o período que a extração deixou por conferir
+        marca = min(marca, pd.Timestamp(carga) - FOLGA)
+    return marca.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _pagina(cli, s, start, limite=api.POR_PAGINA):
+def _pagina(cli, s, start, limite=api.POR_PAGINA, desde=None):
     """Registros da posição start na ordem decrescente por modificação (pela API, com renovação de sessão)."""
-    return cli.pagina(s, start=start, decrescente=True, ordenar=ORDEM, limite=limite)
+    return cli.pagina(s, start=start, decrescente=True, ordenar=ORDEM, limite=limite,
+                      **({"mod_desde": desde} if desde is not None else {}))
 
 
 def _posicao_confere(cli, s):
@@ -366,6 +484,56 @@ def _inicio_das_datas(cli, s, total, palpite=None, primeiro=None, prazo_fim=None
     return lo
 
 
+def _ler_empate(cli, s, desde, t, pos, prazo_fim=None, livre=None):
+    """O grupo de registros com a mesma data 't' (alteração em lote) que enche a página, na lista filtrada: a ordem dentro
+    dele pode mudar de uma chamada para outra, então lê o grupo inteiro e confere pela contagem (os IDs diferentes lidos
+    = o tamanho do grupo pelas posições), repetindo até bater. Devolve ({id: registro}, posição depois do grupo,
+    o grupo é o fim da lista?, páginas lidas). Se não bateu: ({o que veio: vale, só não fecha o grupo}, None, None, páginas)."""
+    k, paginas, grupo, antes, veio = api.chave(s), 0, {}, None, {}
+    for _ in range(6):
+        p, ini, fim, total, mudou, no_fim = max(0, pos - 1), None, None, None, False, False
+        while True:
+            if prazo_fim is not None and time.monotonic() > prazo_fim:
+                return veio, None, None, paginas
+            if livre:
+                livre()
+            api._renovar_trava()
+            regs = _pagina(cli, s, p, desde=desde)
+            paginas += 1
+            datas = [_ts(r.get(COL)) for r in regs]
+            if not regs or not cli.ultimo_total or any(b > a for a, b in zip(datas, datas[1:])):
+                break
+            mudou = mudou or (total is not None and cli.ultimo_total != total)
+            total = cli.ultimo_total
+            if ini is None:
+                if datas[0] <= t and p > 0:  # a lista subiu: o grupo começa antes daqui
+                    pos = max(0, p - api.POR_PAGINA)
+                    break
+                ini = next((p + i for i, d in enumerate(datas) if d <= t), None)
+            novos = {r[k]: r for r, d in zip(regs, datas) if d == t}
+            if ini is not None and antes is not None and antes[0] != ini:
+                grupo, antes = {}, None  # a lista andou: só vale o que for lido daqui em diante
+            grupo.update(novos)
+            veio.update(novos)
+            menor = next((i for i, d in enumerate(datas) if d < t), None)
+            if menor is not None:
+                fim = p + menor
+                break
+            if p + len(regs) >= total:
+                fim, no_fim = p + len(regs), True
+                break
+            if len(regs) < api.POR_PAGINA:
+                break  # página curta no meio: resposta suspeita
+            p += len(regs)
+        if ini is None or fim is None or mudou or (antes is not None and antes != (ini, fim)):
+            grupo, antes = {}, None
+            continue
+        antes = (ini, fim)
+        if len(grupo) == fim - ini:
+            return grupo, fim, no_fim, paginas
+    return veio, None, None, paginas
+
+
 def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amostra=True):
     """Uma passada (ou a continuação dela) das mudanças de 's'. Devolve o resumo."""
     if not api.arq_base(s).is_file():
@@ -379,10 +547,13 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
     lidos, paginas = {}, 0
     if livre:
         livre()
-    primeiro = _pagina(cli, s, 0, limite=1)  # o total da tabela vem em cada registro
-    total = cli.ultimo_total or 0
+    # com o filtro, a lista só tem os modificados desde o dia do limite: sem bloco sem data e sem o resto da tabela
+    desde = pd.Timestamp(limite).date() if pelo_filtro(s) else None
+    primeiro = _pagina(cli, s, 0, limite=1) if desde is None else None  # o total da tabela vem em cada registro
+    total = (cli.ultimo_total or 0) if desde is None else 0
     try:
-        inicio = _inicio_das_datas(cli, s, total, est.get("sem_data"), primeiro, prazo_fim, livre)
+        inicio = 0 if desde is not None else \
+            _inicio_das_datas(cli, s, total, est.get("sem_data"), primeiro, prazo_fim, livre)
     except SemTempo:
         return {"lidos": 0, "mudados": 0, "paginas": 0, "completo": False, "marca": marca, "total": total,
                 "aviso": "sem tempo para achar o começo: na próxima vez"}
@@ -403,7 +574,7 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
     # data no futuro (relógio errado num registro) não vira marca: travaria a marca lá e nada mais seria lido
     teto = (dt.datetime.now() + FOLGA).strftime("%Y-%m-%d %H:%M:%S")
     futuro = 0
-    alcancou, aviso_fim = False, None
+    alcancou, aviso_fim, total_filtro, vazias = False, None, None, 0
     try:
         while paginas < max_paginas:
             if prazo_fim is not None and time.monotonic() > prazo_fim:
@@ -411,9 +582,25 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             if livre:
                 livre()
             api._renovar_trava()
-            regs = _pagina(cli, s, start)
+            regs = _pagina(cli, s, start, **({"desde": desde} if desde is not None else {}))
             paginas += 1
             n_pag, n0 = len(regs), 0
+            if desde is not None and primeira and passada.get("total_filtro"):
+                # continuação: os modificados desde a parada entraram no começo e empurraram a lista; pula o que já leu
+                # (se pular demais, a página não emenda e a leitura recua)
+                cresceu, passada = (cli.ultimo_total or 0) - passada["total_filtro"], {}
+                if start > inicio and cresceu >= api.POR_PAGINA:
+                    start += cresceu - FOLGA_REGS
+                    continue
+            if desde is not None and not n_pag and start > inicio and not vazias:
+                vazias += 1  # pode ser uma resposta vazia passageira: pergunta de novo uma vez
+                continue
+            if desde is not None and not n_pag and start > inicio:
+                # a lista encolheu para antes daqui: recomeça do topo
+                ultima, ref_ids, start, topo, iniciada, grande = None, set(), inicio, None, agora_ini, False
+                aviso_fim = "a lista encolheu: a passada recomeçou"
+                break
+            total_filtro = cli.ultimo_total
             datas = [_ts(r.get(COL)) for r in regs]
             if primeira or not ultima:
                 primeira = False
@@ -451,6 +638,28 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             if datas and datas[-1] < limite:
                 alcancou = True  # passou da marca (menos a folga)
                 break
+            if desde is not None and n_pag < api.POR_PAGINA:
+                # fim da lista filtrada, se a própria resposta confirmar (não há página seguinte para emendar). Com o
+                # filtro, o registro da marca sempre volta: lista vazia é resposta suspeita, não "nada mudou"
+                alcancou = bool(n_pag and cli.ultimo_total) and start + n_pag >= cli.ultimo_total
+                if not alcancou:
+                    aviso_fim = f"página curta sem bater com o total ({start}+{n_pag} x {cli.ultimo_total}): marca mantida"
+                break
+            if desde is not None and len(datas) - datas.index(datas[-1]) + 1 >= n_pag:
+                grupo, depois, no_fim, n = _ler_empate(cli, s, desde, datas[-1], start + datas.index(datas[-1]), prazo_fim, livre)
+                paginas += n
+                lidos.update(grupo)
+                if depois is None:
+                    # a próxima começa do topo: as mudanças novas não esperam o grupo fechar (o que já veio está na base)
+                    ultima, ref_ids, start, topo, iniciada, grande = None, set(), inicio, None, agora_ini, False
+                    aviso_fim = "muitos registros com a mesma data e a lista mudando: marca mantida, tento de novo na próxima vez"
+                    break
+                if no_fim:
+                    alcancou = True
+                    break
+                # a próxima página começa no último do grupo: emenda pelos IDs dele
+                ultima, ref_ids, grande, start = datas[-1], set(map(str, grupo)), True, depois - 1
+                continue
             passo = n_pag  # sem registro com data nesta página (só sem data do começo): anda a página inteira
             if datas:
                 ultima, ref_ids = datas[-1], set(ids[-FOLGA_REGS:])
@@ -484,22 +693,23 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             guard = pd.read_parquet(api.arq_base(s), columns=[k, COL] if tem_col else [k])
             ult = dict(zip(guard[k].astype(str), guard[COL].map(_ts) if tem_col else [""] * len(guard)))
             del guard
-            novos = [r for i, r in lidos.items() if i not in ult or _ts(r.get(COL)) > ult[i]]
+            novos = [r for i, r in lidos.items() if i not in ult or _ts(r.get(COL)) > ult[i]
+                     or (desde is not None and _ts(r.get(COL)) != ult[i])]  # data errada (futura) corrigida lá
             mudados = len(novos)
             if novos:
-                base = api.carregar(s)
-                nova = api.upsert(s, base, novos)
-                # "só da carga": coluna que a API nunca devolveu nesta tabela (o WS pode omitir campo vazio num lote
-                # pequeno: esse campo foi esvaziado lá e fica vazio aqui também)
-                so_base = [c for c in base.columns if c not in colunas_api]
-                if so_base:  # coluna que só a carga inicial tinha: o valor dela fica, pela chave (como na releitura)
-                    nova = nova.drop(columns=so_base).merge(base[[k] + so_base].astype("string"), on=k, how="left")
-                api._gravar(s, nova)
-                del base, nova
+                _juntar(s, novos, colunas_api)
         agora = dt.datetime.now().isoformat(timespec="seconds")
         if alcancou:
             no_prazo = prazo_fim is None or time.monotonic() < prazo_fim
-            linhas, confere = _posicao_confere(cli, s) if no_prazo else (None, False)
+            geral = {}
+            if desde is not None:  # a conferência da posição leria o fim da tabela em ordem de ID (lento): vale o total
+                linhas, confere = None, False
+                if no_prazo:
+                    geral = _total_geral(cli, s, est, livre)
+                if not est.get("carga_desde") and s == "processo" and inicio_da_carga_processos():
+                    geral["carga_desde"] = inicio_da_carga_processos()
+            else:
+                linhas, confere = _posicao_confere(cli, s) if no_prazo else (None, False)
             tirados = est.get("apagados_tirados", 0)
             if not confere and linhas and com_amostra and no_prazo and not incerta and _atalho_possivel(s, est, limite):
                 # apagados lá depois da extração: acha por bissecção, tira da base (guardados à parte) e confere de novo
@@ -518,12 +728,13 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
                                "cobre_desde": est.get("cobre_desde") or limite, "incerta": incerta,
                                "incerta_em": incerta_em, "amostra_ok": amostra,
                                "total": total, "linhas": linhas, "total_confere": confere,
-                               "apagados_tirados": tirados})
+                               "apagados_tirados": tirados, **geral})
         else:
             _gravar_estado(s, {**est, "marca": marca, "sem_data": inicio,
                                "colunas_api": colunas_api,
                                "passada": {"marca": marca, "start": start, "topo": topo, "iniciada_em": iniciada,
-                                           "ultima": ultima, "ultimos_ids": sorted(ref_ids), "grande": grande},
+                                           "ultima": ultima, "ultimos_ids": sorted(ref_ids), "grande": grande,
+                                           **({"total_filtro": total_filtro} if total_filtro else {})},
                                "incerta": incerta, "incerta_em": incerta_em})
     del primeiro
     return {"lidos": len(lidos), "mudados": mudados, "paginas": paginas, "completo": alcancou, "marca": marca,
