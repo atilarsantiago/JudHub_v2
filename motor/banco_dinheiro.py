@@ -8,9 +8,11 @@ Tabelas (trocadas de uma vez, numa transação, só quando a conferência com o 
   dados_liminar    uma liminar por linha (a mesma tabela de casos do painel)
   dados_processo   um processo por linha (a mesma tabela por processo para IA do painel)
   dados_dinheiro_pasta  lançamento x pasta ligada (uma linha por pasta, quando o número tem mais de uma)
+  dados_universo   um processo do universo (planilha, PBL, Pulso) por linha, com a pasta do ProJuris e como casou
+                   (motor/universo.py; só quando a extração do universo existe)
   dados_rodada     de que rodada são os dados, bases usadas e a conferência
 Visões: dinheiro_completo, dinheiro_ligado, dinheiro_por_mes, dinheiro_por_tipo, dinheiro_por_processo,
-dinheiro_por_camada, dinheiro_ainda_preso.
+dinheiro_por_camada, dinheiro_ainda_preso, universo_nao_achados.
 """
 import datetime as dt
 import json
@@ -24,15 +26,18 @@ from django.db import connection, transaction
 
 from . import execucao as ex
 from . import ia_tabelas
+from . import universo
 
 MONTAR = Path(__file__).resolve().parent / "banco_dinheiro_montar.py"
 TABELAS = {"dados_dinheiro": "lancamentos.parquet", "dados_liminar": "liminares.parquet", "dados_processo": "processos.parquet",
            "dados_dinheiro_pasta": "lancamentos_pasta.parquet"}
+OPCIONAIS = {"dados_universo": "universo.parquet"}  # sem o arquivo na rodada, a tabela some (não fica a de antes)
 INDICES = {
     "dados_dinheiro": [("id",), ("tipo", "ano", "natureza"), ("mes",), ("processo_ligado",), ("pasta_ligada",), ("camada",), ("numero_lido",)],
     "dados_liminar": [("numero_processo",), ("pasta",), ("mes_decisao",)],
     "dados_processo": [("digitos",), ("numero_processo",)],
     "dados_dinheiro_pasta": [("pasta",), ("id",)],
+    "dados_universo": [("chave_processo",), ("como_casou",)],
 }
 # visões: SQL que roda igual no PostgreSQL e no SQLite (testes)
 VISOES = {
@@ -64,6 +69,10 @@ VISOES = {
         FROM dados_dinheiro WHERE soma AND tipo IN ('bloqueio', 'excesso', 'DJO sem bloqueio antes', 'desbloqueado', 'resgatado', 'despesamento')
         GROUP BY ano, natureza""",
 }
+VISOES_OPCIONAIS = {
+    "universo_nao_achados": ("dados_universo", """SELECT chave_processo, origem, na_planilha, na_pbl, na_pulso, motivo
+        FROM dados_universo WHERE NOT achado"""),
+}
 
 
 class SemBanco(Exception):
@@ -77,6 +86,11 @@ def montar(ia, dados_json, prontas, tmp):
         if not (ia / a).is_file():
             raise SemBanco(f"a rodada não gravou {a}")
     saida = Path(tmp) / "banco_dinheiro"
+    try:  # universo -> pastas (opcional: sem ele, o banco sai sem a ligação; o painel não muda de um jeito ou de outro)
+        uni = universo.preparar(prontas, tmp)
+        uni_erro = ""
+    except Exception as e:  # noqa: BLE001
+        uni, uni_erro = None, ex.descrever_falha(e)
     amb = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE")) and k.upper() not in ex.VARIAVEIS_DO_MOTOR}
     amb.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONHASHSEED": "0",
@@ -84,7 +98,7 @@ def montar(ia, dados_json, prontas, tmp):
     Path(amb["JUDHUB_MOTOR_TMP"]).mkdir(parents=True, exist_ok=True)
     try:
         r = subprocess.run([sys.executable, "-B", str(MONTAR), str(ia / "dinheiro.pkl"), str(ia / "h.pkl"),
-                            str(ia / "ia_proc_A.csv.gz"), str(dados_json), str(prontas), str(saida)],
+                            str(ia / "ia_proc_A.csv.gz"), str(dados_json), str(prontas), str(saida), str(uni or "")],
                            cwd=str(Path(tmp)), env=amb, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=ia_tabelas.LIMITE_SEGUNDOS)
     except subprocess.TimeoutExpired:
@@ -96,7 +110,10 @@ def montar(ia, dados_json, prontas, tmp):
         arq = pasta_err / f"{ex.carimbo()}_{os.getpid()}_banco.txt"
         arq.write_text((r.stderr or "") + "\n--- saída ---\n" + (r.stdout or ""), encoding="utf-8")
         raise SemBanco(f"banco_dinheiro_montar.py falhou (código {r.returncode}); detalhes em {arq}")
-    return saida, json.loads((saida / "resumo.json").read_text(encoding="utf-8"))
+    resumo = json.loads((saida / "resumo.json").read_text(encoding="utf-8"))
+    if uni_erro:
+        resumo["universo_erro"] = uni_erro
+    return saida, resumo
 
 
 def _tipo_sql(serie, pg):
@@ -144,14 +161,15 @@ def carregar(pasta, resumo, rodada):
         raise SemBanco(f"a conferência com o painel da rodada não passou: {resumo.get('conferencia')}; o banco segue com a rodada anterior")
     pg = connection.vendor == "postgresql"
     dfs = {t: pd.read_parquet(Path(pasta) / a) for t, a in TABELAS.items()}
+    dfs.update({t: pd.read_parquet(Path(pasta) / a) for t, a in OPCIONAIS.items() if (Path(pasta) / a).is_file()})
     with transaction.atomic():
         with connection.cursor() as cur:
             if pg:  # nunca prende a rodada: consulta aberta segurando as tabelas faz a carga desistir, não esperar
                 cur.execute("SET LOCAL lock_timeout = '30s'")
                 cur.execute("SET LOCAL statement_timeout = '600s'")
-            for v in VISOES:
+            for v in list(VISOES) + list(VISOES_OPCIONAIS):
                 cur.execute(f"DROP VIEW IF EXISTS {_q(v)}")
-            for t in list(TABELAS) + ["dados_rodada"]:  # visão criada por fora sobre as tabelas: a carga avisa, não apaga
+            for t in list(TABELAS) + list(OPCIONAIS) + ["dados_rodada"]:  # visão criada por fora sobre as tabelas: a carga avisa, não apaga
                 cur.execute(f"DROP TABLE IF EXISTS {_q(t)}")
             for t, df in dfs.items():
                 _criar_e_encher(cur, t, df, pg)
@@ -166,8 +184,11 @@ def carregar(pasta, resumo, rodada):
             _criar_e_encher(cur, "dados_rodada", ro, pg)
             for v, sql in VISOES.items():
                 cur.execute(f"CREATE VIEW {_q(v)} AS {sql}")
+            for v, (t, sql) in VISOES_OPCIONAIS.items():
+                if t in dfs:
+                    cur.execute(f"CREATE VIEW {_q(v)} AS {sql}")
             if pg:
-                for t in TABELAS:
+                for t in dfs:
                     cur.execute(f"ANALYZE {_q(t)}")
     return {"rodada": rodada, **resumo.get("linhas", {})}
 
