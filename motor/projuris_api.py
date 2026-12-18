@@ -948,9 +948,12 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
         # é todo dela, para caber numa madrugada só (só assim os apagados saem)
         mod_ok = _modificados(cli, [] if inteira else servicos, resumo,
                               None if fim is None else min(fim, time.monotonic() + PRAZO_MODIFICADOS_S),
-                              livre_no_prazo, com_processo=pedido_padrao and not inteira)
+                              livre_no_prazo, com_processo=False)
         if com_eventos and not inteira and mod_ok:  # rede ou extração no meio das passadas: não chama mais
             eventos()  # depois das do motor: uma falha dos eventos (opcional) não as segura
+        if pedido_padrao and not inteira and mod_ok:  # processo por último: uma falha dele não leva os eventos
+            _modificados(cli, [], resumo, None if fim is None else min(fim, time.monotonic() + PRAZO_MODIFICADOS_S),
+                         livre_no_prazo, com_processo=True)
         if not inteira:
             servicos = []  # dia de semana: as mudanças vieram pela ordem de modificação; a leitura inteira é no fim de semana
         for i_s, s in enumerate(servicos):
@@ -1051,7 +1054,9 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
             if r.get("fim_da_tabela") and not r.get("completo") and r.get("retomada"):
                 r["aviso"] = r.get("aviso") or ("tabela grande: lida em mais de uma madrugada; o que foi apagado lá "
                                                 "só sai daqui numa leitura inteira")
-            if falha is not None:
+            if falha is not None and s in SEGUNDO_PLANO:
+                r["aviso"] = str(falha)[:300]  # a última da fila e lenta no fim da tabela: não leva os eventos junto
+            elif falha is not None:
                 falha.resumo = resumo
                 raise falha
         if com_eventos and inteira and (fim is None or time.monotonic() < fim):

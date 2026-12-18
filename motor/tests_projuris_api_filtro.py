@@ -143,15 +143,52 @@ class FiltroTest(SimpleTestCase):
     def test_em_dia_so_com_cobertura_e_total(self):
         _base(_tabela(1000))
         bom = {"marca": _t(1), "cobre_desde": "2026-12-14 22:05:30", "carga_desde": "2026-12-15 19:04:21",
-               "completa_em": "2026-12-18T10:00:00", "iniciada_em": "2026-12-18T09:59:00", "total_geral": 1000}
+               "completa_em": "2026-12-18T10:00:00", "iniciada_em": "2026-12-18T09:59:00", "total_geral": 1000, "linhas_no_total": 1000,
+               "total_geral_em": dt.date.today().isoformat()}
         md._gravar_estado("processo", bom)
         with mock.patch.object(pm, "releitura_feita", side_effect=pm.SemDados("nunca")):
             self.assertEqual(pm.em_dia("processo"), "2026-12-18")
             for ruim in ({"cobre_desde": "2026-12-15 18:30:00"}, {"total_geral": 900}, {"total_geral": None},
+                         {"linhas_no_total": 990}, {"linhas_no_total": None},  # faltam 10: não é cadastro de agora
+                         {"total_geral_em": (dt.date.today() - dt.timedelta(days=3)).isoformat()},
                          {"carga_desde": None}, {"completa_em": None}, {"incerta": True}):
                 md._gravar_estado("processo", {**bom, **ruim})
                 with self.assertRaises(pm.SemDados, msg=ruim):
                     pm.em_dia("processo")
+            md._gravar_estado("processo", {**bom, "linhas_no_total": 1015})  # apagados lá
+            self.assertEqual(pm.em_dia("processo"), "2026-12-18")
+
+    def test_dia_com_pouca_mudanca_nao_deixa_incerta(self):
+        for datas in ((1,), (2, 1), (2, 1, 1), (3, 2, 1), (1, 1, 1)):
+            regs = {i: (_t(h), "v") for i, h in enumerate(datas, 1)}
+            _base(regs)
+            md._gravar_estado("processo", {"marca": _t(1)[:19], "carga_desde": HOJE.strftime("%Y-%m-%d 12:00:00")})
+            r = self._buscar(_Filtra(regs))
+            e = md.estado()["processo"]
+            self.assertEqual((r["completo"], e["incerta"], bool(md.em_dia_pelo_filtro("processo"))), (True, False, True), datas)
+
+    def test_empate_que_enche_a_pagina_continua_incerta(self):
+        regs = {i: (_t(1), "v") for i in range(1, 131)}
+        _base(regs)
+        md._gravar_estado("processo", {"marca": _t(1)[:19]})
+        self.assertTrue(self._buscar(_Filtra(regs))["completo"])
+        self.assertTrue(md.estado()["processo"]["incerta"])
+
+    def test_total_relido_quando_nao_bate(self):
+        regs = _tabela(50)
+        _base({i: v for i, v in regs.items() if i > 10})  # faltam 10, que nunca mudam
+        md._gravar_estado("processo", {"marca": _t(1)[:19]})
+        srv = _Filtra(regs)
+        for _ in range(2):
+            self._buscar(srv)
+            e = md.estado()["processo"]
+            self.assertEqual((e["total_geral"], e["linhas_no_total"], md._total_confere(e)), (50, 40, False))
+        self.assertEqual(sum("ULTIMA_MODIFICACAO" not in p for p in srv.pedidos), 2)
+        _base(regs)
+        self._buscar(srv)
+        self._buscar(srv)
+        self.assertTrue(md._total_confere(md.estado()["processo"]))
+        self.assertEqual(sum("ULTIMA_MODIFICACAO" not in p for p in srv.pedidos), 3)  # batendo, uma vez por dia
 
 
 class BuscaDeHoraEmHoraTest(TestCase):
@@ -174,6 +211,26 @@ class BuscaDeHoraEmHoraTest(TestCase):
         s = self._rodar(_Filtra(_tabela(10), cair=("ProcessoWS",)))
         self.assertTrue(s["evento"]["completo"])
         self.assertIn("FalhaApi", s["processo"]["erro"])
+
+    def _madrugada(self, inteira, cair):
+        _base(_tabela(10))
+        api._gravar("evento", pd.DataFrame({"id-processo-evento": ["1"]}).astype("string"))
+        ev._gravar_estado(desde="2026-12-10")
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=_Filtra(_tabela(10), cair=cair), dormir=lambda s: None)
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("processo", "evento")}), \
+                mock.patch.object(ev, "reler_janela", return_value={"lidos": 3, "completo": True}) as b:
+            r = api.releitura(cliente=cli, inteira=inteira)
+        self.assertEqual(b.call_count, 1)  # os eventos vêm, com ou sem os processos
+        return r
+
+    def test_madrugada_processo_fora_do_ar_nao_leva_os_eventos(self):
+        for inteira in (False, True):
+            r = self._madrugada(inteira, ("ProcessoWS",))
+            self.assertTrue(r["evento"]["completo"])
+            nome = "processo" if inteira else "processo" + api.SUFIXO_MODIFICADOS
+            self.assertIn("desisti", r[nome].get("erro") or r[nome].get("aviso"))
+            self.assertFalse(r[nome]["completo"])
+        self.assertTrue(self._madrugada(False, ())["processo" + api.SUFIXO_MODIFICADOS]["completo"])
 
     def test_processo_completo_na_busca(self):
         regs = _tabela(10)

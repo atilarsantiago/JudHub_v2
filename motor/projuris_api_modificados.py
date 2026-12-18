@@ -162,7 +162,9 @@ def pelo_filtro(s):
             and bool((estado().get(s) or {}).get("marca") or _marca_inicial(s)))
 
 
-TOLERANCIA_TOTAL = 0.001  # processos da base x total do ProJuris: apagados lá (ou cadastrados agora), até 1 em mil
+TOLERANCIA_TOTAL = 0.001  # processos a mais na base que no total do ProJuris (apagados lá): até 1 em mil
+FALTA_TOTAL = 5  # e a menos: só os cadastrados entre a passada e a leitura do total (segundos depois)
+DIAS_TOTAL = 2  # o total lido há mais tempo que isso não vale mais
 
 
 def inicio_da_carga_processos():
@@ -177,26 +179,37 @@ def inicio_da_carga_processos():
 def em_dia_pelo_filtro(s):
     """Dia até o qual a base de 's' (FILTRADOS) está em dia sem releitura inteira (a dos processos levaria mais de 12 h):
     as passadas, emendadas, cobrem desde antes do começo da extração, e o número de registros bate com o total do
-    ProJuris dentro da tolerância (o apagado lá só sai numa releitura inteira). None se alguma não valer."""
+    ProJuris lido no mesmo momento (_total_confere). None se alguma não valer.
+    Limite: registros que a extração tivesse pulado e nunca mais mudaram só aparecem como falta no total se não houver
+    apagados lá compensando; a releitura inteira dos fins de semana é que resolve os dois."""
     e = estado().get(s, {})
     cobre, carga = e.get("cobre_desde"), e.get("carga_desde")
-    if s not in FILTRADOS or not (cobre and carga and e.get("completa_em") and e.get("total_geral")) or e.get("incerta"):
+    if s not in FILTRADOS or not (cobre and carga and e.get("completa_em") and _total_confere(e)) or e.get("incerta"):
         return None
     if cobre > (pd.Timestamp(carga) - FOLGA).strftime("%Y-%m-%d %H:%M:%S"):
-        return None
-    if abs(api._linhas(s) - e["total_geral"]) > max(20, TOLERANCIA_TOTAL * e["total_geral"]):
         return None
     return em_dia(s)
 
 
+def _total_confere(e):
+    """O total da tabela no ProJuris e as linhas da base, lidos juntos há pouco, batem? A mais, só os apagados lá (até a
+    tolerância); a menos, quase nada: registro que falta aqui não volta pelo filtro se não for modificado."""
+    total, linhas, em = e.get("total_geral"), e.get("linhas_no_total"), e.get("total_geral_em")
+    if not (total and linhas and em) or (dt.date.today() - dt.date.fromisoformat(em)).days > DIAS_TOTAL:
+        return False
+    return -FALTA_TOTAL <= linhas - total <= max(20, TOLERANCIA_TOTAL * total)
+
+
 def _total_geral(cli, s, est):
-    """O total da tabela inteira no ProJuris, conferido uma vez por dia; numa falha fica o anterior."""
+    """O total da tabela inteira no ProJuris e as linhas da base no mesmo momento, uma vez por dia (de novo na passada
+    seguinte se não bater); numa falha ficam os anteriores."""
     hoje = dt.date.today().isoformat()
-    if est.get("total_geral") and est.get("total_geral_em") == hoje:
+    if est.get("total_geral_em") == hoje and _total_confere(est):
         return {}
     try:
         cli.pagina(s, start=0, limite=1)
-        return {"total_geral": cli.ultimo_total, "total_geral_em": hoje} if cli.ultimo_total else {}
+        return {"total_geral": cli.ultimo_total, "total_geral_em": hoje, "linhas_no_total": api._linhas(s)} \
+            if cli.ultimo_total else {}
     except Exception:  # noqa: BLE001 — só a conferência; a passada já valeu
         return {}
 
@@ -539,6 +552,11 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
                     lidos[r[k]] = r
             if datas and datas[-1] < limite:
                 alcancou = True  # passou da marca (menos a folga)
+                break
+            if desde is not None and 0 < n_pag < api.POR_PAGINA and cli.ultimo_total and start + n_pag >= cli.ultimo_total:
+                # fim da lista filtrada: não há página seguinte para emendar (num dia com 1 ou 2 mudanças, o empate do
+                # fim parece encher a página e deixaria a tabela "incerta" para sempre)
+                alcancou = True
                 break
             passo = n_pag  # sem registro com data nesta página (só sem data do começo): anda a página inteira
             if datas:
