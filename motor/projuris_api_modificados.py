@@ -34,7 +34,7 @@ from . import projuris_api as api
 
 ORDEM = "ULTIMA_MODIFICACAO"
 COL = "ultima-modificacao"
-SERVICOS = ("garantia", "liberacao-garantia", "quitacao", "lancamento", "processo", "requisicao")
+SERVICOS = ("garantia", "liberacao-garantia", "quitacao", "lancamento", "processo", "requisicao", "desdobramento")
 ARQ_ESTADO = "modificados.json"
 FOLGA = dt.timedelta(hours=1)
 FOLGA_REGS = 5  # registros repetidos entre páginas (apagados no meio da leitura não abrem buraco)
@@ -44,7 +44,7 @@ DIAS_INICIAIS = 10  # 1ª passada: das mudanças dos 10 dias antes da mais nova 
 DIAS_INICIAIS_POR_SERVICO = {"processo": 2}
 # Lidos só entre os modificados desde o dia da marca (filtro do ProJuris): todo processo tem data de modificação, o novo
 # também, então o filtro traz novos e mudados. Medido ao vivo em 18/12: ~4,5 s por página (na tabela inteira, ~28 s).
-FILTRADOS = {"processo", "requisicao"}
+FILTRADOS = {"processo", "requisicao", "desdobramento"}
 MAX_PAGINAS = 3000
 MAX_DIAS_SEM_INTEIRA = 9  # o atalho "desde a carga" vale até tantos dias depois dela (como a releitura inteira)
 
@@ -286,6 +286,26 @@ def _pagina(cli, s, start, limite=api.POR_PAGINA, desde=None):
     """Registros da posição start na ordem decrescente por modificação (pela API, com renovação de sessão)."""
     return cli.pagina(s, start=start, decrescente=True, ordenar=ORDEM, limite=limite,
                       **({"mod_desde": desde} if desde is not None else {}))
+
+
+def carga_parcial(s, registros, inicio_leitura, cobre_desde):
+    """Começa a base de um dos PARCIAIS com 'registros' (todos os modificados desde 'cobre_desde', lidos a partir de
+    'inicio_leitura'). As buscas seguintes continuam da mais nova. Só uma vez: com base já gravada, recusa."""
+    if api.arq_base(s).is_file():
+        raise api.DadosInconsistentes(f"{s}: a base já foi carregada")
+    campos = list(api.CAMPOS[s])
+    df = pd.DataFrame([{k: r.get(k, "") for k in campos} for r in registros], columns=campos).astype("string")
+    if not len(df) or (df[COL].fillna("") == "").any():
+        raise api.DadosInconsistentes(f"{s}: registros sem data de modificação (ou nenhum)")
+    df = df[df[COL].map(_ts) >= cobre_desde]
+    # nada depois do começo da leitura vira marca: o que mudou durante ela vem na busca seguinte
+    marca = min(df[COL].map(_ts).max(), pd.Timestamp(inicio_leitura).strftime("%Y-%m-%d %H:%M:%S"))
+    base = api.upsert(s, None, df)
+    api._gravar(s, base)
+    _gravar_estado(s, {"marca": marca, "cobre_desde": cobre_desde, "passada": None, "incerta": False,
+                       "iniciada_em": pd.Timestamp(inicio_leitura).isoformat(timespec="seconds"),
+                       "completa_em": dt.datetime.now().isoformat(timespec="seconds"), "colunas_api": campos})
+    return len(base)
 
 
 def _posicao_confere(cli, s):
