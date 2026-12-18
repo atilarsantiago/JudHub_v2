@@ -210,12 +210,16 @@ class NoMotorTest(Base):
     def test_processos_da_base_da_api_dispensam_a_lista_da_extracao(self):
         self._ok()
         antiga = pm.mapa_processos()
+        self.assertEqual(pm.origem_dos_processos()[0], "extracao")
         nova = antiga.copy()
         nova.loc[nova["id-processo"] == "1", "pasta"] = "9999"  # mudou no ProJuris depois da extração
         api._gravar("processo", nova)
+        # base da API carregada mas sem data (nenhuma passada que chegou ao fim): vale a lista antiga, com a data dela
+        with mock.patch.object(pm, "em_dia", side_effect=pm.SemDados("sem releitura")):
+            self.assertEqual(pm.origem_dos_processos()[0], "extracao")
         (api.pasta_extracao() / "processo.parcial.jsonl.gz").unlink()
-        self.assertEqual(len(pm.mapa_processos()), len(antiga))
-        self.assertEqual(pm.mapa_processos().set_index("id-processo").pasta["1"], "9999")
+        self.assertEqual(len(pm.mapa_processos("api")), len(antiga))
+        self.assertEqual(pm.mapa_processos("api").set_index("id-processo").pasta["1"], "9999")
         with mock.patch.object(pm, "em_dia", side_effect=lambda s, **k: "2026-12-16" if s == "processo" else "2026-12-18"):
             data, partes = pm.data_da_base()
         self.assertEqual((data, partes["processos"]), ("2026-12-16", "2026-12-16"))  # vale a parte mais velha
