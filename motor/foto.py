@@ -197,6 +197,15 @@ def _guardar_foto(arq, info):
         info["nao_guardada"] = type(e).__name__
 
 
+def descartar():
+    """Ao desligar a chave: a foto guardada deixa de ser a referência (fica de lado, uma só, para conferir)."""
+    try:
+        os.replace(arq_guardada(), pasta() / "descartada.csv.gz")
+        (pasta() / "foto.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _bases_da_guardada():
     try:
         return json.loads((pasta() / "foto.json").read_text(encoding="utf-8")).get("bases") or {}
@@ -258,10 +267,11 @@ def preparar_para_rodada(prontas, historico, tmp):
     if not pm.ligado("foto"):
         return Path(historico), {"usada": False, "motivo": "desligada"}
     w = Path(tmp) / "foto"
-    guardada, destino = ultima_boa(historico), w / "saida" / "historico.csv.gz"
+    destino = w / "saida" / "historico.csv.gz"
     try:
         arq, sha, dia_planilha = planilha_em_uso()
         dia, datas = casos_do_dia(prontas, w, tmp, arq, dia_planilha, chave=_chave_da_leitura(sha))
+        guardada = ultima_boa(historico)  # só agora: as etapas acima precisam da memória
         velha = _bases_da_guardada().get("ProJuris", "") if guardada is not None else ""
         if datas["ProJuris"] < velha:
             raise NaoConfere(f"o ProJuris das bases ({datas['ProJuris']}) é mais antigo que o da última foto ({velha})")
@@ -274,6 +284,7 @@ def preparar_para_rodada(prontas, historico, tmp):
         info = {"usada": False, "motivo": (str(e) if isinstance(e, (NaoConfere, RuntimeError, FileNotFoundError))
                                            else type(e).__name__)[:500]}
         try:
+            guardada = ultima_boa(historico)
             if guardada is None:
                 destino, info["data"] = Path(historico), _ler(historico).foto.max()
             else:

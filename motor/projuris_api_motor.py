@@ -305,6 +305,9 @@ def ligar(ligado_, quem, parte="financeiro"):
     tmp = arq_chave().with_name("usar_no_motor.json.parcial")
     tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, arq_chave())
+    if parte == "foto" and not ligado_:
+        from . import foto
+        foto.descartar()
 
 
 def conferir_conversao(prontas, convertidas):

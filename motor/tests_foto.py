@@ -183,6 +183,10 @@ class FotoRotinaTest(TestCase):
         shutil.rmtree(self.tmp / "foto")
         _, info = foto.preparar_para_rodada(self.prontas, self.hist, self.tmp)
         self.assertIn("mais antigo", info["motivo"])
+        # desligar a chave tira a foto guardada da referência
+        pm.ligar(False, "teste", "foto")
+        self.assertIsNone(foto.ultima_boa(self.hist))
+        self.assertTrue((self.dados / "foto" / "descartada.csv.gz").is_file())
 
     def test_desligada_ou_com_falha_vale_o_historico(self):
         with mock.patch.object(foto, "casos_do_dia") as c:
