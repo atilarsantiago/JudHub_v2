@@ -128,6 +128,7 @@ def rodar(script, saida_json, historico, tmp, externo=False, prontas=None, dump_
         Path(dump_processos).mkdir(parents=True, exist_ok=True)
         amb["DUMP_PROC"] = str(Path(dump_processos) / "pp.pkl")
         amb["JUDHUB_DUMP_H"] = str(Path(dump_processos) / "h.pkl")
+        amb["JUDHUB_DUMP_DINHEIRO"] = str(Path(dump_processos) / "dinheiro.pkl")
     comando = [sys.executable, "-B", str(DETERMINISTA), str(script), str(saida_json), str(historico)]
     if externo:  # versão externa do motor: sem número de processo, pasta ou dados de caso que identifiquem
         comando.append("--externo")
