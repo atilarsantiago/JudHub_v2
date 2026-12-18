@@ -214,6 +214,21 @@ def _achar_apagados(cli, s, prazo_fim=None, livre=None, max_apagados=MAX_APAGADO
                 cache[p] = int(r[0][k]) if r else None
             return cache[p]
 
+        def confirmar(lo, vivos, no_fim):
+            if lo == 0:
+                return False  # lá não teria nada: não se tira a base inteira
+            if prazo_fim is not None and time.monotonic() > prazo_fim:
+                raise SemTempo()
+            if livre:
+                livre()
+            api._renovar_trava()
+            r = cli.pagina(s, start=lo - 1, limite=2)
+            if not r or int(r[0][k]) != int(vivos[lo - 1]):
+                return False
+            if no_fim:
+                return len(r) == 1 and cli.ultimo_total == lo
+            return len(r) == 2 and int(r[1][k]) > int(vivos[lo])
+
         apagados, ini = [], 0
         while True:
             vivos = np.delete(ids, np.searchsorted(ids, apagados)) if apagados else ids
@@ -231,10 +246,14 @@ def _achar_apagados(cli, s, prazo_fim=None, livre=None, max_apagados=MAX_APAGADO
                 else:
                     hi = m
             v = la(lo)
+            if v is not None and v < int(vivos[lo]):
+                return None  # lá tem um registro que falta aqui: tirar não resolve
+            # confirma numa leitura nova (resposta vazia por engano ou registro apagado lá no meio da busca não tiram
+            # nada): lá, a posição lo-1 é o vivos[lo-1] e a seguinte é maior que vivos[lo] (ou a tabela acaba ali)
+            if not confirmar(lo, vivos, v is None):
+                return None
             if v is None:  # lá acaba em lo (as anteriores batem): os daqui de lo em diante não existem mais lá
                 apagados += [int(x) for x in vivos[lo:]]
-            elif v < int(vivos[lo]):
-                return None  # lá tem um registro que falta aqui: tirar não resolve
             else:
                 apagados.append(int(vivos[lo]))
             apagados.sort()

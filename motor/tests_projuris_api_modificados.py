@@ -771,3 +771,39 @@ class ApagadosTest(ModificadosTest):
                 md.buscar(self._cli(self._sem(regs, 12)), "garantia", com_amostra=False)
             self.assertEqual(ach.call_count, 0)
             self.assertFalse(md.estado()["garantia"]["total_confere"])
+
+
+class ApagadosAuditoriaTest(ApagadosTest):
+    """Auditoria de 18/12: resposta vazia por engano e registro apagado no meio da busca não tiram registro vivo."""
+    test_acha_os_apagados = test_nao_conclui_quando_falta_aqui_ou_sao_muitos = None
+    test_passada_tira_os_apagados_e_guarda_a_parte = test_busca_de_hora_em_hora_nao_procura = None
+
+    def test_vazio_por_engano_nao_tira_nada(self):
+        regs = _tabela()
+        _base(regs)
+
+        class Vazio(_Modif):
+            def __call__(s, req, timeout=None, context=None):
+                m = re.search(rb"<start>(\d+)</start>", req.data)
+                if b"<dir>ASC</dir>" in req.data and m and int(m.group(1)) >= 320:
+                    s.vazios = getattr(s, "vazios", 0) + 1
+                    if s.vazios <= 3:  # as primeiras leituras do fim vêm vazias; a confirmação já vem certa
+                        return io.BytesIO(_resp("<soapenv:Fault><faultstring>Consulta não retornou registros."
+                                                "</faultstring></soapenv:Fault>"))
+                return super().__call__(req, timeout, context)
+        srv = Vazio(regs)
+        self.assertIn(md._achar_apagados(self._cli(srv), "garantia"), (None, []))  # nunca tira o maior ID, que existe
+        self.assertGreater(srv.vazios, 0)
+
+    def test_apagado_no_meio_da_busca_nao_tira_o_vizinho(self):
+        regs = _tabela()
+        _base(regs)
+
+        class Muda(_Modif):
+            def __call__(s, req, timeout=None, context=None):
+                s.n = getattr(s, "n", 0) + 1
+                if s.n == 4:
+                    s.regs.pop(20, None)  # apagado lá depois das primeiras leituras (a base ainda tem o 20)
+                return super().__call__(req, timeout, context)
+        r = md._achar_apagados(self._cli(Muda({i: v for i, v in regs.items() if i != 250})), "garantia")
+        self.assertTrue(r is None or (set(r) <= {20, 250}), r)  # nunca um vivo
