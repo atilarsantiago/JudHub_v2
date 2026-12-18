@@ -390,7 +390,7 @@ refeito à mão fora do FarolJud: ela ficava parada na última data em que algu�
 | `e1c_consolidado.py` | `e91c853650787a81f2ad518ee79d199b` | `341560ae8c6bb4680ad5c6dc5109dd8d` | mudanças de encaixe (abaixo) |
 | `e2b_pbl_caminhos.py` | `89d6974a5e35634f46d23c845fa577f3` | `89d6974a5e35634f46d23c845fa577f3` | cópia exata |
 | `e3_planilha.py` | `52fc1c4c64552b8ac9f17c311ca10f8f` | `52fc1c4c64552b8ac9f17c311ca10f8f` | cópia exata |
-| `e4_casos.py` | `91378cb4f97df535eae4299ac49b81ef` | `ddb2149f564a532c514ad192150a8648` | mudanças de encaixe (abaixo) |
+| `e4_casos.py` | `91378cb4f97df535eae4299ac49b81ef` | `615da07bdbd88d15143d2e36b1421768` | mudanças de encaixe (abaixo) |
 
 - `listas_foto.py` traz `eventos.txt` (`f2687199720b17e5110fbec07a504ccb`) e `req_tipos.txt` (`3f43468829a1fb46847d7f0a47d563fd`), linha a linha.
 - `regras.py` e `areas.py` são os do motor; o que a foto usa deles é igual no painel de auditoria.
@@ -399,8 +399,11 @@ refeito à mão fora do FarolJud: ela ficava parada na última data em que algu�
 - **Prova:** com as bases de 15/12/2026, as 122.037 linhas e 49 colunas do histórico saem iguais às do original, sem nenhuma diferença.
 - **Encaixe:** de onde ler e gravar; ordem fixa (1 núcleo); cada tabela do ProJuris com a sua data (com a API, as garantias podem
   ter data diferente); os dias que só têm relatório diário da PBL ficam fora (não trazem passagens entre áreas).
-- **Uma diferença de cálculo:** "parado com a área" conta até o dia da última passagem da PBL, não até o dia da foto. Sem isso, uma
-  PBL de 3 dias atrás faria todo caso parecer 3 dias mais parado. Com as bases do mesmo dia, nada muda.
+- **Uma diferença de cálculo:** "parado com a área" e a pendência "Cadastrar na PBL/Pulso" (mais de 5 dias úteis) contam até o dia da
+  última passagem da PBL, não até o dia da foto. Sem isso, uma PBL de 3 dias atrás faria todo caso parecer 3 dias mais parado e
+  acusaria falta de cadastro que a PBL ainda não pôde mostrar. Com as bases do mesmo dia, nada muda.
+- **Se a foto de um dia falhar:** vale a última foto boa, guardada em `C:\JudHub\dados\foto`. No "comparar com" ficam as fotos do
+  histórico original e a última do FarolJud de um dia anterior.
 - **Limite:** liminar que só está no relatório diário da PBL continua em "1 Ainda não chegou à PBL" até a próxima extração completa.
 
 ```diff
@@ -466,7 +469,11 @@ refeito à mão fora do FarolJud: ela ficava parada na última data em que algu�
 +++ e4_casos.py (FarolJud)
 @@ -10,0 +11 @@
 +REF_PBL = pd.Timestamp(sys.argv[4]) if len(sys.argv) > 4 else REF   # JudHub: dia da última passagem da PBL; o "parado com a área" não corre depois do que a PBL conta
-@@ -166 +167 @@
+@@ -166 +167,2 @@
 -M['parado'] = bd(M.last_dt, REFS); M['idade'] = bd(M.dt_def1, REFS)   # 12/12: idade pela 1ª decisão de 2026 (regra do Atila: só o tempo até o cumprimento usa o último deferimento)
 +M['parado'] = bd(M.last_dt, pd.Series(min(REF, REF_PBL), index=M.index)); M['idade'] = bd(M.dt_def1, REFS)   # 12/12: idade pela 1ª decisão de 2026 (regra do Atila: só o tempo até o cumprimento usa o último deferimento)
++M['idade_pbl'] = bd(M.dt_def1, pd.Series(min(REF, REF_PBL), index=M.index))   # JudHub: falta de cadastro só até o dia que a PBL conta
+@@ -174 +176 @@
+-        if r_.etapa.startswith('1') and r_.idade > 5: f.append('R|Cadastrar na PBL/Pulso')
++        if r_.etapa.startswith('1') and r_.idade_pbl > 5: f.append('R|Cadastrar na PBL/Pulso')
 ```

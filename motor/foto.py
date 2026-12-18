@@ -3,10 +3,11 @@
 Até 18/12/2026 o painel lia a foto pronta do painel de auditoria (historico.csv.gz), feita à mão fora do FarolJud: ela
 parava no dia em que alguém a refazia. Aqui a rodada roda a mesma rotina (cópias em motor/nucleo: e1c, e2b, e3 e e4; veja
 motor/ORIGEM.md) sobre as MESMAS bases da rodada, com o ProJuris da API, e junta a foto nova às fotos antigas do histórico
-para o "comparar com". O histórico original nunca é alterado: o novo fica na pasta temporária da rodada.
+para o "comparar com". O histórico original nunca é alterado: o novo fica em C:\\JudHub\\dados\\foto (historico.csv.gz), com as
+fotos do original, a última foto do FarolJud de um dia anterior e a de hoje.
 
-Antes de valer, a foto passa pelas conferências do painel de auditoria (e5): se algo não bater, a rodada segue com a foto
-anterior e o motivo aparece em Atualizar bases.
+Antes de valer, a foto passa pelas conferências do painel de auditoria (e5): se algo não bater, a rodada segue com a última
+foto boa e o motivo aparece em Atualizar bases.
 
 A leitura da planilha (a parte lenta) fica guardada em C:\\JudHub\\dados\\foto, pelo conteúdo do arquivo e pela rotina.
 """
@@ -111,7 +112,7 @@ def _guardar_planilha(chave, w):
     novo.mkdir()
     for n in ("planilha.pkl", "info_planilha.json"):
         shutil.copyfile(w / n, novo / n)
-    for velho in raiz.glob("planilha_*"):
+    for velho in [*raiz.glob("planilha_*"), *(p for p in raiz.glob("parcial_*") if p != novo)]:
         shutil.rmtree(ex.pasta_gravavel(velho), ignore_errors=True)
     os.replace(novo, raiz / f"planilha_{chave}")
 
@@ -124,7 +125,10 @@ def casos_do_dia(prontas, w, tmp, planilha, dia_planilha, chave=None):
         args += ["--planilha", planilha]
     _rodar("e1c_consolidado.py", args, tmp, "foto")
     if chave and len(args) > 2:
-        _guardar_planilha(chave, w)
+        try:
+            _guardar_planilha(chave, w)
+        except OSError:  # é só para ganhar tempo na próxima rodada
+            pass
     _rodar("e2b_pbl_caminhos.py", [w], tmp, "foto")
     info = {n: json.loads((w / f"info_{n}.json").read_text(encoding="utf-8")) for n in ("projuris", "pbl")}
     datas = {"ProJuris": info["projuris"]["andamentos"]["ultimo_cadastro"], "PBL": info["pbl"]["ultima_passagem"][:10],
@@ -150,21 +154,73 @@ def _categorias(h):
     return h
 
 
-def juntar(historico, casos, dia):
-    """Fotos anteriores a 'dia' do histórico + a foto nova, com as conferências do e5. Levanta NaoConfere."""
+def _ler(arq):
+    import pandas as pd
+    return pd.read_csv(arq, sep=";", dtype=str, keep_default_na=False)
+
+
+def arq_guardada():
+    return pasta() / "historico.csv.gz"
+
+
+def ultima_boa(original):
+    """O histórico com a última foto boa do FarolJud, se ela for mais nova que as do original; senão, None."""
+    try:
+        g = _ler(arq_guardada())
+        o = _ler(original)
+    except Exception:  # noqa: BLE001 — sem foto guardada, ou ilegível: vale o original
+        return None
+    if list(g.columns) != list(o.columns) or not len(g) or g.foto.max() <= o.foto.max():
+        return None
+    import pandas as pd
+    return pd.concat([o, g[g.foto > o.foto.max()]], ignore_index=True)
+
+
+def _gravar(tudo, destino):
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    parcial = destino.with_name(destino.name + ".parcial")
+    with gzip.GzipFile(parcial, "wb", mtime=0, compresslevel=6) as g:
+        g.write(tudo.to_csv(sep=";", index=False).encode("utf-8"))
+    os.replace(parcial, destino)
+    return destino
+
+
+def _guardar_foto(arq, info):
+    """Guarda a foto aprovada: é ela que vale se a próxima falhar. Sem conseguir guardar, a rodada segue."""
+    try:
+        pasta().mkdir(parents=True, exist_ok=True)
+        parcial = arq_guardada().with_name("historico.csv.gz.parcial")
+        shutil.copyfile(arq, parcial)
+        os.replace(parcial, arq_guardada())
+        (pasta() / "foto.json").write_text(json.dumps({"data": info["data"], "bases": info["bases"]}), encoding="utf-8")
+    except OSError as e:
+        info["nao_guardada"] = type(e).__name__
+
+
+def _bases_da_guardada():
+    try:
+        return json.loads((pasta() / "foto.json").read_text(encoding="utf-8")).get("bases") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def juntar(antes, casos, dia, ate_original=""):
+    """Fotos anteriores a 'dia' (DataFrame) + a foto nova, com as conferências do e5. Das fotos feitas aqui (depois de
+    'ate_original', a última do original) fica só a mais nova de um dia anterior. Levanta NaoConfere."""
     import pandas as pd
     novo = casos.copy()
     novo.insert(0, "foto", dia)
     novo = novo.astype(str).replace({"nan": "", "None": "", "<NA>": "", "NaT": ""}).fillna("")
     for c in INTEIROS:
         novo[c] = novo[c].str.replace(r"\.0$", "", regex=True)
-    antes = pd.read_csv(historico, sep=";", dtype=str, keep_default_na=False)
     erros = []
     if list(antes.columns) != list(novo.columns):
         raise NaoConfere("as colunas da foto são diferentes das do histórico")
     if antes.foto.max() > dia:
         raise NaoConfere(f"o histórico já tem foto de {antes.foto.max()}, mais nova que a das bases ({dia})")
     antes = antes[antes.foto != dia]
+    daqui = sorted(f for f in antes.foto.unique() if ate_original and f > ate_original)
+    antes = antes[~antes.foto.isin(daqui[:-1])]
     if novo.lid.duplicated().any():
         erros.append(f"{int(novo.lid.duplicated().sum())} liminares repetidas")
     if len(novo) < 1000:
@@ -195,29 +251,42 @@ def juntar(historico, casos, dia):
 
 
 def preparar_para_rodada(prontas, historico, tmp):
-    """Histórico para a rodada, com a foto de hoje. Com a chave desligada ou se algo falhar, o histórico como está.
-    Devolve (arquivo, info) e registra o resultado."""
+    """Histórico para a rodada, com a foto de hoje. Com a chave desligada, o histórico como está.
+    Se a de hoje falhar, vale a última foto boa. Devolve (arquivo, info) e registra o resultado."""
     import pandas as pd
     from . import projuris_api_motor as pm
     if not pm.ligado("foto"):
         return Path(historico), {"usada": False, "motivo": "desligada"}
     w = Path(tmp) / "foto"
+    guardada, destino = ultima_boa(historico), w / "saida" / "historico.csv.gz"
     try:
         arq, sha, dia_planilha = planilha_em_uso()
         dia, datas = casos_do_dia(prontas, w, tmp, arq, dia_planilha, chave=_chave_da_leitura(sha))
-        tudo, resumo = juntar(historico, pd.read_pickle(w / "casos.pkl"), dia)
-        destino = w / "saida" / "historico.csv.gz"
-        destino.parent.mkdir()
-        with gzip.GzipFile(destino, "wb", mtime=0, compresslevel=6) as g:
-            g.write(tudo.to_csv(sep=";", index=False).encode("utf-8"))
+        velha = _bases_da_guardada().get("ProJuris", "") if guardada is not None else ""
+        if datas["ProJuris"] < velha:
+            raise NaoConfere(f"o ProJuris das bases ({datas['ProJuris']}) é mais antigo que o da última foto ({velha})")
+        original = _ler(historico)
+        tudo, resumo = juntar(original if guardada is None else guardada, pd.read_pickle(w / "casos.pkl"), dia, original.foto.max())
+        _gravar(tudo, destino)
         info = {"usada": True, "data": dia, "bases": datas, **resumo}
+        _guardar_foto(destino, info)
     except Exception as e:
-        destino = Path(historico)
         info = {"usada": False, "motivo": (str(e) if isinstance(e, (NaoConfere, RuntimeError, FileNotFoundError))
                                            else type(e).__name__)[:500]}
+        try:
+            if guardada is None:
+                destino, info["data"] = Path(historico), _ler(historico).foto.max()
+            else:
+                _gravar(guardada, destino)
+                info["data"] = guardada.foto.max()
+        except Exception:  # noqa: BLE001 — sem disco, por exemplo: o original vale
+            destino = Path(historico)
     finally:
         for n in ("andam", "req", "garant", "natureza", "pbl_tabelas", "pbl_L", "planilha", "casos"):
-            (w / f"{n}.pkl").unlink(missing_ok=True)  # libera disco já: a rodada ainda vai gravar bastante
+            try:
+                (w / f"{n}.pkl").unlink(missing_ok=True)  # libera disco já: a rodada ainda vai gravar bastante
+            except OSError:  # preso por outro programa: sai com a pasta temporária
+                pass
     try:  # sem o registro (banco ocupado) a rodada segue; o resultado vai no detalhe da rodada
         from .models import Conferencia
         Conferencia.objects.create(fonte_nome=NOME, resultado="atualizada" if info["usada"] else "erro", detalhe=info)

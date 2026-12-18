@@ -56,6 +56,7 @@ class Command(BaseCommand):
             prontas, detalhe["pbl_diarios"] = pbl_no_motor.preparar_para_rodada(prontas, tmp)
             # foto caso a caso de hoje, com as bases desta rodada (quando ligada); se não passar nas conferências, vale a anterior
             hist, detalhe["foto"] = foto.preparar_para_rodada(prontas, hist, tmp)
+            detalhe["historico"]["foto"] = detalhe["foto"].get("data", "")
             bases_antes = ex.retrato_das_bases(hist, prontas)
             try:
                 resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp, prontas=prontas, dump_processos=tmp / "ia")

@@ -2,7 +2,6 @@
 import datetime as dt
 import gzip
 import hashlib
-import io
 import json
 import shutil
 import tempfile
@@ -164,7 +163,7 @@ class FotoRotinaTest(TestCase):
         self.assertEqual(self.hist.read_bytes(), antes)
         # com as conferências aceitas, a foto nova entra ao lado da antiga e o original segue igual
         shutil.rmtree(self.tmp / "foto")
-        with mock.patch.object(foto, "juntar", side_effect=lambda hist, casos, dia: (casos.assign(foto=dia), {"casos": len(casos)})):
+        with mock.patch.object(foto, "juntar", side_effect=lambda antes, casos, dia, ate: (casos.astype(str).assign(foto=dia)[list(antes.columns)], {"casos": len(casos)})):
             h, info = foto.preparar_para_rodada(self.prontas, self.hist, self.tmp)
         self.assertTrue(info["usada"])
         self.assertEqual((info["data"], info["casos"]), (HOJE.isoformat(), 5))
@@ -172,6 +171,18 @@ class FotoRotinaTest(TestCase):
         self.assertEqual(len(pd.read_csv(h, sep=";")), 5)
         self.assertEqual(self.hist.read_bytes(), antes)
         self.assertFalse(list((self.tmp / "foto").glob("*.pkl")))
+
+        # no dia seguinte a foto falha: vale a última boa (a guardada), não a do histórico original
+        shutil.rmtree(self.tmp / "foto")
+        with mock.patch.object(foto, "casos_do_dia", side_effect=foto.NaoConfere("teste")):
+            h, info = foto.preparar_para_rodada(self.prontas, self.hist, self.tmp)
+        self.assertEqual((info["usada"], info["data"], info["motivo"]), (False, HOJE.isoformat(), "teste"))
+        self.assertEqual(sorted(pd.read_csv(h, sep=";").foto.unique()), ["2026-01-01", HOJE.isoformat()])
+        # ProJuris mais antigo que o da última foto boa: não vale
+        (self.dados / "foto" / "foto.json").write_text(json.dumps({"bases": {"ProJuris": "2099-01-01"}}))
+        shutil.rmtree(self.tmp / "foto")
+        _, info = foto.preparar_para_rodada(self.prontas, self.hist, self.tmp)
+        self.assertIn("mais antigo", info["motivo"])
 
     def test_desligada_ou_com_falha_vale_o_historico(self):
         with mock.patch.object(foto, "casos_do_dia") as c:
@@ -201,9 +212,7 @@ class FotoJuntarTest(SimpleTestCase):
     def _hist(self, casos, dia="2026-01-01"):
         h = casos.copy()
         h.insert(0, "foto", dia)
-        b = io.StringIO()
-        h.to_csv(b, sep=";", index=False)
-        return io.StringIO(b.getvalue())
+        return h.astype(str)
 
     def test_junta_e_limpa_a_pendencia(self):
         novo = self._casos(1200, l_pend=["Falta guia"] * 600 + ["falta  GUIA"] * 100 + ["nome de alguém"] * 5 + [""] * 495,
@@ -216,12 +225,15 @@ class FotoJuntarTest(SimpleTestCase):
         self.assertEqual((set(b.idade), set(b.p_prazo)), ({"3"}, {""}))
 
     def test_refazer_o_mesmo_dia_troca_a_foto(self):
-        h = pd.concat([pd.read_csv(self._hist(self._casos(1200)), sep=";"), pd.read_csv(self._hist(self._casos(1300), "2026-01-02"), sep=";")])
-        b = io.StringIO()
-        h.to_csv(b, sep=";", index=False)
-        t, r = foto.juntar(io.StringIO(b.getvalue()), self._casos(1250), "2026-01-02")
+        h = pd.concat([self._hist(self._casos(1200)), self._hist(self._casos(1300), "2026-01-02")])
+        t, r = foto.juntar(h, self._casos(1250), "2026-01-02")
         self.assertEqual(t.foto.value_counts().to_dict(), {"2026-01-01": 1200, "2026-01-02": 1250})
         self.assertEqual(r["anterior"], "2026-01-01")
+
+    def test_das_fotos_daqui_fica_so_a_do_dia_anterior(self):
+        h = pd.concat([self._hist(self._casos(1200), f"2026-01-0{i}") for i in (1, 2, 3, 4)])
+        t, _ = foto.juntar(h, self._casos(1200), "2026-01-05", "2026-01-02")
+        self.assertEqual(sorted(t.foto.unique()), ["2026-01-01", "2026-01-02", "2026-01-04", "2026-01-05"])
 
     def test_conferencias(self):
         for texto, novo in (("caíram de 1200", self._casos(1100)), ("sumiram", self._casos(1200, lid=[f"L{i + 50}" for i in range(1200)])),

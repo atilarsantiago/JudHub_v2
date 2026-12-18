@@ -165,6 +165,7 @@ M['etapa'] = np.select([~aberto, M.rid.isna(), M.fechado == True, ~jur & M.last_
   ['Com desfecho no ProJuris','1 Ainda não chegou à PBL','5 Fechado na PBL, sem registro no ProJuris','3 Com a área: a área precisa agir','2 Cadastrado, ainda não foi para a área'], '4 Área devolveu: Judicialização precisa agir')
 REFS = pd.Series(REF, index=M.index)
 M['parado'] = bd(M.last_dt, pd.Series(min(REF, REF_PBL), index=M.index)); M['idade'] = bd(M.dt_def1, REFS)   # 12/12: idade pela 1ª decisão de 2026 (regra do Atila: só o tempo até o cumprimento usa o último deferimento)
+M['idade_pbl'] = bd(M.dt_def1, pd.Series(min(REF, REF_PBL), index=M.index))   # JudHub: falta de cadastro só até o dia que a PBL conta
 fl = []
 for r_ in M.itertuples():
     f = []
@@ -172,7 +173,7 @@ for r_ in M.itertuples():
         if r_.etapa.startswith('4'): f.append('R|Lançar o cumprimento no ProJuris (a área já devolveu)')
         if r_.etapa.startswith('5'): f.append('R|Registrar no ProJuris (já fechado na PBL)')
         if r_.pl_sit.startswith('Concluído'): f.append('R|Planilha concluída sem registro no ProJuris')
-        if r_.etapa.startswith('1') and r_.idade > 5: f.append('R|Cadastrar na PBL/Pulso')
+        if r_.etapa.startswith('1') and r_.idade_pbl > 5: f.append('R|Cadastrar na PBL/Pulso')
         if r_.etapa.startswith('2'): f.append('R|Enviar à área (cadastrado na PBL, nunca foi para a área)')  # 12/12, aprovado pelo Atila
         if r_.etapa.startswith('3') and r_.parado == r_.parado and r_.parado > 5: f.append('A|Cobrar a área (parado há mais de 5 dias úteis)')
         if r_.coorte == 'Ongoing' and r_.pl_sit == 'Não está': f.append('A|Incluir na planilha da Judicialização')
