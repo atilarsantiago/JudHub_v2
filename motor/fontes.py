@@ -410,7 +410,7 @@ def _conferir_diarios(fonte):
     prontas = _prontas_em_uso()
     lista = [[a.name, a.stat().st_size, a.stat().st_mtime_ns] for a in pbl_diarios.listar(pasta)]
     from .pbl_no_motor import QUIETO_S
-    if any(0 <= time.time() - m / 1e9 < QUIETO_S for _, _, m in lista):  # data no futuro (relógio de outra máquina) não segura  # relatório chegando: a rodada só é pedida com a pasta quieta
+    if any(abs(time.time() - m / 1e9) < QUIETO_S for _, _, m in lista):  # data bem no futuro (relógio de outra máquina) não segura  # relatório chegando: a rodada só é pedida com a pasta quieta
         raise FonteMudando("relatório diário chegando (arquivo mexido há menos de 2 minutos)")
     extracao = {t: [[str(p), p.stat().st_size, p.stat().st_mtime_ns]
                     for p in sorted(Path(prontas, "pbl", t).glob("????-??-??.parquet"))[-1:]]

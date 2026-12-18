@@ -79,7 +79,7 @@ def relatorios(caixa, agora=None, desde=None):
             continue
         if desde and dt.date.fromtimestamp(a.stat().st_mtime).isoformat() < desde:
             continue
-        if 0 <= agora - a.stat().st_mtime < QUIETO_S or a.stat().st_size > MAX_BYTES:  # data no futuro não segura
+        if abs(agora - a.stat().st_mtime) < QUIETO_S or a.stat().st_size > MAX_BYTES:  # data bem no futuro não segura; uns segundos à frente (o relógio do disco) ainda é "acabou de chegar"
             fora += 1
             continue
         try:
