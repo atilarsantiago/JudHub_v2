@@ -15,6 +15,7 @@
 - O filtro "Decisão de (mês)" abre no 1º mês do ano corrente (DE_JUDHUB, abaixo), com um aviso do período no topo da página.
 """
 import base64
+import datetime as dt
 import gzip
 import json
 import os
@@ -65,6 +66,9 @@ FOOT_JUDHUB = ("if (F.de >= 0){ const pd = document.createElement('div'); pd.cla
                " : '<b>O painel abre nas liminares decididas a partir de ' + mlab(F.de) + '</b> (filtro \"Decisão de (mês)\": ' + pq"
                " + ').' + pv + ' Para ver desde 2022, escolha \"Desde jan/22\" no filtro.';"
                " const h = document.querySelector('header'); h.parentNode.insertBefore(pd, h.nextSibling); } " + FOOT_MODELO)
+# Cabeçalho: o modelo traz a data em que foi escrito; aqui entra o dia da rodada, nas duas versões.
+VERSAO_MODELO = "Átila Rodrigues Santiago · versão de 15/12/2026</span>"
+VERSAO_JUDHUB = "Átila Rodrigues Santiago · versão de {:%d/%m/%Y}</span>"
 IA_SEM_PROCESSOS = {"__IA_A__": "", "__IA_B__": "", "__IA_NA__": "0", "__IA_NB__": "0", "__IA_BASES__": ""}
 
 
@@ -72,10 +76,11 @@ class PainelInvalido(Exception):
     pass
 
 
-def montar_html(dados_json: bytes, externo: bool, ia=None) -> str:
+def montar_html(dados_json: bytes, externo: bool, ia=None, data=None) -> str:
     """Mesma montagem do gerencial.py original (dados gzip + base64 em __DADOS__, Excel em __XLSX__).
     ia: marcadores das tabelas por processo para IA (ia_tabelas.gerar), só na versão interna, como o original com
-    --processos; sem eles (ou na externa), os marcadores ficam vazios e a seção "Consultar processos" sai."""
+    --processos; sem eles (ou na externa), os marcadores ficam vazios e a seção "Consultar processos" sai.
+    data: dia da rodada, para a "versão de" do cabeçalho (sem ela, hoje)."""
     tpl = MODELO.read_text(encoding="utf-8")
     xl = XLSX.read_text(encoding="utf-8")
     b = base64.b64encode(gzip.compress(dados_json, 9, mtime=0)).decode()
@@ -93,6 +98,9 @@ def montar_html(dados_json: bytes, externo: bool, ia=None) -> str:
         if tpl.count(trecho) != 1:
             raise PainelInvalido("modelo do painel sem o trecho esperado para o filtro 'Decisão de': " + trecho[:30])
     tpl = tpl.replace(DE_MODELO, DE_JUDHUB).replace(MAXM_MODELO, MAXM_JUDHUB).replace(FOOT_MODELO, FOOT_JUDHUB)
+    if tpl.count(VERSAO_MODELO) != 1 or tpl.count("versão de ") != 1:
+        raise PainelInvalido("modelo do painel sem a 'versão de' esperada no cabeçalho")
+    tpl = tpl.replace(VERSAO_MODELO, VERSAO_JUDHUB.format(data or dt.date.today()))
     try:  # filtros Tema e Petição pelo escritório e o Jurídico separado pelo perfil da PBL (ver painel_farol.py)
         tpl = painel_farol.aplicar(tpl, externo)
     except painel_farol.TrechoAusente as e:
@@ -116,12 +124,21 @@ def montar_html(dados_json: bytes, externo: bool, ia=None) -> str:
 
 def gravar_paineis(pasta: Path, tmp: Path, ia=None) -> None:
     """Grava painel_interno.html (com as tabelas por processo para IA, se houver) e painel_externo.html (só com totais)."""
-    interno = montar_html((pasta / "dados.json").read_bytes(), externo=False, ia=ia)
+    data = data_da_rodada(pasta)
+    interno = montar_html((pasta / "dados.json").read_bytes(), externo=False, ia=ia, data=data)
     _gravar(pasta / ARQ_INTERNO, interno)
     interativo = pasta / ARQ_EXTERNO_INTERATIVO
-    _gravar(interativo, montar_html((pasta / "dados_externo.json").read_bytes(), externo=True))
+    _gravar(interativo, montar_html((pasta / "dados_externo.json").read_bytes(), externo=True, data=data))
     gerar_estatico(interativo, pasta / ARQ_EXTERNO, tmp)
     (pasta / MARCA).write_text(json.dumps({"versao_montagem": VERSAO_MONTAGEM}), encoding="utf-8")
+
+
+def data_da_rodada(pasta: Path) -> dt.date:
+    """O dia em que a rodada começou, pelo nome da pasta (AAAA-MM-DD_HHMMSS_n)."""
+    try:
+        return dt.datetime.strptime(pasta.name[:17], "%Y-%m-%d_%H%M%S").date()
+    except ValueError:
+        raise PainelInvalido("pasta da rodada sem a data no nome: " + pasta.name) from None
 
 
 def _gravar(arq: Path, texto: str) -> None:

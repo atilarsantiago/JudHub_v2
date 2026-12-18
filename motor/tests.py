@@ -317,10 +317,29 @@ class PainelMontagemTest(TestCase):
             self.assertNotIn("2026", painel.DE_JUDHUB)  # calculado pela data do dia, não fixo
         self.assertIn("new Date().getFullYear() - Y0", painel.DE_JUDHUB)
 
+    def test_cabecalho_com_a_data_da_rodada_nas_duas_versoes(self):
+        import datetime as dt
+        from unittest import mock
+        with _pasta_teste() as d:
+            pasta = Path(d) / "2031-02-03_235959_7"
+            pasta.mkdir()
+            for n in ("dados.json", "dados_externo.json"):
+                (pasta / n).write_bytes(b'{"x": 1}')
+            with mock.patch.object(painel, "gerar_estatico"):
+                painel.gravar_paineis(pasta, Path(d))
+            for arq in (painel.ARQ_INTERNO, painel.ARQ_EXTERNO_INTERATIVO):
+                html = (pasta / arq).read_text(encoding="utf-8")
+                self.assertEqual(re.findall(r"versão de (\d\d/\d\d/\d{4})", html), ["03/02/2031"], arq)
+            ruim = Path(d) / "sem_data"
+            ruim.mkdir()
+            with self.assertRaises(painel.PainelInvalido):
+                painel.gravar_paineis(ruim, Path(d))
+        self.assertIn(f"versão de {dt.date.today():%d/%m/%Y}</span>", painel.montar_html(b"{}", externo=False))
+
     def test_modelo_fora_do_formato_nao_monta(self):
         from unittest import mock
         modelo = painel.MODELO.read_text(encoding="utf-8")
-        for trecho in (painel.DE_MODELO, painel.MAXM_MODELO, painel.FOOT_MODELO):
+        for trecho in (painel.DE_MODELO, painel.MAXM_MODELO, painel.FOOT_MODELO, painel.VERSAO_MODELO):
             with _pasta_teste() as d:
                 falso = Path(d) / "modelo.html"
                 falso.write_text(modelo.replace(trecho, "/* sem o trecho */"), encoding="utf-8")
