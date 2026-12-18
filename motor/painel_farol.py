@@ -22,10 +22,13 @@ class TrechoAusente(Exception):
 
 
 PET_INTERNO = r"""const IA_TEM = () => { const el = document.getElementById('ia_proc_A'); return !!(el && el.textContent.trim() && typeof iaLoad === 'function'); };
-async function petLoad(){ if (PETM) return PETM; const I = await iaLoad(), s = I.hA.indexOf('escritorio_ultima_situacao'), m = new Map();
+async function petLoad(){ if (PETM) return PETM; const I = await iaLoad(), s = I.hA.indexOf('escritorio_ultima_situacao'), b = I.hA.indexOf('bases'), pp = I.hA.indexOf('pastas_projuris'), m = new Map(), mp = new Map();
   if (s < 0) throw new Error('tabela por processo sem escritorio_ultima_situacao');
-  for (let i = 1; i < I.A.length; i++){ const t = I.A[i], v = t.split(';')[s]; m.set(t.slice(0, t.indexOf(';')).replace(/\D/g, ''), v === 'Aguardando execução' ? PETS[0] : (v === 'Finalizada' || v === 'Executada') ? PETS[1] : v ? PETS[2] : PETS[3]); }
-  PETM = m; return PETM; }
+  for (let i = 1; i < I.A.length; i++){ const t = I.A[i], x = t.split(';'), v = x[s], cat = v === 'Aguardando execução' ? PETS[0] : (v === 'Finalizada' || v === 'Executada') ? PETS[1] : v ? PETS[2] : PETS[3];
+    m.set(t.slice(0, t.indexOf(';')).replace(/\D/g, ''), cat);
+    // requisição cujo número não é o da pasta (linha "Só na requisição..."): vale para os casos dessa pasta
+    if (v && b >= 0 && pp >= 0 && /^Só na requisição/.test(x[b])) String(x[pp]).split(/[;, ]+/).filter(p => p).forEach(p => mp.set(p.replace(/^0+/, ''), cat)); }
+  PETP = mp; PETM = m; return PETM; }
 """
 # na versão externa não há tabela por processo: o filtro fica escondido
 PET_EXTERNO = "const IA_TEM = () => false; async function petLoad(){ return new Map(); }\n"
@@ -34,8 +37,9 @@ AJUDA = r"""// FarolJud 18/12: filtros "Tema" e "Petição pelo escritório"; Ju
 const TEMAS = [['TEA', ['TERAPIA TEA / NEURODESENVOLVIMENTO', 'TERAPIA MULTIDISCIPLINAR (OUTROS)']], ['Home care', ['HOME CARE / INTERNAÇÃO DOMICILIAR']]];
 const TEMA_OK = i => { const t = TEMAS.find(x => x[0] === F.tema); return !!t && t[1].includes(dv('n3', i)); };
 const PETS = ['Aguardando execução', 'Concluída (finalizada ou executada)', 'Outra situação (aguardando aprovação ou informações, reprovada, cancelada ou em requisição)', 'Sem pedido ao escritório'];
-let PETM = null;
-__PET__const PET = c => (PETM && PETM.get(String(c[1]).replace(/\D/g, ''))) || PETS[3];
+let PETM = null, PETP = new Map(), SYNCN = 0;
+__PET__const PET = c => { const v = PETM && PETM.get(String(c[1]).replace(/\D/g, '')); if (v && v !== PETS[3]) return v;
+  return PETP.get(String(c[0]).split('-')[0].replace(/^0+/, '')) || v || PETS[3]; };
 const AREA = c => { const a = DIC.area[c[8]]; if (a !== 'Jurídico' || c[38] == null || !DIC.pcom) return a; const p = String(dv('pcom', c[38]) || '').trim().toUpperCase();
   return !p ? 'Jurídico' : p === 'JURÍDICO GESTÃO' ? 'Jurídico - Gestão' : p === 'JURÍDICO CADASTRO' ? 'Jurídico - Cadastro' : 'Jurídico (outros)'; };
 const AREA_OK = c => { const a = AREA(c); return a === F.area || (F.area === 'Jurídico' && String(a).startsWith('Jurídico')); };
@@ -50,9 +54,10 @@ function avisoTP(){ document.querySelectorAll('.ntp').forEach(x => x.remove()); 
   if (sub){ add($('c1b'), 'O estoque da PBL vem contado por área e não separa o Jurídico pelo perfil: com "' + esc(F.area) + '" no filtro, este quadro mostra o Jurídico inteiro.');
     if ($('k1')) $('k1').insertAdjacentHTML('afterend', '<div class="ntp note" style="color:#B45309;margin:4px 0 8px">Com "' + esc(F.area) + '": os indicadores de liminares e bloqueios em tratativa na PBL contam o Jurídico inteiro (o estoque da PBL não separa o perfil).</div>'); } }
 let PETREQ = 0;
-if ($('f_pet')) $('f_pet').onchange = async e => { const v = e.target.value, id = ++PETREQ; e.target.disabled = true; let ok = true;
+if ($('f_pet')) $('f_pet').onchange = async e => { const v = e.target.value, id = ++PETREQ, g = SYNCN; e.target.disabled = true; let ok = true;
   try { if (v) await petLoad(); } catch(err){ console.error('petLoad', err); ok = false; } finally { e.target.disabled = false; }
-  if (id !== PETREQ) return; F.pet = ok ? v : ''; UI.pag = 0; syncSel(); renderAll(); };
+  // "Limpar tudo" ou o ✕ do chip no meio da carga: vale a limpeza
+  if (id !== PETREQ || g !== SYNCN) return; F.pet = ok ? v : ''; UI.pag = 0; syncSel(); renderAll(); };
 """
 
 # (trecho do modelo, troca); cada trecho tem de aparecer uma vez só. A ordem importa: a linha do filtro de área do passC
@@ -76,6 +81,7 @@ TROCAS = [
     ("(!F.area || e.area === F.area)", "(!F.area || e.area === AREA_EST())"),
     ("filter(([a]) => !F.area || a === F.area)", "filter(([a]) => !F.area || a === AREA_EST())"),
     ("hbars($('c1b'), items, {sel:F.area,", "hbars($('c1b'), items, {sel:AREA_EST(),"),
+    ("function syncSel(){ opts('f_foto',", "function syncSel(){ SYNCN++; opts('f_foto',"),
     ("opts('f_mul', MUL, F.mul, 'Todas');",
      "opts('f_mul', MUL, F.mul, 'Todas'); opts('f_tema', TEMAS.map(t => t[0]), F.tema, 'Todos'); opts('f_pet', PETS, F.pet, 'Todos');"
      " $('w_pet').style.display = IA_TEM() ? '' : 'none';"),

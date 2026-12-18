@@ -3,6 +3,7 @@
 O teste de ouro dos números (sem filtro, todo quadro igual ao do modelo; Tema "Home care" igual ao Tipo de demanda HOME CARE;
 TEA = soma dos dois tipos; as quatro situações de petição somam o total; os três perfis do Jurídico somam o Jurídico) foi
 feito no navegador com o painel da rodada; aqui fica o que se confere sem as bases."""
+from pathlib import Path
 from unittest import mock
 
 from django.test import SimpleTestCase
@@ -54,3 +55,29 @@ class PainelFarolTest(SimpleTestCase):
         with mock.patch.object(pf, "aplicar", side_effect=pf.TrechoAusente("x")):
             with self.assertRaises(painel.PainelInvalido):
                 painel.montar_html(b'{"x": 1}', externo=False)
+
+
+class PainelFarolSintaxeTest(SimpleTestCase):
+    """O JS do painel montado passa no node --check (nas duas versões). Pula se o node não está na máquina."""
+
+    def test_js_sem_erro_de_sintaxe(self):
+        import re as _re
+        import shutil as _sh
+        import subprocess as _sp
+        import tempfile as _tf
+        node = _sh.which("node")
+        if not node:
+            self.skipTest("node não está nesta máquina")
+        for externo in (False, True):
+            html = painel.montar_html(b'{"x": 1}', externo=externo)
+            blocos = [b for a, b in _re.findall(r"<script([^>]*)>(.*?)</script>", html, _re.S)
+                      if "src=" not in a and ("type=" not in a or "javascript" in a)]
+            self.assertTrue(blocos)
+            for i, js in enumerate(blocos):
+                with _tf.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+                    f.write(js)
+                try:
+                    r = _sp.run([node, "--check", f.name], capture_output=True, text=True, encoding="utf-8", errors="replace")
+                finally:
+                    Path(f.name).unlink()
+                self.assertEqual(r.returncode, 0, ("externo" if externo else "interno") + f" bloco {i}: " + r.stderr[-800:])
