@@ -40,8 +40,10 @@ const PETS = ['Aguardando execução', 'Concluída (finalizada ou executada)', '
 let PETM = null, PETP = new Map(), SYNCN = 0;
 __PET__const PET = c => { const v = PETM && PETM.get(String(c[1]).replace(/\D/g, '')); if (v && v !== PETS[3]) return v;
   return PETP.get(String(c[0]).split('-')[0].replace(/^0+/, '')) || v || PETS[3]; };
+// sem perfil preenchido (vazio) vai para 'Jurídico (outros)': cada barra tem o seu valor de filtro. Sem a coluna
+// (versão externa: c[38] nulo em todas as fotos) fica 'Jurídico' inteiro
 const AREA = c => { const a = DIC.area[c[8]]; if (a !== 'Jurídico' || c[38] == null || !DIC.pcom) return a; const p = String(dv('pcom', c[38]) || '').trim().toUpperCase();
-  return !p ? 'Jurídico' : p === 'JURÍDICO GESTÃO' ? 'Jurídico - Gestão' : p === 'JURÍDICO CADASTRO' ? 'Jurídico - Cadastro' : 'Jurídico (outros)'; };
+  return !p ? 'Jurídico (outros)' : p === 'JURÍDICO GESTÃO' ? 'Jurídico - Gestão' : p === 'JURÍDICO CADASTRO' ? 'Jurídico - Cadastro' : 'Jurídico (outros)'; };
 // lista do filtro de área: com perfis do Jurídico, entra antes deles "Jurídico (todos)" (valor 'Jurídico', que pega os três)
 const AREA_OPTS = L => { const j = L.filter(x => String(x).startsWith('Jurídico')); if (!j.length || (j.length === 1 && j[0] === 'Jurídico')) return L;
   const k = L.findIndex(x => String(x).startsWith('Jurídico')); const r = L.filter(x => x !== 'Jurídico'); r.splice(Math.min(k, r.length), 0, ['Jurídico', 'Jurídico (todos)']); return r; };
@@ -71,7 +73,7 @@ TROCAS = [
      '<div id="w_pet"><label>Petição pelo escritório</label><select id="f_pet"></select></div>'),
     ("sinal:'', lsit:''}", "sinal:'', lsit:'', tema:'', pet:''}"),
     ("if (!ig.n3 && F.n3 && dv('n3', r[6]) !== F.n3) return false;",
-     "if (!ig.n3 && F.n3 && dv('n3', r[6]) !== F.n3) return false; if (!ig.n3 && F.tema && !TEMA_OK(r[6])) return false;"),
+     "if (!ig.n3 && F.n3 && dv('n3', r[6]) !== F.n3) return false; if (F.tema && !TEMA_OK(r[6])) return false;"),
     ("if (F.area || F.etapa || F.desf || F.falta || F.sinal || F.laba || F.lsit){",
      "if (F.pet){ const cp = CBY[F.foto] && CBY[F.foto].get(r[0]); if ((cp ? PET(cp) : PETS[3]) !== F.pet) return false; }"
      " if (F.area || F.etapa || F.desf || F.falta || F.sinal || F.laba || F.lsit){"),
