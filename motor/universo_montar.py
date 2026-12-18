@@ -50,7 +50,8 @@ def montar(universo, processo, extracao, pbl, saida):
         bool_or(lower(coalesce(na_pulso, '')) IN ('true', 'sim', '1')) na_pulso
         FROM {_csv(universo)} WHERE {_dig('chave_processo')} <> '' GROUP BY 1""")
     c.execute(f"""CREATE TABLE p AS SELECT DISTINCT CAST("id-processo" AS VARCHAR) idp, trim(CAST(pasta AS VARCHAR)) pasta,
-        {_dig('"numero-sem-mascara"')} n, coalesce(recorte_2022, '') recorte FROM {_csv(processo)}""")
+        {_dig('"numero-sem-mascara"')} n, coalesce(recorte_2022, '') recorte FROM {_csv(processo)}
+        WHERE trim(coalesce(CAST(pasta AS VARCHAR), '')) <> ''""")  # processo sem pasta não liga ninguém
     # 1 número atual
     c.execute(f"CREATE TABLE m AS SELECT u.k, p.pasta, 1 como FROM u JOIN p ON p.n = u.k WHERE length(u.k) >= {MIN_DIGITOS}")
     # 2 desdobramentos (todas as colunas de número que houver)
@@ -68,8 +69,9 @@ def montar(universo, processo, extracao, pbl, saida):
         tem = set(c.execute(f"SELECT * FROM {fonte_d} LIMIT 0").df().columns)
         c.execute(f"""CREATE TABLE d AS SELECT CAST("id-processo" AS VARCHAR) idp, * EXCLUDE ("id-processo") FROM {fonte_d}""")
         uniao = " UNION ".join(f"""SELECT idp, {_dig(f'"{x}"')} n FROM d""" for x in ("numero", "numero-original", "numeracao-cnj") if x in tem)
-        c.execute(f"""INSERT INTO m SELECT DISTINCT u.k, p.pasta, 2 FROM ({uniao}) d JOIN p USING (idp)
-            JOIN u ON u.k = d.n WHERE length(u.k) >= {MIN_DIGITOS} AND u.k NOT IN (SELECT k FROM m)""")
+        if uniao:  # sem nenhuma coluna de número, a regra 2 fica de fora (as outras seguem)
+            c.execute(f"""INSERT INTO m SELECT DISTINCT u.k, p.pasta, 2 FROM ({uniao}) d JOIN p USING (idp)
+                JOIN u ON u.k = d.n WHERE length(u.k) >= {MIN_DIGITOS} AND u.k NOT IN (SELECT k FROM m)""")
     # 3 pasta da PBL
     if pbl and Path(pbl).is_file():
         c.execute(f"""INSERT INTO m SELECT DISTINCT b.k, p.pasta, 3 FROM (

@@ -407,7 +407,7 @@ def _com_universo(df, chave, pasta_motor, U, UA, ganho, nome):
     pm = pasta_motor.astype(object).where(pasta_motor.notna() & (pasta_motor.astype(str).str.strip() != ""), None)
     tem_u = pd.notna(df.pasta_universo).values
     g = pm.isna().values & tem_u
-    conjunto = lambda v: set(str(v).replace(",", ";").replace(" ", "").split(";")) - {""}
+    conjunto = lambda v: set(re.split(r"[;, ]+", str(v).strip())) - {""}
     difere = [bool(pd.notna(a) and pd.notna(b) and not (conjunto(a) & conjunto(b)))
               for a, b in zip(pm.values, df.pasta_universo.values)]
     ganho[nome] = {"ganharam_pasta": int(g.sum()), "linhas_no_universo": int(pd.notna(df.universo_origem).sum()),
