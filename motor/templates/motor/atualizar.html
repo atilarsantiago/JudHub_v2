@@ -15,6 +15,14 @@
     {% if conferindo %}<p class="suave">A atualização automática está conferindo as fontes agora.</p>{% endif %}
     <form method="post">{% csrf_token %}<button type="submit">Atualizar agora</button></form>
   {% endif %}
+  <h3>Rodada das 05:00</h3>
+  <p class="suave">Todo dia às 05:00, depois da releitura do ProJuris de madrugada, o FarolJud confere todas as fontes, busca o ProJuris pela API e roda o motor, como o botão "Atualizar". Durante o dia segue conferindo a planilha e a PBL e buscando o ProJuris de hora em hora.</p>
+  {% if rotina %}<p>{% if rotina.resultado == "ok" %}<b style="color:#2e7d4f">Rodou</b> em {{ rotina.pedida_em|date:"d/m/Y" }}: pedida às {{ rotina.pedida_em|date:"H:i" }}, terminou às {{ rotina.terminou_em|date:"H:i" }}.
+    {% elif rotina.resultado == "perdida" %}<span class="aviso">Em {{ rotina.pedida_em|date:"d/m/Y" }} não rodou</span>{% elif rotina.resultado %}<span class="erro">Em {{ rotina.pedida_em|date:"d/m/Y" }} não terminou bem</span>{% if rotina.erro %}: {{ rotina.erro }}{% endif %}.
+    {% else %}Pedida em {{ rotina.pedida_em|date:"d/m/Y" }} às {{ rotina.pedida_em|date:"H:i" }}; ainda rodando ou aguardando a vez.{% endif %}
+    {% if rotina.bases %}<br>Data de cada base que o motor leu: {% for k, v in rotina.bases %}{{ k }} {{ v }}{% if not forloop.last %} · {% endif %}{% endfor %}.{% endif %}
+    {% if rotina.projuris_api %}<br>Garantias e liberações: {% if rotina.projuris_api.usada %}pela API do ProJuris{% else %}pelas bases prontas ({{ rotina.projuris_api.motivo }}){% endif %}.{% endif %}</p>
+  {% else %}<p class="suave">Ainda não rodou.</p>{% endif %}
   <h3>Última tentativa</h3>
   {% if ultima %}
     <p>{{ ultima.quando|date:"d/m/Y H:i" }} · {{ ultima.quem }} ·
@@ -48,7 +56,7 @@
   {% else %}Releitura completa: ainda não rodou (roda de madrugada, uma vez por dia).{% endif %}</p>
   {% if projuris_api.releitura_parou %}<p><span class="erro">A releitura começada em {{ projuris_api.releitura_iniciada.quando|date:"d/m/Y H:i" }} não terminou (o processo parou). Tenta de novo na madrugada seguinte.</span></p>
   {% elif projuris_api.releitura_iniciada %}<p class="aviso">Releitura em andamento desde {{ projuris_api.releitura_iniciada.quando|date:"d/m/Y H:i" }}.</p>{% endif %}
-  {% if projuris_api.releitura_adiada %}<p><span class="aviso">A releitura de {{ projuris_api.releitura_adiada.quando|date:"d/m/Y" }} ainda não rodou: {{ projuris_api.releitura_adiada.detalhe.motivo }} (última tentativa às {{ projuris_api.releitura_adiada.detalhe.ultima_tentativa }}). Tenta de novo a cada minuto até as {{ projuris_api.releitura_hora_fim }}h; se não der, na madrugada seguinte.</span></p>{% endif %}
+  {% if projuris_api.releitura_adiada %}<p><span class="aviso">A releitura de {{ projuris_api.releitura_adiada.quando|date:"d/m/Y" }} ainda não rodou: {{ projuris_api.releitura_adiada.detalhe.motivo }} (última tentativa às {{ projuris_api.releitura_adiada.detalhe.ultima_tentativa }}). Tenta de novo a cada minuto até as {{ projuris_api.releitura_hora_fim }}; se não der, na madrugada seguinte.</span></p>{% endif %}
   {% endwith %}
   {% with m=projuris_api.no_motor %}
   {% if m.ligado %}

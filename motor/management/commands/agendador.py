@@ -24,6 +24,40 @@ from motor.models import Conferencia, Fonte
 PASSO_S = 60
 NOVA_TENTATIVA_MIN = 60  # rodada do motor que falhou: o agendador tenta de novo depois desse tempo
 QUEM = "agendador"
+# Rodada das 05:00: todo dia, um pedido igual ao botão "Atualizar" (confere todas as fontes, busca o ProJuris pela API e roda
+# o motor mesmo sem mudança), depois da releitura de madrugada. Com o notebook desligado às 05:00, roda quando ele voltar,
+# até o meio-dia. Uma vez por dia.
+ROTINA = "rotina das 05:00"
+NOME_ROTINA = "(rotina das 05:00)"
+HORA_ROTINA, ULTIMA_HORA_ROTINA = dt.time(5, 0), dt.time(12, 0)
+ESPERA_RELEITURA_ATE = dt.time(5, 30)  # releitura ainda segurando o ProJuris às 05:00: a rodada espera por ela até 05:30
+PEDIDO_PERDIDO_S = atualizacao.PEDIDO_VALIDADE_S + 600  # pedido sem rodada depois disso: perdeu-se (expirou, ou outro pedido tomou o lugar)
+
+
+def rotina_devida(agora=None):
+    """Hoje ainda não houve o pedido da rodada das 05:00 e já são 05:00 (até o meio-dia)?"""
+    agora = timezone.localtime(agora or timezone.now())
+    if not (HORA_ROTINA <= agora.time() < ULTIMA_HORA_ROTINA):
+        return False
+    return not Conferencia.objects.filter(fonte_nome=NOME_ROTINA, detalhe__dia=agora.date().isoformat()).exists()
+
+
+def situacao_rotina():
+    """Para a tela Atualizar: o último pedido da rodada das 05:00 e como terminou (data de cada fonte que o motor leu)."""
+    ped = Conferencia.objects.filter(fonte_nome=NOME_ROTINA).order_by("-quando").first()
+    if ped is None:
+        return None
+    reg = RegistroAuditoria.objects.filter(evento=RegistroAuditoria.Evento.RODADA_MOTOR, usuario_nome=ROTINA,
+                                           quando__gte=ped.quando).order_by("quando").first()
+    s = {"pedida_em": ped.quando, "dia": ped.detalhe.get("dia", ""), "resultado": None}
+    if reg is None and (timezone.now() - ped.quando).total_seconds() > PEDIDO_PERDIDO_S:
+        s.update(resultado="perdida", erro="o pedido não virou rodada (expirou ou outro pedido tomou o lugar); "
+                                           "as rodadas por mudança nas fontes seguiram normalmente")
+    if reg is not None:
+        d = reg.detalhe or {}
+        s.update(resultado=d.get("resultado"), terminou_em=reg.quando, erro=d.get("erro", ""),
+                 bases=sorted((d.get("bases") or {}).items()), projuris_api=d.get("projuris_api"))
+    return s
 
 
 def arq_agendador():
@@ -58,7 +92,10 @@ class Command(BaseCommand):
         parser.add_argument("--uma-vez", action="store_true", help="uma passada só (para teste)")
         parser.add_argument("--sem-espera", action="store_true", help="não espera o arquivo ficar estável (para teste)")
 
+    rotina = False  # a rodada das 05:00 só vale no laço de verdade (handle): passada() solta, nos testes, não pede rodada
+
     def handle(self, *args, **op):
+        self.rotina = not op["uma_vez"]  # --uma-vez (testes, conferência à mão) nunca pede a rodada das 05:00
         self._trava_presa = None
         self._ultima_falha = (None, None)  # (mensagem, quando registrou): a mesma falha vai ao registro 1 vez por hora
         self._ocupar()
@@ -95,6 +132,20 @@ class Command(BaseCommand):
                 return
             self._trava_presa = None
         agora = timezone.now()
+        if self.rotina and rotina_devida(agora) and atualizacao.ler_pedido() is None:  # rodada das 05:00: um pedido como o do botão
+            if projuris_api.releitura_em_curso() and timezone.localtime(agora).time() < ESPERA_RELEITURA_ATE:
+                pass  # a releitura de madrugada ainda segura o ProJuris: espera por ela (até 05:30)
+            else:
+                marca = Conferencia.objects.create(fonte_nome=NOME_ROTINA, resultado="pedida",
+                                                   detalhe={"dia": timezone.localtime(agora).date().isoformat()})
+                try:
+                    p = atualizacao.pedir(ROTINA)
+                except BaseException:
+                    marca.delete()  # sem o pedido, a marca do dia não vale: tenta na passada seguinte
+                    raise
+                if (p or {}).get("usuario") != ROTINA:
+                    marca.delete()  # alguém clicou Atualizar no mesmo instante: o dele vale; a rotina pede depois
+                self.stdout.write(f"{timezone.localtime(agora):%d/%m %H:%M} rodada das 05:00 pedida")
         pedido = atualizacao.ler_pedido()  # botão "Atualizar agora": confere todas as fontes e roda o motor em seguida
         ativas = list(Fonte.objects.filter(ativa=True))
         vencidas = ativas if pedido else [f for f in ativas if f.vencida(agora)]
@@ -102,7 +153,8 @@ class Command(BaseCommand):
         if (vencidas or fontes.publicacao_pendente() is not None) and atualizacao.ler_trava() is None:
             conferiu = self._conferir(vencidas, esperar_s)
         if pedido and (conferiu or not vencidas) and atualizacao.ler_trava() is None:
-            if not projuris_api.buscou_ha_pouco():
+            # a rodada das 05:00 sempre busca (uma busca "ocupado" pela releitura há pouco não conta)
+            if pedido.get("usuario") == ROTINA or not projuris_api.buscou_ha_pouco():
                 self._projuris_api(projuris_api.PRAZO_ANTES_DA_RODADA_S)  # incremental do ProJuris antes (nunca impede)
             self._rodar_pedido(pedido)
         elif self._rodada_devida(agora) and atualizacao.ler_trava() is None:
