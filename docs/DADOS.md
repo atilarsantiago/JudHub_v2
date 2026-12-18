@@ -22,6 +22,7 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `dados_liminar` | liminar (a mesma lista de casos do painel) | decisão, prazos, cumprimento, situação na PBL e na planilha |
 | `dados_processo` | processo (a mesma tabela por processo para IA do painel) | bases em que aparece, liminares, prazos, dinheiro, escritório |
 | `dados_dinheiro_pasta` | lançamento e pasta ligada | consultar UMA pasta. O número que tem mais de uma pasta aparece em todas, com o valor inteiro: para somar várias pastas (ranking, por escritório), use `valor * fracao` |
+| `dados_universo` | processo do universo da judicialização (planilha, PBL, Pulso) | de que pasta do ProJuris é cada processo e como casou. Só existe quando a extração do universo está na máquina (ver abaixo) |
 | `dados_rodada` | rodada carregada (só a atual) | data das bases e conferência |
 
 ### Colunas de `dados_dinheiro`
@@ -90,6 +91,11 @@ Cada lançamento entra na primeira camada que servir:
 | 5 | há número lido, mas nenhum processo no ProJuris | não ligado |
 | 6 | o texto não tem número de processo | não ligado |
 
+Na camada 5, o número lido pode ser de um processo do universo da judicialização que a extração completa do ProJuris achou
+(por um desdobramento, pela pasta anotada na PBL ou pelo número atual na extração mais nova). Nesse caso o lançamento ganha
+a pasta e o processo, `pasta_pelo_universo` = verdadeiro, `ligacao` = "ligado pelo universo" e "pasta pelo universo (...)"
+em `como_ligou`. A camada não muda, e a conferência com o painel também não.
+
 ## Completo ou só o ligado?
 
 - **"Dados completos"**: use `dinheiro_completo`. Tem todo o dinheiro, inclusive o que não ligou a processo. Pela
@@ -113,6 +119,7 @@ Cada lançamento entra na primeira camada que servir:
 | `dinheiro_por_tipo` | soma por ano, natureza, tipo e grupo de ligação |
 | `dinheiro_por_processo` | soma por processo ligado, visão (banco ou ProJuris), tipo e grupo de ligação |
 | `dinheiro_por_camada` | soma por ano, natureza, tipo e camada |
+| `universo_nao_achados` | processos do universo sem pasta no ProJuris, com o motivo (número curto demais ou não achado) |
 | `dinheiro_ainda_preso` | "ainda fora da empresa" pela movimentação judicial, por ano e natureza: bloqueado − excesso + DJO sem bloqueio antes − desbloqueado − resgatado − despesamento. A linha "Outras" não tem conta própria no painel: não use. Valor zero ou negativo (`calculavel = falso`) = não calculável no período, como no painel (saiu dinheiro bloqueado antes dele) |
 
 ## Exemplos de consulta
@@ -188,3 +195,25 @@ WHERE processo_ligado = '<número com 20 dígitos>' AND visao = 'banco' GROUP BY
 ```
 
 Para abrir o banco na máquina: `python manage.py dbshell` (na pasta `C:\JudHub\app`, com o ambiente ativado).
+
+## Universo da judicialização e pastas (`dados_universo`)
+
+O universo (todo processo que aparece na planilha da Judicialização, na PBL ou no Pulso) e os processos do ProJuris que
+casaram com ele vêm da extração completa do ProJuris, em `JUDHUB_PASTA_DADOS/projuris/liminares` e `/extracao`. O FarolJud
+só lê essa extração. `motor/universo_montar.py` liga cada processo à pasta pela 1ª regra que servir:
+1. número atual: o número do processo no ProJuris;
+2. número de um desdobramento (recurso, cumprimento...) do processo no ProJuris;
+3. pasta do ProJuris anotada na PBL (5 caracteres ou mais).
+
+Número com menos de 8 dígitos não casa, porque casaria por acaso. Fica na visão `universo_nao_achados`, com o motivo.
+
+A ligação é refeita só quando a extração ou a PBL da rodada mudam, e o resultado fica em `JUDHUB_PASTA_DADOS/universo/`.
+Colunas:
+- `chave_processo`, `origem`, `na_planilha`, `na_pbl`, `na_pulso`;
+- `achado`, `como_casou`;
+- `pastas` (separadas por ";"), `qtd_pastas`;
+- `recorte_2022`, `motivo`.
+
+`dados_liminar` e `dados_processo` ganham `pasta_universo`, `universo_como_casou` e `universo_origem`. O resumo da rodada
+conta, por tabela, quantos ganharam pasta e em quantos a pasta do motor não está entre as do universo. Os números do
+painel não mudam: o motor não lê o universo.
