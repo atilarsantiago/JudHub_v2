@@ -23,8 +23,8 @@ from motor.tests_projuris_api_motor import Base, _numero
 def _api_proc(i, **k):
     r = {c: "" for c in api.CAMPOS["processo"]}
     r.update({"id-processo": str(i), "pasta": str(1000 + i), "numero-sem-mascara": _numero(i),
-              "numero-processo-atual-num-ori": _numero(i), "status": "A",
-              "id-natureza-natureza": "Cível", "id-tipo-acao-tipo-acao": "Indenizatória", "data-cadastro": "2026-11-05 10:00:00.0",
+              "numero-processo-atual-num-ori": _numero(i), "status": "E" if i % 3 == 0 else "A",  # como na lista da extração
+              "id-natureza-natureza": "Cível", "id-tipo-acao-tipo-acao": "Cível", "serial-import": f"S{i}", "data-cadastro": "2026-11-05 10:00:00.0",
               "id-status-liminar-custom-nome": "DEFERIDA", "id-causa-raiz-nome": "COBERTURA", "id-causa-raiz-tres-nome": "N/A",
               "id-unidade-organizacional-cent": "31", "valor-pedido-atual": "100.00", "valor-possivel-atual": "100.00",
               "valor-provavel-atual": "0.00", "valor-perda-remota-atual": "0.00", "tem-aplicacao-multa-custom": "F",
@@ -43,8 +43,8 @@ class ProcessosTest(Base):
         ref = pd.DataFrame({
             "pasta": [str(1000 + i) for i in range(1, n + 1)], "chave_processo": [_numero(i) for i in range(1, n + 1)],
             "numero_atual_sem_mascara": [_numero(i) for i in range(1, n + 1)],
-            "numero_atual_do_processo": [_numero(i) for i in range(1, n + 1)], "status": ["Em Andamento"] * n,
-            "natureza": ["Cível"] * n, "tipo_de_acao": ["Indenizatória"] * n, "status_da_liminar": ["DEFERIDA"] * n,
+            "numero_atual_do_processo": [_numero(i) for i in range(1, n + 1)], "status": ["Encerrado" if i % 3 == 0 else "Em Andamento" for i in range(1, n + 1)],
+            "natureza": ["Cível"] * n, "tipo_de_acao": ["Cível"] * n, "status_da_liminar": ["DEFERIDA"] * n,
             "causa_de_pedir_n1": ["COBERTURA"] * n, "motivo_n2": [None] * n, "tipo_de_demanda_n3": [None] * n,
             "grupo_contabilidade": ["31"] * n, "periodicidade_da_multa": [None] * n, "valor_da_multa": [float("nan")] * n,
             "valor_maximo_da_multa": [float("nan")] * n, "tem_aplicacao_de_multa": ["Não"] * n,
@@ -181,6 +181,7 @@ class ProcessosTest(Base):
         hoje = dt.date.today()
         p, info = pm.preparar_para_rodada(self.prontas, self.raiz / "rodada", hoje=hoje)
         self.assertTrue(info["usada"], info)
+        self.assertIn("processos", info["datas"])  # garantias com os processos da base da API
         self.assertTrue(info["processos"]["usada"], info["processos"])
         for t in ("garantias", "liberacoes", "processos"):
             self.assertTrue((p / "projuris" / t / f"{hoje.isoformat()}.parquet").is_file())
@@ -190,6 +191,7 @@ class ProcessosTest(Base):
         pm.ligar(True, "t"); pm.ligar(True, "t", "processos")
         p, info = pm.preparar_para_rodada(self.prontas, self.raiz / "r1", hoje=dt.date.today())
         self.assertTrue(info["usada"])  # o financeiro entra
+        self.assertIn("lista de processos", info["datas"])  # com a lista de reserva, e a data dela
         self.assertFalse(info["processos"]["usada"])
         self.assertIn("releitura completa de 'processo'", info["processos"]["motivo"])
         self.assertEqual(sorted(a.name for a in (p / "projuris" / "processos").glob("*.parquet")), ["2026-12-15.parquet"])

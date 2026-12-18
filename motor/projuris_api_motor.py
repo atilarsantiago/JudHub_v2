@@ -1,7 +1,7 @@
 """Base da API do ProJuris no formato das bases prontas (garantias e liberações), para o motor e a busca.
 
-Só LÊ: a base local da API (projuris_api/<servico>.parquet), a lista de processos da extração da outra frente
-(projuris/extracao/processo*.jsonl.gz: liga o id do processo à pasta, ao número, ao status e ao tipo de ação) e as
+Só LÊ: a base local da API (projuris_api/<servico>.parquet; a de processos liga o id do processo à pasta, ao número, ao
+status e ao tipo de ação; sem ela, vale a lista da extração da outra frente, projuris/extracao/processo*.jsonl.gz) e as
 bases prontas em uso (a última garantias/liberacoes dá a ordem e o tipo das colunas e a grafia dos valores; a última
 processos dá a UF do foro, que a API não traz em texto). Grava só em C:\\JudHub\\dados.
 
@@ -50,9 +50,47 @@ def arq_mapa():
     return api.pasta() / "processos_mapa.parquet"
 
 
-def mapa_processos():
-    """id do processo -> pasta, número, status... (da extração da outra frente). Guardado em parquet e refeito só
-    quando os arquivos da extração mudam (ler os .jsonl.gz leva minutos)."""
+def _processos_da_api():
+    """As colunas do mapa na base de processos da API (atualizada de hora em hora), ou None se ela não serve."""
+    import pyarrow.parquet as pq
+    a = api.arq_base("processo")
+    if not a.is_file():
+        return None
+    try:
+        if not set(CAMPOS_PROCESSO) <= set(pq.read_schema(a).names):
+            return None
+        m = pd.read_parquet(a, columns=list(CAMPOS_PROCESSO)).astype("string")
+    except (OSError, ValueError) as e:
+        raise SemDados(f"a base de processos da API não abriu ({type(e).__name__})") from e
+    m = m[m["id-processo"].notna()].drop_duplicates("id-processo", keep="last").reset_index(drop=True)
+    return m if len(m) else None
+
+
+def origem_dos_processos():
+    """("api", dia) com a base de processos da API em dia; senão ("extracao", dia) da lista da extração da outra frente.
+    A data mostrada e os dados usados saem da mesma escolha. Nenhuma das duas: SemDados."""
+    import datetime as dt
+    motivo = "não foi carregada"
+    try:
+        if _processos_da_api() is not None:
+            return "api", em_dia("processo")
+    except SemDados as e:
+        motivo = str(e)
+    arqs = arquivos_processos()
+    if not arqs:
+        raise SemDados("a lista de processos da extração do ProJuris não foi encontrada e a base de processos da API não "
+                       f"serve: {motivo}")
+    return "extracao", dt.datetime.fromtimestamp(max(a.stat().st_mtime for a in arqs)).date().isoformat()
+
+
+def mapa_processos(origem=None):
+    """id do processo -> pasta, número, status..., da origem escolhida (origem_dos_processos). O da extração fica guardado
+    em parquet e é refeito só quando os arquivos dela mudam (ler os .jsonl.gz leva minutos)."""
+    if (origem or origem_dos_processos()[0]) == "api":
+        m = _processos_da_api()
+        if m is None:
+            raise SemDados("a base de processos da API sumiu no meio da rodada")
+        return m
     arqs = arquivos_processos()
     if not arqs:
         raise SemDados("a lista de processos da extração do ProJuris (processo*.jsonl.gz) não foi encontrada")
@@ -144,8 +182,8 @@ def _com_processo(df, procs, ufs):
     return d.merge(ufs, left_on="p.pasta", right_on="_pasta", how="left")
 
 
-def converter(prontas, ignorar=()):
-    """{tabela: DataFrame no formato da última base pronta}. 'ignorar': arquivos que não servem de referência (os
+def converter(prontas, ignorar=(), origem=None):
+    """{tabela: DataFrame no formato da última base pronta}. 'origem': a dos processos (origem_dos_processos). 'ignorar': arquivos que não servem de referência (os
     que esta própria conversão gravou antes)."""
     ref_arq = {t: _ult(prontas, t, ignorar) for t in TABELAS}
     if not all(ref_arq.values()):
@@ -156,7 +194,7 @@ def converter(prontas, ignorar=()):
     for s in TABELAS.values():
         if not api.arq_base(s).is_file():
             raise SemDados(f"a base da API '{s}' ainda não foi carregada")
-    procs = mapa_processos()
+    procs = mapa_processos(origem)
     ufs = pd.read_parquet(prc, columns=["pasta", "uf_foro"]).astype("string").dropna(subset=["pasta"]) \
         .drop_duplicates("pasta", keep="last").rename(columns={"pasta": "_pasta"})
     g = api.carregar("garantia")
@@ -380,10 +418,8 @@ def data_da_base():
     - a última busca de novidades com sucesso (registros novos);
     - a última releitura que leu garantia e liberação até o fim (mudanças em registros antigos: liberação, valor, status
       da garantia; a busca de novidades não as traz);
-    - os arquivos da lista de processos da extração (pasta, número e status do processo).
+    - os processos (pasta, número e status): a base da API; sem ela, os arquivos da extração da outra frente.
     Falta alguma: SemDados (a rodada usa as prontas)."""
-    import datetime as dt
-
     from .models import Conferencia
     partes = {}
     ok = Conferencia.objects.filter(fonte_nome=api.NOME_FONTE, resultado__in=("atualizada", "sem_mudanca")) \
@@ -393,10 +429,8 @@ def data_da_base():
     partes["novidades"] = ok.quando.astimezone().date().isoformat()
     for s in TABELAS.values():
         partes[f"releitura {s}"] = em_dia(s, inteira_ate=MAX_DIAS_RELEITURA_INTEIRA)
-    arqs = arquivos_processos()
-    if not arqs:
-        raise SemDados("a lista de processos da extração do ProJuris não foi encontrada")
-    partes["lista de processos"] = dt.datetime.fromtimestamp(max(a.stat().st_mtime for a in arqs)).date().isoformat()
+    origem, dia = origem_dos_processos()
+    partes["processos" if origem == "api" else "lista de processos"] = dia
     return min(partes.values()), partes
 
 
@@ -584,7 +618,7 @@ def preparar_financeiro(prontas, tmp, hoje=None):
             raise SemDados(f"a base da API está em dia só até {data_api} ({partes})")
         if mais_nova > data_api:
             raise SemDados(f"as bases prontas ({mais_nova}) são mais novas que a base da API ({data_api}: {partes})")
-        convertidas, refs = converter(prontas)
+        convertidas, refs = converter(prontas, origem="api" if "processos" in partes else "extracao")
         problemas, rel = conferir_conversao(prontas, convertidas)
         info["conferencia"] = {t: {k: v for k, v in r.items() if k != "nao_trazidas"} for t, r in rel.items()}
         if problemas:
