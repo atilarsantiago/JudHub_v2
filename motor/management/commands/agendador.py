@@ -155,6 +155,7 @@ class Command(BaseCommand):
         if pedido and (conferiu or not vencidas) and atualizacao.ler_trava() is None:
             # a rodada das 05:00 sempre busca (uma busca "ocupado" pela releitura há pouco não conta)
             # e com o prazo da busca de hora em hora: ninguém espera na tela, e de madrugada a releitura segurou o ProJuris
+            # (até uns 6 min no pior caso)
             da_rotina = pedido.get("usuario") == ROTINA
             if da_rotina or not projuris_api.buscou_ha_pouco():  # incremental do ProJuris antes (nunca impede)
                 self._projuris_api(projuris_api.PRAZO_S if da_rotina else projuris_api.PRAZO_ANTES_DA_RODADA_S)

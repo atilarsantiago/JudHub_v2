@@ -207,6 +207,27 @@ class NoMotorTest(Base):
         self.assertEqual(p, self.prontas)
         self.assertIn("lista de processos", info["motivo"])
 
+    def test_processos_da_base_da_api_dispensam_a_lista_da_extracao(self):
+        self._ok()
+        antiga = pm.mapa_processos()
+        nova = antiga.copy()
+        nova.loc[nova["id-processo"] == "1", "pasta"] = "9999"  # mudou no ProJuris depois da extração
+        api._gravar("processo", nova)
+        (api.pasta_extracao() / "processo.parcial.jsonl.gz").unlink()
+        self.assertEqual(len(pm.mapa_processos()), len(antiga))
+        self.assertEqual(pm.mapa_processos().set_index("id-processo").pasta["1"], "9999")
+        with mock.patch.object(pm, "em_dia", side_effect=lambda s, **k: "2026-12-16" if s == "processo" else "2026-12-18"):
+            data, partes = pm.data_da_base()
+        self.assertEqual((data, partes["processos"]), ("2026-12-16", "2026-12-16"))  # vale a parte mais velha
+        self.assertNotIn("lista de processos", partes)
+        # base sem as colunas do mapa: não serve, e sem a lista antiga a rodada volta às prontas
+        api._gravar("processo", nova[["id-processo", "pasta"]])
+        with self.assertRaises(pm.SemDados):
+            pm.mapa_processos()
+        api.arq_base("processo").write_bytes(b"estragado")
+        with self.assertRaisesMessage(pm.SemDados, "não abriu"):
+            pm.mapa_processos()
+
     def test_tela_e_chave_so_para_quem_administra_fontes(self):
         from django.contrib.auth.models import Group, User
         from django.urls import reverse
