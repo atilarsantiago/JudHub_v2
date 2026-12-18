@@ -377,3 +377,96 @@ valores no painel interno (rodada de 18/12 12:58, bloqueios de 2026): 12.232 no 
 - **Datas no painel** (`painel_farol.py`, na montagem): o cabeçalho traz a data de cada base do ProJuris; "como chegamos ao
   valor" e a Visão total passam a citar a data das garantias; a versão externa separa a situação das liminares, as datas de
   comparação e as datas das bases.
+
+## Foto caso a caso feita no FarolJud (18/12/2026)
+
+O painel lia a foto caso a caso (etapa de cada liminar, PBL, planilha e o que falta) do `historico.csv.gz` do painel de auditoria,
+refeito à mão fora do FarolJud: ela ficava parada na última data em que alguém a refez. A rotina que a faz foi copiada de
+`Downloads\Painel Judicializacao\codigo` para `motor/nucleo`, e `motor/foto.py` a roda em cada rodada, com as bases da rodada.
+
+| Arquivo | md5 do original | md5 da cópia | Situação |
+| --- | --- | --- | --- |
+| `comum.py` | `acf7edb69e44b863ac34bdf9e2a2d2f0` | `acf7edb69e44b863ac34bdf9e2a2d2f0` | cópia exata |
+| `e1c_consolidado.py` | `e91c853650787a81f2ad518ee79d199b` | `341560ae8c6bb4680ad5c6dc5109dd8d` | mudanças de encaixe (abaixo) |
+| `e2b_pbl_caminhos.py` | `89d6974a5e35634f46d23c845fa577f3` | `89d6974a5e35634f46d23c845fa577f3` | cópia exata |
+| `e3_planilha.py` | `52fc1c4c64552b8ac9f17c311ca10f8f` | `52fc1c4c64552b8ac9f17c311ca10f8f` | cópia exata |
+| `e4_casos.py` | `91378cb4f97df535eae4299ac49b81ef` | `ddb2149f564a532c514ad192150a8648` | mudanças de encaixe (abaixo) |
+
+- `listas_foto.py` traz `eventos.txt` (`f2687199720b17e5110fbec07a504ccb`) e `req_tipos.txt` (`3f43468829a1fb46847d7f0a47d563fd`), linha a linha.
+- `regras.py` e `areas.py` são os do motor; o que a foto usa deles é igual no painel de auditoria.
+- As conferências (e5) e a limpeza da pendência (e5b) estão em `motor/foto.py`. Os passos que publicam o painel de auditoria (o log
+  de mudanças, o HTML e o e6) não vieram.
+- **Prova:** com as bases de 15/12/2026, as 122.037 linhas e 49 colunas do histórico saem iguais às do original, sem nenhuma diferença.
+- **Encaixe:** de onde ler e gravar; ordem fixa (1 núcleo); cada tabela do ProJuris com a sua data (com a API, as garantias podem
+  ter data diferente); os dias que só têm relatório diário da PBL ficam fora (não trazem passagens entre áreas).
+- **Uma diferença de cálculo:** "parado com a área" conta até o dia da última passagem da PBL, não até o dia da foto. Sem isso, uma
+  PBL de 3 dias atrás faria todo caso parecer 3 dias mais parado. Com as bases do mesmo dia, nada muda.
+- **Limite:** liminar que só está no relatório diário da PBL continua em "1 Ainda não chegou à PBL" até a próxima extração completa.
+
+```diff
+--- e1c_consolidado.py (original)
++++ e1c_consolidado.py (FarolJud)
+@@ -8,2 +8,3 @@
+-sys.path.insert(0, os.path.expanduser('~/py')); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+-import pandas as pd, numpy as np, duckdb
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++import glob, pandas as pd, numpy as np, duckdb
++from listas_foto import EVENTOS, REQ_TIPOS   # JudHub: eram eventos.txt e req_tipos.txt
+@@ -13 +14 @@
+-for k in ['pbl', 'projuris', 'planilha']: ap.add_argument('--' + k)
++for k in ['pbl', 'projuris', 'planilha']: ap.add_argument('--' + k)   # JudHub: D = pasta prontas/ da rodada; --planilha = o arquivo .xlsx (sem ele, usa o planilha.pkl que já estiver em W)
+@@ -15,3 +16,7 @@
+-cat = pd.read_csv(os.path.join(D, 'catalogo', 'catalogo.csv'), sep=';', dtype=str, encoding='utf-8-sig')
+-colmap = pd.read_csv(os.path.join(D, 'catalogo', 'colunas.csv'), sep=';', dtype=str, encoding='utf-8-sig')
+-db = duckdb.connect(); db.execute("SET memory_limit='1200MB'"); db.execute('SET threads=2')
++# JudHub: o catálogo é a própria pasta (era catalogo.csv e colunas.csv). Os dias que só têm relatório diário da PBL ficam fora: não têm passagens entre áreas
++_dj = os.path.join(D, 'pbl', 'diarios.json'); DIARIOS = json.load(open(_dj, encoding='utf-8')) if os.path.exists(_dj) else {}
++cat = pd.DataFrame([{'fonte': f_, 'tabela': t_, 'data_base': os.path.basename(p_)[:10], 'arquivo_pronto': os.path.relpath(p_, D).replace(os.sep, '/')}
++                    for f_ in ('projuris', 'pbl') for t_ in os.listdir(os.path.join(D, f_)) if os.path.isdir(os.path.join(D, f_, t_))
++                    for p_ in glob.glob(os.path.join(D, f_, t_, '????-??-??.parquet')) if not (f_ == 'pbl' and os.path.basename(p_)[:10] in DIARIOS)])
++db = duckdb.connect(); db.execute("SET memory_limit='1200MB'"); db.execute('SET threads=1; SET preserve_insertion_order=true')   # JudHub: ordem fixa (era 2 núcleos)
++db.execute(f"SET temp_directory='{os.environ['JUDHUB_MOTOR_TMP']}'")   # JudHub: temporários na pasta do comando
+@@ -23 +28,4 @@
+-    assert ok, f'{fonte}: catálogo sem {tabelas}'
++    assert ok or fonte == 'projuris', f'{fonte}: catálogo sem {tabelas}'
++    if fonte == 'projuris' and not data:   # JudHub: com a API, cada tabela do ProJuris tem a sua data (garantias vão só até a última leitura inteira)
++        u = c.sort_values('data_base').drop_duplicates('tabela', keep='last'); assert len(u) == len(set(tabelas)), f'{fonte}: faltam tabelas {tabelas}'
++        return u.data_base.max(), {r.tabela: r for r in u.itertuples()}
+@@ -31,2 +39 @@
+-def origem(r): return {'arquivo': r.arquivo_origem, 'mb': float(r.mb_origem), 'modificado': r.origem_modificado_em,
+-                       'pasta_consolidada': r.arquivo_pronto, 'data_base': r.data_base}
++def origem(r): return {'pasta_consolidada': r.arquivo_pronto, 'data_base': r.data_base}   # JudHub: sem os dados do catálogo
+@@ -36,2 +43,2 @@
+-EVS = [e for e in open(os.path.join(AQUI, 'eventos.txt'), encoding='utf-8').read().split('\n')]
+-TPS = [e for e in open(os.path.join(AQUI, 'req_tipos.txt'), encoding='utf-8').read().split('\n')]
++EVS = list(EVENTOS)
++TPS = list(REQ_TIPOS)
+@@ -84,2 +91,2 @@
+-    cm = colmap[(colmap.fonte == 'pbl') & (colmap.tabela == k) & (colmap.data_base == dpbl)]
+-    de = dict(zip(cm.nome_original, cm.coluna)); falta = [c for c in cols if c not in de]
++    tem = {x[0] for x in db.execute(f"DESCRIBE SELECT * FROM '{arq(R[k])}'").fetchall()}   # JudHub: a coluna é o nome original em minúsculas (era colunas.csv)
++    de = {c: c.lower() for c in cols}; falta = [c for c in cols if de[c] not in tem]
+@@ -96 +103 @@
+-pd.to_pickle({'T': T, 'info': {**origem(R['transacoes']), 'arquivo': R['transacoes'].arquivo_origem}}, os.path.join(W, 'pbl_tabelas.pkl'))
++pd.to_pickle({'T': T, 'info': origem(R['transacoes'])}, os.path.join(W, 'pbl_tabelas.pkl'))
+@@ -103,8 +110,4 @@
+-# 15/12: planilha operacional V7 (tabela esteira_geral) vale quando é a mais recente; senão a antiga (aba_ongoing)
+-_pv = sorted(cat[(cat.fonte == 'planilha_judicializacao') & (cat.tabela.isin(['aba_ongoing', 'esteira_geral']))][['data_base', 'tabela']].itertuples(index=False))
+-_pv = [x for x in _pv if not A.planilha or x.data_base == A.planilha]; assert _pv, 'Planilha: nenhuma no catálogo'
+-dpl, _tpl = _pv[-1].data_base, ('esteira_geral' if any(x.data_base == _pv[-1].data_base and x.tabela == 'esteira_geral' for x in _pv) else 'aba_ongoing')
+-orig = cat[(cat.fonte == 'planilha_judicializacao') & (cat.data_base == dpl) & (cat.tabela == _tpl)].iloc[0].arquivo_origem.split(' > aba ')[0]
+-xl = os.path.join(D, 'brutas', dpl, 'planilha_judicializacao', orig); assert os.path.exists(xl), f'Planilha: não achei {xl}'
+-subprocess.run([sys.executable, os.path.join(AQUI, 'e3_planilha.py'), xl, W], check=True)
+-print('Planilha', dpl, round(time.time() - t0), 's')
++# JudHub: o arquivo vem do comando (a cópia que a fonte "Planilha da Judicialização" guardou); sem ele, vale o planilha.pkl já lido dessa mesma cópia
++if A.planilha: subprocess.run([sys.executable, os.path.join(AQUI, 'e3_planilha.py'), A.planilha, W], check=True)
++assert os.path.exists(os.path.join(W, 'planilha.pkl')) and os.path.exists(os.path.join(W, 'info_planilha.json')), 'Planilha: nenhuma leitura'
++print('Planilha', round(time.time() - t0), 's')
+--- e4_casos.py (original)
++++ e4_casos.py (FarolJud)
+@@ -10,0 +11 @@
++REF_PBL = pd.Timestamp(sys.argv[4]) if len(sys.argv) > 4 else REF   # JudHub: dia da última passagem da PBL; o "parado com a área" não corre depois do que a PBL conta
+@@ -166 +167 @@
+-M['parado'] = bd(M.last_dt, REFS); M['idade'] = bd(M.dt_def1, REFS)   # 12/12: idade pela 1ª decisão de 2026 (regra do Atila: só o tempo até o cumprimento usa o último deferimento)
++M['parado'] = bd(M.last_dt, pd.Series(min(REF, REF_PBL), index=M.index)); M['idade'] = bd(M.dt_def1, REFS)   # 12/12: idade pela 1ª decisão de 2026 (regra do Atila: só o tempo até o cumprimento usa o último deferimento)
+```
