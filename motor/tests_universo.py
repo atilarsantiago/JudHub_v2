@@ -1,6 +1,7 @@
 """Universo da judicialização -> pastas do ProJuris (motor/universo_montar.py, motor/universo.py) e a ligação no banco do
 dinheiro (banco_dinheiro_montar.py). Números de processo montados aqui na hora (não são processos reais)."""
 import gzip
+import os
 import json
 import shutil
 import tempfile
@@ -92,11 +93,14 @@ class UniversoMontarTest(SimpleTestCase):
         self.assertEqual(R.como_casou.tolist(), ["número de um desdobramento"])
 
     def test_preparar_so_refaz_quando_a_entrada_muda(self):
+        import time
         with override_settings(PASTA_DADOS=str(self.r)):
             self.assertIsNone(universo.preparar(self.r / "prontas", self.r))   # sem a extração: sem universo
             _escrever(self.r, [[_n(1), "true", "", "", "planilha"]], [["10", "50001", _n(1), ""]])
             tmp = self.r / "tmp_rodada"
             tmp.mkdir()
+            for f in (self.r / "projuris" / "liminares").iterdir():
+                os.utime(f, (time.time() - 7200, time.time() - 7200))
             arq = universo.preparar(self.r / "prontas", tmp)
             self.assertEqual(pd.read_parquet(arq).pastas.tolist(), ["50001"])
             with mock.patch.object(universo.subprocess, "run") as run:
@@ -104,8 +108,9 @@ class UniversoMontarTest(SimpleTestCase):
                 run.assert_not_called()
             _escrever(self.r, [[_n(1), "true", "", "", "planilha"], [_n(2), "", "true", "", "pbl"]],
                       [["10", "50001", _n(1), ""], ["20", "50002", _n(2), ""]])
-            import os, time
-            os.utime(self.r / "projuris" / "liminares" / "universo.csv", (time.time() + 5, time.time() + 5))
+            import time
+            for f in (self.r / "projuris" / "liminares").iterdir():  # já gravado (fora da janela da extração em curso)
+                os.utime(f, (time.time() - 3600, time.time() - 3600))
             self.assertEqual(len(pd.read_parquet(universo.preparar(self.r / "prontas", tmp))), 2)
 
     def test_falha_vai_para_o_registro_sem_publicar(self):
@@ -144,6 +149,7 @@ class MontarComUniversoTest(MontarTest):
         self.assertTrue(bool(T.loc["D6", "pasta_pelo_universo"]))
         self.assertIn("pasta pelo universo (número de um desdobramento)", T.loc["D6", "como_ligou"])
         self.assertFalse(bool(T.loc["D7", "pasta_pelo_universo"]))     # já tinha pasta: fica a do motor
+        self.assertFalse(T.query("camada != 5").pasta_pelo_universo.any())  # só a camada 5 (o que o motor não ligou)
         LP = pd.read_parquet(pasta / "lancamentos_pasta.parquet")
         d6 = LP[LP.id == T.loc["D6", "id"]]
         self.assertEqual(sorted(d6.pasta), ["77", "78"])
@@ -186,3 +192,34 @@ class CarregarUniversoTest(BancoDinheiroTest):
         bd.carregar(self.p, self.resumo, rodada="r2")
         self.assertFalse(self._tem("dados_universo"))   # sem o arquivo, não fica a tabela de antes
         self.assertFalse(self._tem("universo_nao_achados"))
+
+
+class AuditoriaUniversoTest(UniversoMontarTest):
+    test_casa_pelas_tres_regras_na_ordem = test_sem_jsonl_usa_o_desdobramento_csv = None
+    test_preparar_so_refaz_quando_a_entrada_muda = test_falha_vai_para_o_registro_sem_publicar = None
+
+    def test_extracao_gravando_fica_a_ligacao_anterior_e_falha_usa_a_ultima(self):
+        import os, time
+        with override_settings(PASTA_DADOS=str(self.r)):
+            li, _, _ = _escrever(self.r, [[_n(1), "true", "", "", "planilha"]], [["10", "50001", _n(1), ""]])
+            velho = time.time() - 3600
+            for f in li.iterdir():
+                os.utime(f, (velho, velho))
+            arq = universo.preparar(self.r / "prontas", self.r)
+            os.utime(li / "universo.csv", None)  # mexido agora
+            with mock.patch.object(universo.subprocess, "run") as run:
+                self.assertEqual(universo.preparar(self.r / "prontas", self.r), arq)
+                run.assert_not_called()
+            self.assertEqual(universo.ultimo(), arq)
+
+    def test_subprocesso_sem_segredos(self):
+        with override_settings(PASTA_DADOS=str(self.r)):
+            _escrever(self.r, [[_n(1), "true", "", "", "planilha"]], [["10", "50001", _n(1), ""]])
+            with mock.patch.dict(os.environ, {"PROJURIS_SENHA": "x", "JUDHUB_CHAVE": "y"}), \
+                    mock.patch.object(universo.subprocess, "run", side_effect=RuntimeError("parou")) as run:
+                with self.assertRaises(RuntimeError):
+                    universo.preparar(self.r / "prontas", self.r)
+            amb = run.call_args.kwargs["env"]
+            self.assertNotIn("PROJURIS_SENHA", amb)
+            self.assertNotIn("JUDHUB_CHAVE", amb)
+            self.assertIn("PATH", {k.upper() for k in amb})

@@ -18,6 +18,10 @@ from . import execucao as ex
 
 MONTAR = Path(__file__).resolve().parent / "universo_montar.py"
 LIMITE_SEGUNDOS = 15 * 60
+RECENTE_S = 10 * 60  # arquivo da extração mexido há menos que isso: a extração pode estar gravando; fica a ligação anterior
+# o subprocesso só recebe o necessário para rodar o Python (nada do .env: senhas e endereços ficam de fora)
+AMBIENTE = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA",
+            "PROGRAMDATA", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "VIRTUAL_ENV")
 
 
 def pasta_liminares():
@@ -55,6 +59,12 @@ def _identidade(ent):
     return [[str(a), a.stat().st_size, int(a.stat().st_mtime)] for a in arqs] + [MONTAR.stat().st_size]
 
 
+def ultimo():
+    """A última ligação boa (para quando a de agora falhou), ou None."""
+    arq = pasta_saida() / "universo.parquet"
+    return arq if arq.is_file() else None
+
+
 def preparar(prontas, tmp):
     """Caminho do universo.parquet atualizado (refaz só se a entrada mudou), ou None sem os arquivos."""
     ent = entradas(prontas)
@@ -68,10 +78,12 @@ def preparar(prontas, tmp):
             return arq
     except (OSError, ValueError):
         pass
+    import time
+    if arq.is_file() and any(time.time() - a.stat().st_mtime < RECENTE_S for a in [ent["universo"], ent["processo"], *ent["desdobramentos"]]):
+        return arq  # a extração está gravando: refaz na próxima rodada
     saida.mkdir(parents=True, exist_ok=True)
     novo = saida / "universo.parquet.novo"
-    amb = {k: v for k, v in os.environ.items()
-           if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE")) and k.upper() not in ex.VARIAVEIS_DO_MOTOR}
+    amb = {k: v for k, v in os.environ.items() if k.upper() in AMBIENTE}
     amb.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
                 "JUDHUB_MOTOR_TMP": str(Path(tmp) / "duckdb_universo")})
     Path(amb["JUDHUB_MOTOR_TMP"]).mkdir(parents=True, exist_ok=True)

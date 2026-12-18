@@ -233,7 +233,7 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida, universo=""):
         # pela pasta da PBL ou pelo número atual na extração mais nova) -> fica com a pasta, marcado; a camada não muda
         MV["pela_universo"] = False
         if UA is not None:
-            u = (MV.pasta_ligada == "") & (MV.cnj != "") & MV.cnj.isin(UA.index)
+            u = (MV.camada == 5) & (MV.pasta_ligada == "") & (MV.cnj != "") & MV.cnj.isin(UA.index)  # só o que o motor não ligou
             MV.loc[u, "pasta_ligada"] = MV.cnj[u].map(UA.pastas)
             MV.loc[u, "processo_ligado"] = MV.cnj[u]
             MV.loc[u, "como_ligou"] = MV.como_ligou[u] + "; pasta pelo universo (" + MV.cnj[u].map(UA.como_casou) + ")"

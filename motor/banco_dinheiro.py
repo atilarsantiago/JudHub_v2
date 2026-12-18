@@ -90,7 +90,7 @@ def montar(ia, dados_json, prontas, tmp):
         uni = universo.preparar(prontas, tmp)
         uni_erro = ""
     except Exception as e:  # noqa: BLE001
-        uni, uni_erro = None, ex.descrever_falha(e)
+        uni, uni_erro = universo.ultimo(), ex.descrever_falha(e)  # fica a última ligação boa (se houver)
     amb = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("JUDHUB_", "DJANGO_", "DATABASE")) and k.upper() not in ex.VARIAVEIS_DO_MOTOR}
     amb.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONHASHSEED": "0",
