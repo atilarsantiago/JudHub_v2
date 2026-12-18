@@ -78,6 +78,13 @@
   {% else %}<p class="suave">Andamentos no motor: pelo relatório de andamentos do ProJuris{% if not p.carregada %} (a base de eventos da API ainda não foi carregada){% endif %}.</p>{% endif %}
   {% if perms.contas.administrar_fontes and p.carregada %}<form method="post" action="{% url 'motor:projuris_api_no_motor' %}">{% csrf_token %}<input type="hidden" name="parte" value="andamentos"><input type="hidden" name="ligar" value="{% if p.ligado %}0{% else %}1{% endif %}"><button type="submit">{% if p.ligado %}Andamentos: voltar ao relatório{% else %}Andamentos: completar com a API{% endif %}</button> <span class="suave">os eventos cadastrados depois do relatório entram se a base de eventos estiver em dia e os dias lidos pelos dois baterem; senão o motor usa só o relatório e avisa aqui</span></form>{% endif %}
   {% endwith %}
+  {% with p=m.requisicoes %}
+  {% if p.ligado %}
+    <p>Requisições e movimentação financeira no motor: <b>relatórios + requisições da API</b> (ligado por {{ p.chave.por }} em {{ p.chave.quando|slice:":10" }}).
+    {% if p.ultima %}Última rodada ({{ p.ultima.quando|date:"d/m/Y H:i" }}): {% if p.ultima.resultado == "atualizada" %}<b style="color:#2e7d4f">completou com as requisições da API</b>{% else %}<span class="aviso">usou só os relatórios: {{ p.ultima.detalhe.motivo }}</span>{% endif %}{% endif %}</p>
+  {% else %}<p class="suave">Requisições e movimentação financeira no motor: pelos relatórios do ProJuris{% if not p.carregada %} (a base de requisições da API ainda não foi carregada){% endif %}.</p>{% endif %}
+  {% if perms.contas.administrar_fontes and p.carregada %}<form method="post" action="{% url 'motor:projuris_api_no_motor' %}">{% csrf_token %}<input type="hidden" name="parte" value="requisicoes"><input type="hidden" name="ligar" value="{% if p.ligado %}0{% else %}1{% endif %}"><button type="submit">{% if p.ligado %}Requisições: voltar aos relatórios{% else %}Requisições: completar com a API{% endif %}</button> <span class="suave">as requisições novas e mudadas depois dos relatórios entram se a base estiver em dia e a conferência com eles passar; senão o motor usa só os relatórios e avisa aqui</span></form>{% endif %}
+  {% endwith %}
   {% endwith %}
   {% endif %}
   {% if pulso %}

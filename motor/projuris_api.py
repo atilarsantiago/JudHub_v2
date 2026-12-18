@@ -55,12 +55,16 @@ SERVICOS = {
     "requisicao-lancamento": ("RequisicaoLancamentoWS", "RQ", "ID_REQUISICAO_LANCAMENTO", "requisicao-lancamento"),
     "processo": ("ProcessoWS", "PR", "ID_PROCESSO", "processo"),
     "evento": ("EventoProcessoWS", "PR", "ID_PROCESSO_EVENTO", "evento-processo"),
+    "requisicao": ("RequisicaoWS", "RQ", "ID_REQUISICAO", "requisicao"),
 }
 # serviços que entram só depois da carga inicial própria (sem ela, ficam de fora da busca e da releitura, sem travar
 # os outros) e que, na releitura, usam só o tempo que sobra dos financeiros (a leitura continua na madrugada seguinte)
-OPCIONAIS = {"processo", "evento"}
+OPCIONAIS = {"processo", "evento", "requisicao"}
 # lidos do mais novo para trás, só a janela recente (projuris_api_eventos): fora dos laços em ordem crescente
 DECRESCENTES = {"evento"}
+# a base só tem as modificadas desde um dia (projuris_api_requisicoes): novas e mudadas vêm pelo filtro de modificação na
+# busca de hora em hora e na madrugada; nunca são lidas inteiras nem comparadas com o total da tabela
+PARCIAIS = {"requisicao"}
 # as tabelas que o motor usa: na releitura de madrugada vêm antes e repartem o tempo todo entre elas (medido em
 # 18/12/2026: ~2,6 s por página de 50; garantia e liberação, 180 mil registros, cabem numa madrugada; as cinco
 # financeiras juntas, não)
@@ -85,7 +89,13 @@ CAMPOS = {"processo": (
     "id-usuario-cumprimento-nome", "data-cumprimento", "nomes-advogados-responsaveis", "id-responsavel-custom-nome",
     "id-resultado-custom-nome", "id-evento-disparado-evento", "data-id-evento", "valid-fund-cust",
     "id-status-fundamento-cus-nom", "id-objeto-fundamento-cus-nom", "dat-analis-fundam", "evento-peticionamento",
-    "id-publicacao-id-publicacao", "evento-classificacao")}
+    "id-publicacao-id-publicacao", "evento-classificacao"),
+    "requisicao": (  # as usadas em projuris_api_requisicoes.TABELAS
+    "id-requisicao", "ultima-modificacao", "numero-requisicao", "id-tipo-requisicao-titulo", "data-cadastro",
+    "pasta-detail", "id-processo-req-num-des-atu", "status", "data-historico-atual-rule",
+    "id-unidade-organizacional-nome", "titulo", "instrucao", "contarazao", "data-efetiva", "data-lan", "data-doc",
+    "nr-documento", "referencia", "moeda", "valor", "valor-ordem-mf", "id-obrigacao-custom-nome", "data-lanca-financ",
+    "registro-sap-financ")}
 # a base pronta que cada serviço corresponde (para a conferência de contagens)
 PRONTAS = {"garantia": "garantias", "liberacao-garantia": "liberacoes", "quitacao": "quitacoes", "processo": "processos"}
 
@@ -453,11 +463,11 @@ SUFIXO_MODIFICADOS = " (modificados)"
 
 def _modificados(cli, servicos, resumo, prazo_fim, livre, para_busca=False, com_processo=True):
     """As mudanças por ordem de última modificação de cada tabela com base (as do motor primeiro, processo por último).
-    Erros ficam por tabela; rede/extração param as seguintes. com_processo: também os processos (que não estão em
+    Erros ficam por tabela; rede/extração param as seguintes. com_processo: também os processos e os PARCIAIS (que não estão em
     'servicos', lidos à parte) — só no pedido sem nomes e fora da busca de hora em hora."""
     from . import projuris_api_modificados as md
     alvo = [s for s in md.SERVICOS if arq_base(s).is_file()
-            and ((s in servicos and s != "processo") or (s == "processo" and com_processo))]
+            and ((s in servicos and s != "processo") or ((s == "processo" or s in PARCIAIS) and com_processo))]
     alvo.sort(key=lambda x: (x not in PRIORIDADE, x == "processo"))
     for s in alvo:
         nome = s + SUFIXO_MODIFICADOS
@@ -864,10 +874,15 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
             vazio = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0, "maior_id": None,
                      "completo": False, "diferenca_total": None}
             try:
-                if not com_modificados or (fim is not None and time.monotonic() > fim):
+                if not com_modificados or (fim is not None and time.monotonic() > fim
+                                           and (s not in PARCIAIS or prazo_s < PRAZO_S)):
                     resumo[s] = vazio
                     continue
-                r = md.buscar(cli, s, prazo_fim=fim, livre=livre, com_amostra=False)
+                # os PARCIAIS têm um tempo só deles na busca de hora em hora: com o que sobra dos processos (segundos), as
+                # ~500 requisições que mudam por hora não caberiam e a base iria ficando para trás
+                fim_s = fim if s not in PARCIAIS or prazo_s is None or prazo_s < PRAZO_S else \
+                    max(fim, time.monotonic() + PRAZO_PARCIAIS_S)
+                r = md.buscar(cli, s, prazo_fim=fim_s, livre=livre, com_amostra=False)
                 resumo[s] = {**vazio, **r, "recebidos": r["mudados"], "depois": _linhas(s)}
             except Exception as e:  # noqa: BLE001 — opcional: a falha fica com ele
                 resumo[s] = {**vazio, "erro": f"{type(e).__name__}: {e}"[:300]}
@@ -889,11 +904,13 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
     falha), o que veio é juntado por chave (as mudanças valem) e nada é apagado.
     Recusa se a extração da outra frente estiver rodando; segura a trava (sessao.json) o tempo todo.
     Os de SEGUNDO_PLANO (processo) vêm por último e usam só o tempo que sobrar."""
+    if servicos and set(servicos) <= PARCIAIS:
+        raise ApiIndisponivel("não há releitura inteira de " + ", ".join(servicos) + ": as mudanças vêm pela busca")
     com_eventos = _eventos_no_pedido(servicos)
     pedido_padrao = not servicos
     if inteira is None:  # pedida pelo nome ou no fim de semana; nos outros dias, só as mudanças por modificação
         inteira = bool(servicos) or dt.date.today().weekday() in DIAS_RELEITURA_INTEIRA
-    servicos = [s for s in (servicos or _com_base()) if s not in DECRESCENTES]
+    servicos = [s for s in (servicos or _com_base()) if s not in DECRESCENTES and s not in PARCIAIS]
     fim = time.monotonic() + prazo_s if prazo_s else None
     from django.utils import timezone as _tz
     _ini = _tz.localtime()
@@ -1168,6 +1185,7 @@ NOME_FONTE = "ProJuris (API)"
 INTERVALO_MIN = 60  # fora dos pedidos, o agendador busca o incremental de hora em hora
 PAGINAS_POR_VEZ = 40  # por serviço, a cada vez (o resto vem na vez seguinte): a passada do agendador não fica presa
 PRAZO_S = 120  # busca de hora em hora: no máximo ~2 min (mais uma chamada em curso)
+PRAZO_PARCIAIS_S = 120  # e até mais isto para cada um dos PARCIAIS (medido em 18/12/2026: ~3 s por página de 50)
 PRAZO_ANTES_DA_RODADA_S = 45  # antes de uma rodada: curto; o que faltar vem na busca de hora em hora
 
 

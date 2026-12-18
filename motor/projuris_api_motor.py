@@ -286,7 +286,7 @@ def _chaves():
 
 def ligado(parte="financeiro"):
     """parte "financeiro": garantias e liberações; "processos": a base de processos; "andamentos": os eventos
-    recentes (cada uma com chave própria, desligada até alguém ligar)."""
+    recentes; "requisicoes": requisições e movimentação financeira (cada uma com chave própria, desligada até alguém ligar)."""
     d = _chaves()
     d = d if parte == "financeiro" else d.get(parte)
     return bool(isinstance(d, dict) and d.get("ligado"))
@@ -478,6 +478,9 @@ def preparar_para_rodada(prontas, tmp, hoje=None):
         pasta, info["processos"] = preparar_processos(prontas, pasta, tmp, hoje)
     if ligado("andamentos"):  # depois dos processos: número, status e tipo de ação vêm dos processos em uso
         pasta, info["andamentos"] = preparar_andamentos(prontas, pasta, tmp, hoje)
+    if ligado("requisicoes"):
+        from . import projuris_api_requisicoes as rq
+        pasta, info["requisicoes"] = rq.preparar(prontas, pasta, tmp, hoje)
     return pasta, info
 
 
@@ -605,6 +608,7 @@ def preparar_financeiro(prontas, tmp, hoje=None):
 
 
 def situacao_no_motor():
+    from . import projuris_api_requisicoes as rq
     from .models import Conferencia
     try:
         chave = json.loads(arq_chave().read_text(encoding="utf-8"))
@@ -619,7 +623,11 @@ def situacao_no_motor():
             "andamentos": {"ligado": ligado("andamentos"), "chave": chave.get("andamentos") or {},
                            "carregada": _eventos_carregados(),
                            "ultima": Conferencia.objects.filter(fonte_nome=NOME_ANDAMENTOS_NO_MOTOR)
-                           .order_by("-quando").first()}}
+                           .order_by("-quando").first()},
+            "requisicoes": {"ligado": ligado("requisicoes"), "chave": chave.get("requisicoes") or {},
+                            "carregada": rq.tem_base(),
+                            "ultima": Conferencia.objects.filter(fonte_nome=rq.NOME_NO_MOTOR)
+                            .order_by("-quando").first()}}
 
 
 def _eventos_carregados():
