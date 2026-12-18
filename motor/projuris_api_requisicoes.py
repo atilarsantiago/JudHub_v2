@@ -156,8 +156,9 @@ def conferir(c, tabela, ref_arq, cobre_desde):
                        "vespera": {"dia": vespera.isoformat(), "api": na, "relatorio": nr}}, dia
 
 
-def montar(tabela, ref_arq, saida, base=None, cobre_desde=None):
-    """O relatório com as requisições da API por cima, gravado em 'saida' se a conferência passar.
+def montar(tabela, ref_arq, saida, base=None, cobre_desde=None, ate=None):
+    """O relatório com as requisições da API por cima, gravado em 'saida' se a conferência passar. ate: dia até o qual a
+    base está em dia (o nome do arquivo na rodada): as cadastradas depois dele ficam para a próxima.
     Devolve (problemas, números)."""
     import pyarrow.parquet as pq
     a = converter(tabela, ref_arq, base)
@@ -175,10 +176,18 @@ def montar(tabela, ref_arq, saida, base=None, cobre_desde=None):
         velhas = ", ".join(f'CASE WHEN a.numero_requisicao IS NULL THEN r."{x}" ELSE a."{x}" END AS "{x}"'
                            if x in TABELAS[tabela] else f'r."{x}"' for x in cols)
         novas = ", ".join(f'a."{x}"' if x in TABELAS[tabela] else f'NULL AS "{x}"' for x in cols)
-        so_novas = (f"FROM api_rq a WHERE CAST(a.data_de_cadastro AS DATE) >= DATE {_quote(dia)} "
+        # requisições é por processo: a antiga que só depois do relatório ganhou pasta também entra
+        faixa = "a.data_de_cadastro IS NOT NULL" if tabela == "requisicoes" else \
+            f"CAST(a.data_de_cadastro AS DATE) >= DATE {_quote(dia)}"
+        if ate:
+            faixa += f" AND CAST(a.data_de_cadastro AS DATE) <= DATE {_quote(ate)}"
+        so_novas = (f"FROM api_rq a WHERE {faixa} "
                     f"AND a.tipo_requisicao IN (SELECT tipo_requisicao FROM tipos) "
                     f"AND NOT EXISTS (SELECT 1 FROM {R} r WHERE r.numero_requisicao = a.numero_requisicao)")
         n["novas"] = c.execute(f"SELECT count(*) {so_novas}").fetchone()[0]
+        n["de_tipos_fora_do_relatorio"] = c.execute(
+            f"SELECT count(*) FROM api_rq WHERE CAST(data_de_cadastro AS DATE) >= DATE {_quote(dia)} "
+            "AND tipo_requisicao NOT IN (SELECT tipo_requisicao FROM tipos WHERE tipo_requisicao IS NOT NULL)").fetchone()[0]
         c.execute(f"COPY (SELECT {velhas} FROM {R} r LEFT JOIN api_rq a USING (numero_requisicao) "
                   f"UNION ALL SELECT {novas} {so_novas}) TO {_quote(tmp.as_posix())} (FORMAT PARQUET)")
         antes = pq.ParquetFile(ref_arq).metadata.num_rows
@@ -216,7 +225,7 @@ def preparar(prontas, pasta, tmp, hoje=None):
             if ref is None or ref.name[:10] >= data_api:
                 raise pm.SemDados(f"o relatório {t} ({ref.name[:10] if ref else '-'}) não é mais velho que a API "
                                   f"({data_api})")
-            problemas, info["conferencia"][t] = montar(t, ref, area / f"{t}.parquet", base)
+            problemas, info["conferencia"][t] = montar(t, ref, area / f"{t}.parquet", base, ate=data_api)
             if problemas:
                 raise pm.SemDados("; ".join(problemas)[:600])
         if Path(pasta) != destino:
