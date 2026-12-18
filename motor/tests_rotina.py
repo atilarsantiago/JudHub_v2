@@ -218,6 +218,7 @@ class ReleituraPrazoNasEsperasTest(TestCase):
                     agora[0] = 10 ** 6
                     cli.antes_de_repetir()
                 with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}), \
+                        mock.patch.object(api, "DIAS_RELEITURA_INTEIRA", tuple(range(7))), \
                         mock.patch.object(api.time, "monotonic", side_effect=lambda: agora[0]):
                     cli.pagina = pagina
                     with self.assertRaisesRegex(api.ApiIndisponivel, "prazo da releitura"):
