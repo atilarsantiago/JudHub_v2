@@ -14,6 +14,7 @@ from motor import projuris_api_modificados as md
 from motor import projuris_api_motor as pm
 from motor import projuris_api_requisicoes as rq
 from motor import tests_projuris_api as tpa
+from motor.tests_projuris_api_modificados import _com_modificados
 
 HOJE = dt.date.today()
 REL = HOJE - dt.timedelta(days=3)  # o relatório foi tirado neste dia
@@ -53,7 +54,7 @@ def _relatorio(pasta, tabela, regs, dia=REL):
 
 class _Base(TestCase):
     def setUp(self):
-        tpa.ProjurisApiTest.setUp(self)
+        _com_modificados(self)
         self.prontas, self.tmp = self.ext / "prontas", self.ext / "rodada"
         self.tmp.mkdir(parents=True)
         self.velhos = {"requisicoes": [_reg(n, tipo=TIPO) for n in range(1, 41)],
@@ -140,6 +141,17 @@ class NoMotorTest(_Base):
         _, info = self._preparar()
         self.assertIn("em dia só até", info["motivo"])
 
+    def test_nada_depois_do_dia_da_base_e_a_antiga_que_ganhou_pasta(self):
+        ontem = HOJE - dt.timedelta(days=1)
+        self._carregar(inicio_leitura=f"{ontem} 12:00:00",
+                       extra=[_reg(500, cad=HOJE), _reg(501, cad=ontem), _reg(502, cad=HOJE, tipo=TIPO),
+                              _reg(503, cad=VESPERA - dt.timedelta(days=20), tipo=TIPO)])
+        pasta, info = self._preparar()
+        self.assertEqual(info.get("data"), ontem.isoformat(), info)
+        f, r = self._ler(pasta, "requisicoes_financeiras"), self._ler(pasta, "requisicoes")
+        self.assertEqual(("500" in f.index, "501" in f.index, "502" in r.index, "503" in r.index),
+                         (False, True, False, True))
+
     def test_sem_base_e_junto_da_pasta_da_api(self):
         self.assertFalse(self._preparar()[1]["usada"])
         self._carregar()
@@ -180,6 +192,26 @@ class BuscaTest(_Base):
         self.assertEqual(api._linhas(rq.S), 121)
         self.assertTrue(all(c.kwargs.get("mod_desde") for c in pagina.call_args_list))  # nunca a tabela inteira
         self.assertEqual(md.em_dia(rq.S), HOJE.isoformat())
+
+
+    def test_tempo_proprio_na_busca_e_na_madrugada(self):
+        self._carregar()
+        prazos = []
+
+        def buscar(cli, s, prazo_fim=None, **k):
+            prazos.append(None if prazo_fim is None else prazo_fim - api.time.monotonic())
+            return {"mudados": 0, "completo": True, "lidos": 0}
+        cli = mock.Mock(ultimo_total=0)
+        with mock.patch.object(md, "buscar", buscar), mock.patch.object(api, "_com_base", return_value=[rq.S]), \
+                mock.patch.object(api, "_eventos_no_pedido", return_value=False):
+            api.incremental(cliente=cli, prazo_s=api.PRAZO_S)
+            api.incremental(cliente=cli, prazo_s=45)  # antes de uma rodada: sem tempo a mais
+            self.assertGreater(prazos[0], api.PRAZO_PARCIAIS_S - 5)
+            self.assertLess(prazos[1], 46)
+            r = api.releitura(cliente=cli, inteira=False)
+            self.assertTrue(r[rq.S + api.SUFIXO_MODIFICADOS]["completo"])
+        with self.assertRaises(api.ApiIndisponivel):
+            api.releitura([rq.S], cliente=cli)
 
 
 class CamposTest(SimpleTestCase):
