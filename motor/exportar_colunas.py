@@ -107,7 +107,7 @@ valorriscobloqueio
 # situações, marcas e setores: os valores passam por exportar.valores_liberados
 CATEGORIAS = frozenset("""
 id-evento-disparado-evento
-aba_planilha acao_contabil acaobloqueio acaoliminar achado ainda_sem_pasta area area_escolhida_na_triagem
+acao_contabil acaobloqueio acaoliminar achado ainda_sem_pasta area area_escolhida_na_triagem
 area_final arquivado ativo-indenizatorio ativo_indenizatorio atual atualmentecom bases bloq_ou_liminar
 bloqueado bloquear cadastro_herdado_do_principal casosensivel categorias_de_requisicoes
 classificacao_do_processo classificacao_grupo classificacaobloqueio classificacaodespesamentoresgate
@@ -135,7 +135,7 @@ outro_desfecho pago parametro_data_fato_gerador parcelamento pasta_pelo_universo
 pbl_classificacao pbl_com_quem pbl_como pbl_natureza pbl_ocorrencia_do_bloqueio pbl_risco_de_bloqueio
 pbl_setor pbl_sinal pbl_situacao_validada pbl_status pbl_ultima_etapa pedido_de_liminar
 pedido_de_obrigacao_de_fazer perfildestino perfilorigem periodicidade_da_multa periodicidade_multa
-planilha_aba planilha_acervo planilha_kanban planilha_setor planilha_situacao planilha_situacao_ultima_liminar
+planilha_acervo planilha_kanban planilha_setor planilha_situacao planilha_situacao_ultima_liminar
 polo-acao-custom polo_da_acao possui-seguro-garantia prioridade projuris projuris_ou_nao_projuris provisionar
 proximo pulso pulso_caso_aberto pulso_etapa realizado recolhimento-legal recolhimento_legal reincidente
 reivindicacao relevante renovacao resp-compartilhada resultado risco_processual_grave riscobloqueio riscomulta

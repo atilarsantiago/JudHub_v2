@@ -193,7 +193,7 @@ def _expressao(coluna, modo, livres=None):
         return f"nullif(regexp_extract({t}, {_t(DATA)}, 1), '')"
     if modo == "numero":
         n = f"trim(regexp_replace({t}, '^\\s*R\\$', ''))"
-        return f"CASE WHEN regexp_full_match({n}, '-?[0-9][0-9.,]{{0,24}}(e[-+]?[0-9]+)?') AND NOT regexp_matches({n}, {_t(CPF)}) AND NOT regexp_full_match({n}, '[0-9]{{11}}') THEN {n} END"
+        return f"CASE WHEN regexp_full_match({n}, '-?[0-9][0-9.,]{{0,24}}(e[-+]?[0-9]+)?') AND NOT regexp_matches({n}, {_t(CPF)}) AND NOT regexp_full_match({n}, '[0-9]{{11}}([.]0*)?') THEN {n} END"
     if modo == "id":
         return f"CASE WHEN regexp_full_match({t}, '[0-9]{{1,18}}(\\.0|-[0-9]{{1,6}})?') AND NOT regexp_matches({t}, {_t(COM_HIFEN)}) AND NOT {_tem_cpf(t)} THEN {t} END"
     if modo == "codigo":
@@ -212,6 +212,12 @@ def _sem_formula(expr, tipo):
     """Texto que o Excel leria como fórmula leva um apóstrofo na frente (dito no LEIA-ME)."""
     return f"CASE WHEN starts_with({expr}, '=') OR starts_with({expr}, '@') THEN chr(39) || {expr} ELSE {expr} END" \
         if tipo.upper() == "VARCHAR" else expr
+
+
+def _com_virgula(expr, tipo):
+    """Número guardado como número sai com vírgula, como nas colunas de texto do ProJuris: com ponto, o Excel em português
+    o leria como texto e ele ficaria fora da soma."""
+    return f"replace(CAST({expr} AS VARCHAR), '.', ',')" if re.match("DOUBLE|FLOAT|REAL|DECIMAL", tipo.upper()) else expr
 
 
 def _tabela_para_parquet(tabela, destino, por_vez=20000):
@@ -313,7 +319,8 @@ def _uma(base, com_pessoais, tmp, pacote):
                 if n:
                     r["retirados"][x] = n
         tipos = dict(colunas)
-        sel = ", ".join(f"{_sem_formula(exprs[x], tipos[x]) if m == 'tudo' else exprs[x]} AS {_i(x)}" for x, m in entram)
+        saem = {x: _sem_formula(exprs[x], tipos[x]) if m == "tudo" else exprs[x] for x, m in entram}
+        sel = ", ".join(f"{_com_virgula(saem[x], tipos[x]) if m in ('tudo', 'numero') else saem[x]} AS {_i(x)}" for x, m in entram)
         r["linhas"] = int(c.execute(f"COPY (SELECT {sel} FROM {fonte}) TO {_t(csv.as_posix())} "
                                     "(FORMAT CSV, HEADER, DELIMITER ';')").fetchone()[0])
     finally:
@@ -335,10 +342,14 @@ def leia_me(exp, feitas, retidas, quando):
     t = ["Bases do FarolJud: " + ("só ProJuris" if exp.tipo == "projuris" else "tudo"),
          f"Gerado em {quando:%d/%m/%Y %H:%M} por {exp.usuario_nome}. Uso interno. "
          + ("CONTÉM DADOS PESSOAIS E DE SAÚDE: repasse só a quem precisa deles para o trabalho e apague quando terminar."
-            if com else "Sem nomes, documentos, informação de saúde nem textos livres."), "",
+            if com else "Sem as colunas de nomes, documentos, saúde e textos livres. O que falava de saúde nas outras colunas sai por "
+                 "uma lista de palavras: antes de mandar para fora da empresa, confira à mão."), "",
          "Arquivos CSV em UTF-8, separados por ponto e vírgula. Acima de 1 milhão de linhas o Excel corta: use o Power Query "
          "ou o Power BI.",
-         "As bases se ligam pela pasta do ProJuris e pelo número do processo (só os algarismos)."]
+         "As bases se ligam pela pasta do ProJuris e pelo número do processo (só os algarismos). Ao importar, marque o número "
+         "do processo como texto: como número, o Excel perde os últimos algarismos.",
+         "Valores com vírgula nos centavos" + ("; nos arquivos projuris_api, com ponto, como o ProJuris envia." if any(
+             f["nome"].startswith("projuris_api/") for f in feitas) else ".")]
     if com:
         t.append("Texto que começa com = ou @ leva um apóstrofo na frente, para o Excel não tratar como fórmula.")
     else:

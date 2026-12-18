@@ -98,7 +98,7 @@ class _Base(TestCase):
         pd.DataFrame({"pasta": ["1"], "evento": ["velho"]}).to_parquet(self.prontas / "projuris/andamentos/2026-12-01.parquet")
         pd.DataFrame({"pasta": ["1", "2", "Fulana"], "evento": ["LIMINAR; com ponto", "Terapia TEA", f"doc {CPF}"],
                       "data_evento": ["15/12/2026 - Fulana"] * 3, "observacao": ["texto da Fulana"] * 3}).to_parquet(self.prontas / "projuris/andamentos/2026-12-15.parquet")
-        pd.DataFrame({"pasta": ["1"], "adverso_principal": ["Fulana de Tal"], "status": ["Ativo"]}) \
+        pd.DataFrame({"pasta": ["1"], "adverso_principal": ["Fulana de Tal"], "status": ["Ativo"], "valor_da_causa": [1234.5]}) \
             .to_parquet(self.prontas / "projuris/processos/2026-12-10.parquet")
         pd.DataFrame({"pasta": ["1"]}).to_parquet(self.prontas / "planilha_judicializacao/aba_tea/2026-12-15.parquet")
         pd.DataFrame({"idliminar": ["9"], "nomeadvogado": ["Beltrano"]}).to_parquet(self.prontas / "pbl/liminares/2026-12-15.parquet")
@@ -150,6 +150,7 @@ class PacoteTest(_Base):
         self.assertIn("pbl/liminares.csv", z.namelist())
         self.assertIn("planilha_judicializacao/aba_tea.csv", z.namelist())
         self.assertIn("Fulana de Tal", z.read("projuris_relatorios/processos.csv").decode("utf-8-sig"))
+        self.assertIn(";1234,5", z.read("projuris_relatorios/processos.csv").decode("utf-8-sig"))  # o Excel soma
         self.assertIn("CONTÉM DADOS PESSOAIS", z.read("LEIA-ME.txt").decode("utf-8-sig"))
 
     def test_tabela_do_banco(self):
