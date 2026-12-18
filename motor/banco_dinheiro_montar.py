@@ -1,15 +1,19 @@
 """Monta as tabelas do banco do dinheiro a partir do que o motor desta rodada calculou (sem regra nova de valor).
 
-Uso: python -B banco_dinheiro_montar.py DINHEIRO.pkl H.pkl IA_PROC_A.csv.gz DADOS.json PRONTAS SAIDA/
+Uso: python -B banco_dinheiro_montar.py DINHEIRO.pkl H.pkl IA_PROC_A.csv.gz DADOS.json PRONTAS SAIDA/ [UNIVERSO.parquet]
 
 Entrada (tudo da rodada):
 - DINHEIRO.pkl: variáveis do motor gravadas pelo determinista.py: _MV (movimentação judicial do banco, já classificada:
   kk B bloqueio, t DJO de bloqueio, x DJO do mesmo dinheiro, j DJO sem bloqueio antes, d desbloqueado, e excesso, rp/rv
   resgatado; kp/kdoc ligação pelo documento), _LQ0 (liberações do ProJuris), gb_df (garantias do ProJuris), _pg e _bxm
   (despesamento ligado a processo e baixa contábil), F (bases da rodada) e _MF;
-- H.pkl: tabela de liminares da rodada (_H); IA_PROC_A.csv.gz: tabela por processo para IA; DADOS.json: totais do painel.
+- H.pkl: tabela de liminares da rodada (_H); IA_PROC_A.csv.gz: tabela por processo para IA; DADOS.json: totais do painel;
+- UNIVERSO.parquet (opcional, motor/universo_montar.py): cada processo do universo com a pasta do ProJuris e como casou.
+  Completa a pasta de quem o motor deixou sem (liminar, processo, lançamento com número lido sem processo no ProJuris
+  de 12/2026: camada 5), marcando "pelo universo". Não muda tipo, valor, camada nem a conferência com o painel.
 
-Saída em SAIDA/: lancamentos.parquet, lancamentos_pasta.parquet, liminares.parquet, processos.parquet e resumo.json (com a conferência).
+Saída em SAIDA/: lancamentos.parquet, lancamentos_pasta.parquet, liminares.parquet, processos.parquet, universo.parquet
+(se veio) e resumo.json (com a conferência e o que o universo ligou).
 
 Ligação de cada lançamento do banco a um processo do ProJuris, em camadas (cada um na 1ª que servir):
  0 documento e valor batem com a garantia da pasta (kdoc do motor; bloqueio e DJO). Lançamentos do próprio ProJuris
@@ -48,7 +52,7 @@ DETALHE_KK = {"B": "bloqueio judicial lançado pelo banco",
               "t": "desbloqueio com depósito judicial de mesmo valor em até 15 dias: o dinheiro segue preso",
               "x": "depósito judicial que é o mesmo dinheiro do desbloqueio (não soma de novo)",
               "j": "depósito judicial sem bloqueio antes", "d": "desbloqueio sem depósito: voltou para a empresa",
-              "e": "desbloqueio em até 10 dias de um bloqueio: bloqueio em excesso desfeito (desconta do bloqueio no ainda preso)",
+              "e": "desbloqueio em até 5 dias úteis de um bloqueio: bloqueio em excesso desfeito (desconta do bloqueio no ainda preso)",
               "rv": "resgate judicial já ligado a uma liberação do ProJuris", "rp": "resgate judicial ainda sem liberação ligada"}
 GRUPO_LIB = {"r": "resgatado", "d": "desbloqueado", "p": "despesamento (foi para o adverso)", "t": "transferência para depósito judicial",
              "o": "outro motivo"}
@@ -83,8 +87,19 @@ PROC_NUMEROS = {"valor_multa", "liminares_desde_corte", "liminares_sem_desfecho"
 PROC_DATAS = {"primeiro_bloqueio", "ultimo_bloqueio"}
 
 
-def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
+def _universo(arq):
+    """chave (dígitos) -> (pastas, como casou), só dos achados; None sem o arquivo."""
+    if not arq or not Path(arq).is_file():
+        return None, None
+    U = pd.read_parquet(arq)
+    A = U[U.achado].set_index("chave_processo")
+    return U, A
+
+
+def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida, universo=""):
     saida = Path(saida)
+    U, UA = _universo(universo)
+    ganho = {}
     saida.mkdir(parents=True, exist_ok=True)
     D = pickle.load(open(dinheiro, "rb"))
     F = D["F"]
@@ -214,6 +229,17 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
         MV.loc[her, "processo_ligado"] = MV.kp[her]
         MV.loc[her, "como_ligou"] = "número lido leva ao processo principal pelo documento de outro lançamento do mesmo número"
         MV["pasta_ligada"] = MV.processo_ligado.map(PJ).fillna(MV.processo_ligado.map(PJ_todos)).fillna("")
+        # universo: o número lido sem processo no ProJuris da rodada é de um processo do universo (por desdobramento,
+        # pela pasta da PBL ou pelo número atual na extração mais nova) -> fica com a pasta, marcado; a camada não muda
+        MV["pela_universo"] = False
+        if UA is not None:
+            u = (MV.camada == 5) & (MV.pasta_ligada == "") & (MV.cnj != "") & MV.cnj.isin(UA.index)  # só o que o motor não ligou
+            MV.loc[u, "pasta_ligada"] = MV.cnj[u].map(UA.pastas)
+            # o processo é o principal da pasta (o número atual no ProJuris), quando é um só; senão, o número lido
+            pr = MV.cnj[u].map(UA.processos) if "processos" in UA else pd.Series("", index=MV.index[u])
+            MV.loc[u, "processo_ligado"] = pr.where(pr.fillna("").ne("") & ~pr.fillna("").str.contains(";"), MV.cnj[u])
+            MV.loc[u, "como_ligou"] = MV.como_ligou[u] + "; pasta pelo universo (" + MV.cnj[u].map(UA.como_casou) + ")"
+            MV.loc[u, "pela_universo"] = True
         # camada 0: a pasta é a da garantia que casou (mesmo documento, valor até 1% e o processo do motor), como no motor;
         # se o documento casar com garantias de mais de uma pasta, ficam as pastas do processo
         fg = (D.get("F") or {}).get("projuris/garantias")
@@ -233,7 +259,8 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
             "fonte": "banco (movimentação judicial, requisições do ProJuris)", "id_fonte": MV.doc.astype(str),
             "numero_lido": MV.cnj, "processo_ligado": MV.processo_ligado.fillna(""), "pasta_ligada": MV.pasta_ligada,
             "camada": MV.camada.astype(int), "camada_sem_documento": MV.camada_sem_documento.astype(int),
-            "como_ligou": MV.como_ligou, "soma": MV.kk != "x", "ainda_sem_pasta": MV.vsp > 0, "condenacao": False, "visao": "banco"})
+            "como_ligou": MV.como_ligou, "soma": MV.kk != "x", "ainda_sem_pasta": MV.vsp > 0, "condenacao": False, "visao": "banco",
+            "pasta_pelo_universo": MV.pela_universo.astype(bool)})
         lin.append(mv)
     # ---------- liberações do ProJuris (despesamento = pago ao adverso, sem condenação) ----------
     LQ = D.get("_LQ0")
@@ -276,10 +303,17 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
     T = pd.concat(lin, ignore_index=True)
     if "valor_liberado" not in T:
         T["valor_liberado"] = np.nan
+    T["pasta_pelo_universo"] = T.get("pasta_pelo_universo", pd.Series(False, index=T.index)).fillna(False).astype(bool)
     T["mes"] = T.mes.fillna("")
     T["ano"] = pd.to_numeric(T.mes.str[:4], errors="coerce").fillna(0).astype(int)
     T["descricao_camada"] = T.camada.map(CAMADAS)
-    T["ligacao"] = np.select([T.camada <= 1, T.camada <= 3], ["ligado", "ligado por inferência"], "não ligado")
+    T["ligacao"] = np.select([T.camada <= 1, T.camada <= 3, T.pasta_pelo_universo],
+                             ["ligado", "ligado por inferência", "ligado pelo universo"], "não ligado")
+    if UA is not None:
+        g = T[T.pasta_pelo_universo & T.soma]
+        ganho["lancamentos"] = {"quantidade": int(len(g)), "valor": round(float(g.valor.sum()), 2),
+                                "processos": int(g.processo_ligado.nunique()),
+                                "por_tipo": {k: round(float(v), 2) for k, v in g.groupby("tipo").valor.sum().items()}}
     T.insert(0, "id", np.arange(1, len(T) + 1))
     T.to_parquet(saida / "lancamentos.parquet", index=False)
     # uma linha por (lançamento, pasta): o número que pertence a mais de uma pasta fica com todas (consulta por pasta)
@@ -304,6 +338,8 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
         lim[col] = pd.to_datetime(lim[col], errors="coerce").dt.date  # data de verdade (DATE no PostgreSQL); vazia = nulo
         lim[col] = lim[col].astype(object).where(lim[col].notna(), None)
     lim.loc[~(lim.prazo_juiz_horas > 0), "data_fatal"] = None  # como na tabela por processo: data fatal só com prazo na PBL
+    lim = _com_universo(lim, dig(lim.numero_processo.astype(object).where(lim.numero_processo.notna(), "")),
+                        lim.pasta, U, UA, ganho, "liminares")
     lim.to_parquet(saida / "liminares.parquet", index=False)
     A = pd.read_csv(ia_a, sep=";", dtype=str, keep_default_na=False)
     # números e datas com tipo de verdade (somar, ordenar e comparar no SQL); vazio = nulo. Números de processo e pastas
@@ -316,7 +352,12 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
             A[col] = d.astype(object).where(d.notna(), None)
         else:
             A[col] = A[col].astype(object).where(A[col] != "", None)
+    if "digitos" in A:
+        tem = A["pastas_projuris"] if "pastas_projuris" in A else pd.Series(None, index=A.index, dtype=object)
+        A = _com_universo(A, A.digitos.fillna("").astype(str), tem, U, UA, ganho, "processos")
     A.to_parquet(saida / "processos.parquet", index=False)
+    if U is not None:
+        U.to_parquet(saida / "universo.parquet", index=False)
     # ---------- conferência com os totais do painel desta rodada (nada pode divergir) ----------
     TOT = json.load(open(dados_json, encoding="utf-8"))["TOT"]
     conf = {}
@@ -343,11 +384,38 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
         conf["garantias"] = bool(abs(a - sum(r[3] for r in TOT["blq"])) < 1)
     resumo = {"linhas": {"lancamentos": int(len(T)), "liminares": int(len(lim)), "processos": int(len(A))},
               "camadas_movimentacao": cam_res, "conferencia": conf,
+              "universo": None if U is None else {
+                  "universo": int(len(U)), "achados": int(U.achado.sum()), "nao_achados": int((~U.achado).sum()),
+                  "como_casou": {k: int(v) for k, v in U[U.achado].como_casou.value_counts().items()},
+                  "ganharam_pasta": ganho},
               "conferencia_ok": {"movimentacao", "liberacoes", "garantias"} <= set(conf) and all(conf.values()),
               "bases": {k: os.path.basename(v)[:10] for k, v in F.items() if isinstance(v, str)}}
     (saida / "resumo.json").write_text(json.dumps(resumo, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(resumo, ensure_ascii=False))
 
 
+def _com_universo(df, chave, pasta_motor, U, UA, ganho, nome):
+    """Colunas pasta_universo e universo_como_casou (de todos do universo achados), universo_origem; no resumo, quantos que
+    o motor deixou sem pasta ganharam uma e em quantos a pasta do motor não está entre as do universo (conferência)."""
+    if UA is None:
+        return df
+    df = df.copy()
+    nulo = lambda x: [v if isinstance(v, str) and v else None for v in x]  # vazio = nulo (não NaN nem '')
+    df["pasta_universo"] = nulo(chave.map(UA.pastas))
+    df["universo_como_casou"] = nulo(chave.map(UA.como_casou))
+    df["universo_origem"] = nulo(chave.map(U.set_index("chave_processo").origem))
+    pm = pasta_motor.astype(object).where(pasta_motor.notna() & (pasta_motor.astype(str).str.strip() != ""), None)
+    tem_u = pd.notna(df.pasta_universo).values
+    g = pm.isna().values & tem_u
+    conjunto = lambda v: set(re.split(r"[;, ]+", str(v).strip())) - {""}
+    difere = [bool(pd.notna(a) and pd.notna(b) and not (conjunto(a) & conjunto(b)))
+              for a, b in zip(pm.values, df.pasta_universo.values)]
+    ganho[nome] = {"ganharam_pasta": int(g.sum()), "linhas_no_universo": int(pd.notna(df.universo_origem).sum()),
+                   "fora_do_universo": int(pd.isna(df.universo_origem).sum()),
+                   "pasta_do_motor_fora_das_do_universo": int(sum(difere)),
+                   "por_como_casou": {k: int(v) for k, v in df.universo_como_casou[g].value_counts().items()}}
+    return df
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:7])
+    main(*sys.argv[1:8])

@@ -117,7 +117,8 @@ class Command(BaseCommand):
             if ia is not None:
                 try:
                     banco = banco_dinheiro.montar(tmp / "ia", saida, prontas, tmp)
-                    detalhe["banco_dinheiro"] = {"conferencia_ok": banco[1].get("conferencia_ok"), "linhas": banco[1].get("linhas")}
+                    detalhe["banco_dinheiro"] = {"conferencia_ok": banco[1].get("conferencia_ok"), "linhas": banco[1].get("linhas"),
+                                                 "universo": banco[1].get("universo"), "universo_erro": banco[1].get("universo_erro")}
                 except Exception as e:
                     detalhe["banco_dinheiro_erro"] = ex.descrever_falha(e)
                 # base nova chegando enquanto o banco era montado: o painel desta rodada vale; o banco espera a próxima
@@ -144,6 +145,8 @@ class Command(BaseCommand):
                     res_banco = {"carregado": False, "erro": ex.descrever_falha(e)}
                     self.stderr.write(f"aviso: o banco do dinheiro não foi carregado: {res_banco['erro']}")
                 res_banco["conferencia"] = banco[1].get("conferencia")
+                res_banco["universo"] = banco[1].get("universo")  # o que o universo ligou (ou por que ficou a ligação anterior)
+                res_banco["universo_erro"] = banco[1].get("universo_erro")
             elif "banco_dinheiro_erro" in detalhe:
                 res_banco = {"carregado": False, "erro": detalhe["banco_dinheiro_erro"]}
             else:

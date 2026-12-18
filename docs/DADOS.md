@@ -22,6 +22,7 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `dados_liminar` | liminar (a mesma lista de casos do painel) | decisão, prazos, cumprimento, situação na PBL e na planilha |
 | `dados_processo` | processo (a mesma tabela por processo para IA do painel) | bases em que aparece, liminares, prazos, dinheiro, escritório |
 | `dados_dinheiro_pasta` | lançamento e pasta ligada | consultar UMA pasta. O número que tem mais de uma pasta aparece em todas, com o valor inteiro: para somar várias pastas (ranking, por escritório), use `valor * fracao` |
+| `dados_universo` | processo do universo da judicialização (planilha, PBL, Pulso) | de que pasta do ProJuris é cada processo e como casou. Só existe quando a extração do universo está na máquina (ver abaixo) |
 | `dados_rodada` | rodada carregada (só a atual) | data das bases e conferência |
 
 ### Colunas de `dados_dinheiro`
@@ -36,9 +37,10 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `natureza` | no banco (pela conta judicial) e no despesamento: Cível, Trabalhista, Tributária, Outras. Nas garantias e liberações do ProJuris (pela natureza da pasta): também Regulatória (ANS), Criminal e Não informada |
 | `fonte`, `id_fonte` | de onde veio o lançamento e o número do documento |
 | `numero_lido` | número do processo lido no texto do lançamento do banco |
-| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6 (nas camadas 1 a 4 a pasta também fica vazia quando o processo é mais novo que o cadastro de processos da rodada; na camada 0 a pasta é a da garantia que casou). Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
+| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6, salvo na camada 5 quando o universo da judicialização acha a pasta (`pasta_pelo_universo`, abaixo) (nas camadas 1 a 4 a pasta também fica vazia quando o processo é mais novo que o cadastro de processos da rodada; na camada 0 a pasta é a da garantia que casou). Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
 | `camada`, `descricao_camada`, `como_ligou` | como a ligação foi feita (lista abaixo) |
-| `ligacao` | resumo da camada: `ligado`, `ligado por inferência` ou `não ligado` |
+| `ligacao` | resumo da camada: `ligado`, `ligado por inferência`, `ligado pelo universo` (camada 5 com a pasta achada pelo universo) ou `não ligado` |
+| `pasta_pelo_universo` | verdadeiro quando a pasta e o processo vieram do universo da judicialização (só na camada 5). Para somar só o que o motor ligou, filtre `NOT pasta_pelo_universo` ou pela `ligacao` |
 | `camada_sem_documento` | a camada que o lançamento teria sem a ligação pelo documento (para comparar com análises antigas) |
 | `soma` | `falso` só no DJO que é o mesmo dinheiro de um desbloqueio. Não soma, para não contar duas vezes. As visões já tiram |
 | `ainda_sem_pasta` | o aviso do banco ainda não foi ligado a uma pasta no ProJuris (requisição em aberto) |
@@ -56,7 +58,7 @@ baixa contábil), e por isso entra no "ainda preso" calculado pelo banco, como n
 Vindos do banco (avisos do banco lançados no ProJuris como "movimentação financeira"):
 
 - **bloqueio**: bloqueio judicial na conta da empresa.
-- **excesso**: desbloqueio em até 10 dias de um bloqueio no mesmo processo. É o bloqueio feito a mais e desfeito pelo
+- **excesso**: desbloqueio em até 5 dias úteis de um bloqueio no mesmo processo. É o bloqueio feito a mais e desfeito pelo
   juiz. Para o bloqueado líquido, use bloqueio menos excesso.
 - **DJO de bloqueio**: o bloqueio virou depósito judicial (desbloqueio com depósito do mesmo valor em até 15 dias). O
   dinheiro continua preso.
@@ -90,6 +92,11 @@ Cada lançamento entra na primeira camada que servir:
 | 5 | há número lido, mas nenhum processo no ProJuris | não ligado |
 | 6 | o texto não tem número de processo | não ligado |
 
+Na camada 5, o número lido pode ser de um processo do universo da judicialização que a extração completa do ProJuris achou
+(por um desdobramento, pela pasta anotada na PBL ou pelo número atual na extração mais nova). Nesse caso o lançamento ganha
+a pasta e o processo (o número atual no ProJuris do processo da pasta, quando é um só; senão, o número lido), `pasta_pelo_universo` = verdadeiro, `ligacao` = "ligado pelo universo" e "pasta pelo universo (...)"
+em `como_ligou`. A camada não muda, e a conferência com o painel também não.
+
 ## Completo ou só o ligado?
 
 - **"Dados completos"**: use `dinheiro_completo`. Tem todo o dinheiro, inclusive o que não ligou a processo. Pela
@@ -113,6 +120,7 @@ Cada lançamento entra na primeira camada que servir:
 | `dinheiro_por_tipo` | soma por ano, natureza, tipo e grupo de ligação |
 | `dinheiro_por_processo` | soma por processo ligado, visão (banco ou ProJuris), tipo e grupo de ligação |
 | `dinheiro_por_camada` | soma por ano, natureza, tipo e camada |
+| `universo_nao_achados` | processos do universo sem pasta no ProJuris, com o motivo (número curto demais ou não achado) |
 | `dinheiro_ainda_preso` | "ainda fora da empresa" pela movimentação judicial, por ano e natureza: bloqueado − excesso + DJO sem bloqueio antes − desbloqueado − resgatado − despesamento. A linha "Outras" não tem conta própria no painel: não use. Valor zero ou negativo (`calculavel = falso`) = não calculável no período, como no painel (saiu dinheiro bloqueado antes dele) |
 
 ## Exemplos de consulta
@@ -188,3 +196,25 @@ WHERE processo_ligado = '<número com 20 dígitos>' AND visao = 'banco' GROUP BY
 ```
 
 Para abrir o banco na máquina: `python manage.py dbshell` (na pasta `C:\JudHub\app`, com o ambiente ativado).
+
+## Universo da judicialização e pastas (`dados_universo`)
+
+O universo (todo processo que aparece na planilha da Judicialização, na PBL ou no Pulso) e os processos do ProJuris que
+casaram com ele vêm da extração completa do ProJuris, em `JUDHUB_PASTA_DADOS/projuris/liminares` e `/extracao`. O FarolJud
+só lê essa extração. `motor/universo_montar.py` liga cada processo à pasta pela 1ª regra que servir:
+1. número atual: o número do processo no ProJuris;
+2. número de um desdobramento (recurso, cumprimento...) do processo no ProJuris;
+3. pasta do ProJuris anotada na PBL (5 caracteres ou mais).
+
+Número com menos de 8 dígitos não casa, porque casaria por acaso. Fica na visão `universo_nao_achados`, com o motivo.
+
+A ligação é refeita só quando a extração ou a PBL da rodada mudam, e o resultado fica em `JUDHUB_PASTA_DADOS/universo/`.
+Colunas:
+- `chave_processo`, `origem`, `na_planilha`, `na_pbl`, `na_pulso`;
+- `achado`, `como_casou`;
+- `pastas` (separadas por ";"), `qtd_pastas`;
+- `recorte_2022`, `motivo`.
+
+`dados_liminar` e `dados_processo` ganham `pasta_universo`, `universo_como_casou` e `universo_origem`. O resumo da rodada (detalhe da rodada e `banco_dinheiro.json`)
+conta, por tabela, quantos ganharam pasta e em quantos a pasta do motor não está entre as do universo. Os números do
+painel não mudam: o motor não lê o universo.

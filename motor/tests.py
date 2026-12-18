@@ -300,7 +300,7 @@ class PainelCopiasTest(TestCase):
         if not original.is_file():
             self.skipTest("original da consolidação não está nesta máquina")
         b = original.read_bytes()
-        if hashlib.md5(b).hexdigest() != "fbd82943a5132487ac4527139068ca71":
+        if hashlib.md5(b).hexdigest() != "0be88f4fd61458c8af97bf11502eea59":
             self.skipTest("o original da consolidação mudou depois da cópia (o CopiasTest acusa se a cópia ficar para trás)")
         trocado = re.sub(rb'placeholder="ex\.: [^"]*"', 'placeholder="um número de processo por linha (com ou sem pontuação)"'.encode(), b)
         self.assertEqual(trocado, painel.MODELO.read_bytes())

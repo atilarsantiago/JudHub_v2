@@ -58,11 +58,11 @@ const AREA_EST = () => String(F.area).startsWith('Jurídico') ? 'Jurídico' : F.
 function avisoTP(){ document.querySelectorAll('.ntp').forEach(x => x.remove()); const sub = !!F.area && F.area !== AREA_EST();
   const nm = [F.tema ? 'Tema' : '', F.pet ? 'Petição pelo escritório' : ''].filter(x => x).join(' e '); if (!nm && !sub) return;
   const ff = nm.includes(' e ') ? 'os filtros ' + nm : 'o filtro ' + nm;
-  const add = (el, txt) => { const card = el && el.closest('.card'); if (card && card.style.display !== 'none' && !card.querySelector('.ntp')) card.querySelector('h3').insertAdjacentHTML('afterend', '<div class="ntp note" style="color:#B45309;margin:2px 0 6px">' + txt + '</div>'); };
+  const add = (el, txt, junto) => { const card = el && el.closest('.card'); if (card && card.style.display !== 'none' && (junto || !card.querySelector('.ntp'))) card.querySelector('h3').insertAdjacentHTML('afterend', '<div class="ntp note" style="color:#B45309;margin:2px 0 6px">' + txt + '</div>'); };
   if (nm){ NSF.forEach(id => add($(id), id === 'c1t1' ? (EXT ? 'Este quadro mostra o todo das bases e não segue ' + ff + '.' : 'Este quadro mostra o todo das bases: só a frase "no painel, com os filtros atuais" segue ' + ff + '.') : 'Não segue ' + ff + ': este quadro mostra o total.'));
     if ($('k1')) $('k1').insertAdjacentHTML('afterend', '<div class="ntp note" style="color:#B45309;margin:4px 0 8px">Com ' + ff + ': os indicadores de liminares e bloqueios em tratativa na PBL mostram o total; os demais seguem o filtro.</div>');
     }
-  if (sub){ add($('c1b'), 'O estoque da PBL vem contado por área e não separa o Jurídico pelo perfil: com "' + esc(F.area) + '" no filtro, este quadro mostra o Jurídico inteiro.');
+  if (sub){ add($('c1b'), 'O estoque da PBL vem contado por área e não separa o Jurídico pelo perfil: com "' + esc(F.area) + '" no filtro, este quadro mostra o Jurídico inteiro.', true);
     if ($('k1')) $('k1').insertAdjacentHTML('afterend', '<div class="ntp note" style="color:#B45309;margin:4px 0 8px">Com "' + esc(F.area) + '": os indicadores de liminares e bloqueios em tratativa na PBL contam o Jurídico inteiro (o estoque da PBL não separa o perfil).</div>'); } }
 let PETREQ = 0;
 if ($('f_pet')) $('f_pet').onchange = async e => { const v = e.target.value, id = ++PETREQ, g = SYNCN; e.target.disabled = true; let ok = true;

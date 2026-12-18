@@ -742,16 +742,16 @@ if _MF:
         _ud.add(_r.index); _uj.add(_r.index_j)
     _MV.loc[list(_ud), 'kk'] = 't'; _MV.loc[list(_uj), 'kk'] = 'x'   # x = depósito que é o mesmo dinheiro do desbloqueio (não soma de novo)
     _MV.loc[(_MV.k == 'D') & (_MV.kk == 'D'), 'kk'] = 'd'; _MV.loc[(_MV.k == 'J') & (_MV.kk == 'J'), 'kk'] = 'j'; _MV.loc[_MV.k == 'R', 'kk'] = 'r'
-    # 14/12 (regra Atila): bloqueio em excesso = desbloqueio sem par até 10 dias depois de um bloqueio no mesmo processo (desfeito por ordem
+    # 14/12 (regra Atila): bloqueio em excesso = desbloqueio sem par até 5 dias úteis (18/12; era 10 dias corridos) depois de um bloqueio no mesmo processo (desfeito por ordem
     # judicial em dias: o mesmo valor bloqueado em mais de uma conta) -> e, fica fora de tudo. Resgate judicial (R) = saiu da conta judicial
     # e voltou para a empresa (regra da área de bloqueios, reunião 14/12): é sempre resgatado. rv = já ligado a uma liberação do ProJuris
     # (mesmo processo, até 1%, até 30 dias, 1 para 1); rp = ainda sem essa ligação (na maioria, requisição ainda não ligada à pasta).
     _bb = _MV[(_MV.k == 'B') & (_MV.cnj != '')][['cnj', 'nat', 'd']].rename(columns={'d': 'db'})
     _ee = _MV[_MV.kk == 'd'].reset_index().merge(_bb, on=['cnj', 'nat'])
-    _ee = _ee[((_ee.d - _ee.db).dt.days >= 0) & ((_ee.d - _ee.db).dt.days <= 10)]
+    _ee = _ee[(_ee.d >= _ee.db) & (dias_uteis(_ee.db.values.astype('datetime64[D]'), _ee.d.values.astype('datetime64[D]')) <= 5)]   # 18/12 (Atila): 5 dias úteis, com feriados (era 10 dias corridos)
     _MV.loc[sorted(set(_ee['index'])), 'kk'] = 'e'
-    # Atila 16/12: o excesso sai no MÊS DO BLOQUEIO que ele desfaz (o bloqueio mais recente do processo até 10 dias antes), não no mês do
-    # desbloqueio: o mês fechado muda de forma retroativa por até 10 dias, quando o desbloqueio é lançado.
+    # Atila 16/12: o excesso sai no MÊS DO BLOQUEIO que ele desfaz (o bloqueio mais recente do processo até 5 dias úteis antes), não no mês do
+    # desbloqueio: o mês fechado muda de forma retroativa por até 5 dias úteis, quando o desbloqueio é lançado.
     _edb = _ee.sort_values('db').groupby('index').db.last()
     _MV['dm'] = _MV.d; _MV.loc[_edb.index, 'dm'] = _edb.values
     _LR = c.execute(f"""SELECT regexp_replace(coalesce(chave_processo, numero_atual_sem_mascara, ''), '[^0-9]', '', 'g') cnj, motivo_da_liberacao mot,
@@ -943,7 +943,7 @@ if not EXT and os.environ.get('DUMP_PROC'):
     if _MF:
         _mv = _MV[(_MV.kp != '') & (_MV.kk != 'x')].assign(cnj=lambda d: d.kp)   # 17/12: processo principal pelo número do documento (kp)
         _MVK = pd.DataFrame({'dep_jud': _mv[_mv.kk.isin(['j', 't'])].groupby('cnj').v.sum(), 'desbloq': _mv[_mv.kk == 'd'].groupby('cnj').v.sum(),
-                             'resgat': _mv[_mv.kk.isin(['rv', 'rp'])].groupby('cnj').v.sum(), 'blq_banco': _mv[_mv.k == 'B'].groupby('cnj').v.sum().sub(_mv[_mv.kk == 'e'].groupby('cnj').v.sum(), fill_value=0)})   # líquido: sem o bloqueio em excesso desfeito em até 10 dias (e)
+                             'resgat': _mv[_mv.kk.isin(['rv', 'rp'])].groupby('cnj').v.sum(), 'blq_banco': _mv[_mv.k == 'B'].groupby('cnj').v.sum().sub(_mv[_mv.kk == 'e'].groupby('cnj').v.sum(), fill_value=0)})   # líquido: sem o bloqueio em excesso desfeito em até 5 dias úteis (e)
     else: _MVK = pd.DataFrame()
     _pj = c.execute(f"""SELECT chave_processo k, string_agg(DISTINCT CAST(pasta AS VARCHAR), ', ') pastas, any_value(natureza) natureza, bool_or(status NOT ILIKE 'Encerr%') ativa,
         any_value(tipo_de_demanda_n3) tema, any_value(motivo_n2) motivo, any_value(causa_de_pedir_n1) causa, any_value(uf_foro) uf, any_value({OPERACAO_SQL.format(p='')}) operacao,
