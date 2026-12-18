@@ -308,7 +308,7 @@ Duas decisões do responsável pela Judicialização, que já estão no original
 
 Decisão do Átila (18/12/2026), depois de medir na movimentação judicial em quantos dias o banco desfaz o bloqueio: o
 desbloqueio sem depósito judicial que vem até **5 dias úteis** (com feriados, `regras.dias_uteis`) depois de um bloqueio no
-mesmo processo e na mesma conta é bloqueio em excesso (`e`) e fica fora de tudo. Antes eram 10 dias corridos.
+mesmo processo e na mesma natureza (conta contábil) é bloqueio em excesso (`e`) e fica fora de tudo. Antes eram 10 dias corridos.
 
 - **Por que 5 dias úteis:** na esfera cível, bloqueios de jan/24 a out/26 (15.250 desbloqueios, R$ 1,2 bilhão), a parte do
   valor desbloqueado por dia útil depois do bloqueio é 15% no mesmo dia e de 5% a 18% por dia até o 5º dia útil (68% do total).
@@ -326,3 +326,6 @@ mesmo processo e na mesma conta é bloqueio em excesso (`e`) e fica fora de tudo
   - Cível desde jan/22: excesso 979,1 → 927,2; desbloqueado 535,9 → 587,9.
   - O "ainda preso pela movimentação" quase não muda: o mesmo desbloqueio sai do excesso e entra no desbloqueado.
   - Não mudam: bloqueios pelas garantias do ProJuris, depósito judicial, resgatado, despesamento, liminares.
+- **Teste com o banco do dinheiro real** (`motor/tests_banco_dinheiro.py`, só na máquina com `JUDHUB_TESTE_BANCO_REAL`):
+  Cível 2026 passa a esperar desbloqueado 177,2 e excesso 357,7 (eram 163,9 e 370,9). Rodar depois de montar de novo o banco
+  do dinheiro com a regra nova.
