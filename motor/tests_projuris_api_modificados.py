@@ -807,3 +807,16 @@ class ApagadosAuditoriaTest(ApagadosTest):
                 return super().__call__(req, timeout, context)
         r = md._achar_apagados(self._cli(Muda({i: v for i, v in regs.items() if i != 250})), "garantia")
         self.assertTrue(r is None or (set(r) <= {20, 250}), r)  # nunca um vivo
+
+
+class ApagadosPisoTest(ApagadosTest):
+    """Auditoria 2 de 18/12: com mais apagados lá do que o máximo pelo total, desiste logo (não gasta a madrugada)."""
+    test_acha_os_apagados = test_nao_conclui_quando_falta_aqui_ou_sao_muitos = None
+    test_passada_tira_os_apagados_e_guarda_a_parte = test_busca_de_hora_em_hora_nao_procura = None
+
+    def test_desiste_pelo_total_sem_bisseccao(self):
+        regs = _tabela()
+        _base(regs)
+        srv = _Modif({i: v for i, v in regs.items() if i % 10})  # 10% apagados lá, bem acima do máximo
+        self.assertIsNone(md._achar_apagados(self._cli(srv), "garantia", max_apagados=5))
+        self.assertLessEqual(len(srv.pedidos), 2)

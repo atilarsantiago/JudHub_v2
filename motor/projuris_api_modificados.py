@@ -229,6 +229,10 @@ def _achar_apagados(cli, s, prazo_fim=None, livre=None, max_apagados=MAX_APAGADO
                 return len(r) == 1 and cli.ultimo_total == lo
             return len(r) == 2 and int(r[1][k]) > int(vivos[lo])
 
+        # piso dos apagados: lá o total só cresce com os novos; se já passa do máximo, desiste sem bissecção (auditoria)
+        la(0)  # (a posição n-1 pode cair depois do fim lá, e a resposta vazia não traz o total)
+        if cli.ultimo_total is not None and len(ids) - cli.ultimo_total > max_apagados:
+            return None
         apagados, ini = [], 0
         while True:
             vivos = np.delete(ids, np.searchsorted(ids, apagados)) if apagados else ids
