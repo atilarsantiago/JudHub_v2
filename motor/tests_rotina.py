@@ -165,7 +165,7 @@ class RotinaAuditoriaTest(RotinaTest):
             c.stdout = io.StringIO()
             c._trava_presa = None
             c.passada(0)
-        busca.assert_called_once()
+        busca.assert_called_once_with(api.PRAZO_S)  # sem ninguém esperando: o prazo inteiro, para trazer tudo
 
     def test_pedido_perdido_aparece(self):
         p = Conferencia.objects.create(fonte_nome=cmd.NOME_ROTINA, resultado="pedida", detalhe={"dia": "2026-12-18"})
