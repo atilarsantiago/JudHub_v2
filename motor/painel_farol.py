@@ -36,22 +36,23 @@ const TEMA_OK = i => { const t = TEMAS.find(x => x[0] === F.tema); return !!t &&
 const PETS = ['Aguardando execução', 'Concluída (finalizada ou executada)', 'Outra situação (aguardando aprovação ou informações, reprovada, cancelada ou em requisição)', 'Sem pedido ao escritório'];
 let PETM = null;
 __PET__const PET = c => (PETM && PETM.get(String(c[1]).replace(/\D/g, ''))) || PETS[3];
-const AREA = c => { const a = DIC.area[c[8]]; if (a !== 'Jurídico' || c[38] == null || !DIC.pcom) return a; const p = dv('pcom', c[38]);
-  return p === 'JURÍDICO GESTÃO' ? 'Jurídico - Gestão' : p === 'JURÍDICO CADASTRO' ? 'Jurídico - Cadastro' : 'Jurídico (outros)'; };
+const AREA = c => { const a = DIC.area[c[8]]; if (a !== 'Jurídico' || c[38] == null || !DIC.pcom) return a; const p = String(dv('pcom', c[38]) || '').trim().toUpperCase();
+  return !p ? 'Jurídico' : p === 'JURÍDICO GESTÃO' ? 'Jurídico - Gestão' : p === 'JURÍDICO CADASTRO' ? 'Jurídico - Cadastro' : 'Jurídico (outros)'; };
 const AREA_OK = c => { const a = AREA(c); return a === F.area || (F.area === 'Jurídico' && String(a).startsWith('Jurídico')); };
 const AREA_EST = () => String(F.area).startsWith('Jurídico') ? 'Jurídico' : F.area;
 function avisoTP(){ document.querySelectorAll('.ntp').forEach(x => x.remove()); const sub = !!F.area && F.area !== AREA_EST();
   const nm = [F.tema ? 'Tema' : '', F.pet ? 'Petição pelo escritório' : ''].filter(x => x).join(' e '); if (!nm && !sub) return;
   const ff = nm.includes(' e ') ? 'os filtros ' + nm : 'o filtro ' + nm;
   const add = (el, txt) => { const card = el && el.closest('.card'); if (card && card.style.display !== 'none' && !card.querySelector('.ntp')) card.querySelector('h3').insertAdjacentHTML('afterend', '<div class="ntp note" style="color:#B45309;margin:2px 0 6px">' + txt + '</div>'); };
-  if (nm){ NSF.forEach(id => add($(id), id === 'c1t1' ? 'Este quadro mostra o todo das bases: só a frase "no painel, com os filtros atuais" segue ' + ff + '.' : 'Não segue ' + ff + ': este quadro mostra o total.'));
+  if (nm){ NSF.forEach(id => add($(id), id === 'c1t1' ? (EXT ? 'Este quadro mostra o todo das bases e não segue ' + ff + '.' : 'Este quadro mostra o todo das bases: só a frase "no painel, com os filtros atuais" segue ' + ff + '.') : 'Não segue ' + ff + ': este quadro mostra o total.'));
     if ($('k1')) $('k1').insertAdjacentHTML('afterend', '<div class="ntp note" style="color:#B45309;margin:4px 0 8px">Com ' + ff + ': os indicadores de liminares e bloqueios em tratativa na PBL mostram o total; os demais seguem o filtro.</div>');
     }
   if (sub){ add($('c1b'), 'O estoque da PBL vem contado por área e não separa o Jurídico pelo perfil: com "' + esc(F.area) + '" no filtro, este quadro mostra o Jurídico inteiro.');
     if ($('k1')) $('k1').insertAdjacentHTML('afterend', '<div class="ntp note" style="color:#B45309;margin:4px 0 8px">Com "' + esc(F.area) + '": os indicadores de liminares e bloqueios em tratativa na PBL contam o Jurídico inteiro (o estoque da PBL não separa o perfil).</div>'); } }
-if ($('f_pet')) $('f_pet').onchange = async e => { const v = e.target.value; e.target.disabled = true;
-  try { if (v) await petLoad(); F.pet = v; } catch(err){ console.error('petLoad', err); F.pet = ''; } finally { e.target.disabled = false; }
-  UI.pag = 0; syncSel(); renderAll(); };
+let PETREQ = 0;
+if ($('f_pet')) $('f_pet').onchange = async e => { const v = e.target.value, id = ++PETREQ; e.target.disabled = true; let ok = true;
+  try { if (v) await petLoad(); } catch(err){ console.error('petLoad', err); ok = false; } finally { e.target.disabled = false; }
+  if (id !== PETREQ) return; F.pet = ok ? v : ''; UI.pag = 0; syncSel(); renderAll(); };
 """
 
 # (trecho do modelo, troca); cada trecho tem de aparecer uma vez só. A ordem importa: a linha do filtro de área do passC
@@ -62,9 +63,10 @@ TROCAS = [
      '<div id="w_pet"><label>Petição pelo escritório</label><select id="f_pet"></select></div>'),
     ("sinal:'', lsit:''}", "sinal:'', lsit:'', tema:'', pet:''}"),
     ("if (!ig.n3 && F.n3 && dv('n3', r[6]) !== F.n3) return false;",
-     "if (!ig.n3 && F.n3 && dv('n3', r[6]) !== F.n3) return false; if (F.tema && !TEMA_OK(r[6])) return false;"),
+     "if (!ig.n3 && F.n3 && dv('n3', r[6]) !== F.n3) return false; if (!ig.n3 && F.tema && !TEMA_OK(r[6])) return false;"),
     ("if (F.area || F.etapa || F.desf || F.falta || F.sinal || F.laba || F.lsit){",
-     "if (F.area || F.etapa || F.desf || F.falta || F.sinal || F.laba || F.lsit || F.pet){"),
+     "if (F.pet){ const cp = CBY[F.foto] && CBY[F.foto].get(r[0]); if ((cp ? PET(cp) : PETS[3]) !== F.pet) return false; }"
+     " if (F.area || F.etapa || F.desf || F.falta || F.sinal || F.laba || F.lsit){"),
     ("if ((F.n1 || F.n2 || F.n3 || F.uf || F.r12 || F.mul) && !l) return false;",
      "if ((F.n1 || F.n2 || F.n3 || F.uf || F.r12 || F.mul || F.tema) && !l) return false;"),
     ("if (F.n3 && dv('n3', l[6]) !== F.n3) return false;",
@@ -77,6 +79,8 @@ TROCAS = [
     ("opts('f_mul', MUL, F.mul, 'Todas');",
      "opts('f_mul', MUL, F.mul, 'Todas'); opts('f_tema', TEMAS.map(t => t[0]), F.tema, 'Todos'); opts('f_pet', PETS, F.pet, 'Todos');"
      " $('w_pet').style.display = IA_TEM() ? '' : 'none';"),
+    ("opts('f_area', cnt(D.C[F.foto], c => dv('area', c[8])), F.area);",
+     "opts('f_area', cnt(D.C[F.foto], c => dv('area', c[8])).concat(F.area === 'Jurídico' ? ['Jurídico'] : []), F.area);"),
     ("CHIPN = {setor:'Setor',", "CHIPN = {tema:'Tema', pet:'Petição pelo escritório', setor:'Setor',"),
     ("'busca','etapa','desf','falta','sinal','lsit'].filter(k => F[k]).length",
      "'busca','etapa','desf','falta','sinal','lsit','tema','pet'].filter(k => F[k]).length"),
