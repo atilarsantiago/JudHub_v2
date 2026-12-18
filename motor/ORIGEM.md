@@ -12,7 +12,7 @@ do processo; à noite, pela versão com o "ainda preso" em dois números (veja a
 | --- | --- | --- | --- |
 | `regras.py` | `ac2e6819301a7c77404aa7edb126bc4e` | `ac2e6819301a7c77404aa7edb126bc4e` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
-| `gerencial_dados.py` | `06d3cfdccbe5938611facea3b85fee2e` | `ed516190042d6d3cd47d0934544f139d` | 4 mudanças de encaixe (abaixo) e o corte dos bloqueios pela data das garantias (seção de 18/12/2026) |
+| `gerencial_dados.py` | `06d3cfdccbe5938611facea3b85fee2e` | `451bbcf545de62b835b97c7d40a8eee6` | 4 mudanças de encaixe (abaixo) e o corte dos bloqueios pela data das garantias (seção de 18/12/2026) |
 | `pbl_diarios.py` | `7ae261cfa7d1988c437dd3116733e793` | `33faaf40b08d1e01e4d99c7f96660652` | 1 mudança de encaixe: a pasta `prontas/` vem do comando (variável `JUDHUB_MOTOR_PRONTAS`); veja a seção de 17/12/2026 (madrugada) |
 | `gerencial_template.html` | `0be88f4fd61458c8af97bf11502eea59` | `c517404e00686290336a22c9bbd2bfc6` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |

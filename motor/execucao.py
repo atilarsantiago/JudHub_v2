@@ -168,8 +168,12 @@ def bloqueios_por_quadro(dados, ano):
     """[registros, valor] do bloqueio desde 'ano' (sem condenação, todas as naturezas) em cada quadro que mostra esse
     total: o passo a passo ("como chegamos ao valor"), "Quanto custa" (listas L e LX) e a Visão total."""
     final = dados["meta"]["funil_blq"][str(ano)]["final"]
-    desde = (int(ano) - int(dados["meta"]["y0"])) * 12
-    qc = [b for k in ("L", "LX") for r in dados[k] for b in (r[19] or []) if b[0] >= desde]
+    y0 = int(dados["meta"]["y0"])
+    desde, ultima = (int(ano) - y0) * 12, dados["meta"].get("ultima_decisao")
+    # "Quanto custa" vai até o mês da última decisão: na virada do mês, com garantias mais novas que os andamentos, o
+    # bloqueio do mês novo fica fora dele e aqui também (a diferença vira aviso)
+    ate = (int(ultima[:4]) - y0) * 12 + int(ultima[5:7]) - 1 if ultima else None
+    qc = [b for k in ("L", "LX") for r in dados[k] for b in (r[19] or []) if b[0] >= desde and (ate is None or b[0] <= ate)]
     vt = [r for r in dados["TOT"]["blq"] if r[0] >= int(ano)]
     return {"passo_a_passo": [int(final[0]), float(final[1])], "quanto_custa": [len(qc), float(sum(b[1] for b in qc))],
             "visao_total": [sum(int(r[2]) for r in vt), float(sum(r[3] for r in vt))]}

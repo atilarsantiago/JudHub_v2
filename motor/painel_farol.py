@@ -38,7 +38,7 @@ PET_EXTERNO = "const IA_TEM = () => false; async function petLoad(){ return new 
 
 AJUDA = r"""// FarolJud 18/12: a data de cada base do ProJuris. A versão externa não traz meta.bases: usa as datas da Visão total
 const DPJ = k => { const b = D.meta.bases, t = D.meta.tot || D.TOT || {}, d = x => (x && (x.data || x.base)) || '';
-  return b ? b['projuris/' + k] || '' : ({andamentos:d(t.lim), processos:d(t.risco), garantias:d(t.lib), liberacoes:d(t.lib), movimentacao_financeira:d(t.mov)})[k] || ''; };
+  return b ? b['projuris/' + k] || '' : ({andamentos:d(t.lim), processos:d(t.risco), garantias:t.blq_data || '', liberacoes:d(t.lib), movimentacao_financeira:d(t.mov)})[k] || ''; };
 const DATAS_PJ = () => [['andamentos', 'andamentos'], ['processos', 'processos'], ['garantias', 'garantias'], ['liberacoes', 'liberações'], ['requisicoes', 'requisições'],
   ['movimentacao_financeira', 'movimentação financeira']].filter(x => DPJ(x[0])).map(x => x[1] + ' ' + dbr(DPJ(x[0]))).join(', ');
 // FarolJud 18/12: filtros "Tema" e "Petição pelo escritório"; Jurídico separado pelo perfil da PBL (motor/painel_farol.py)

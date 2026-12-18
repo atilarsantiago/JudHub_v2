@@ -380,7 +380,7 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida, universo=""):
         conf["baixa_contabil"] = bool(abs(a - sum(r[2] for r in TOT["mov"].get("bx", []))) < 1)
     if gb is not None and len(gb) and "blq" in TOT:
         g = T[(T.tipo == "garantia ProJuris") & ~T.condenacao]
-        a = g[(pd.to_datetime(g.data) >= pd.Timestamp(D["CORTE"])) & (pd.to_datetime(g.data) <= pd.Timestamp(D["_B"]))].valor.sum()
+        a = g[(pd.to_datetime(g.data) >= pd.Timestamp(D["CORTE"])) & (pd.to_datetime(g.data) <= pd.Timestamp(D.get("_BG") or D["_B"]))].valor.sum()
         conf["garantias"] = bool(abs(a - sum(r[3] for r in TOT["blq"])) < 1)
     resumo = {"linhas": {"lancamentos": int(len(T)), "liminares": int(len(lim)), "processos": int(len(A))},
               "camadas_movimentacao": cam_res, "conferencia": conf,

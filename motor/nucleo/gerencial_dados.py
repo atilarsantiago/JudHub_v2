@@ -577,6 +577,7 @@ _G = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT CA
     ELSE 'sem' END o, count(*) n, sum(g.v) v, sum(g.v - coalesce(g.vl, 0)) p
   FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '{CORTE}' AND g.dinc <= DATE '{_BG}' GROUP BY ALL""").df()
 TOT['blq'] = [[int(r.ano), r.o, int(r.n), float(r.v), float(r.p)] for r in _G.itertuples()]
+TOT['blq_data'] = _BG   # FarolJud: até que dia vão os bloqueios (o painel externo não traz meta.bases)
 # bloqueios sem liminar lançada (mesma classificação de origem): entram na seção 4, base caixa, com filtro de origem (Atila 13/12)
 _GF = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT CAST(pasta AS VARCHAR) pasta, chave_processo k, status_da_liminar sl,
      coalesce(CASE tipo_classificacao_civel WHEN 'ASSISTENCIAL' THEN 'Assistencial' WHEN 'NÃO ASSISTENCIAL' THEN 'Não assistencial' END, 'Sem classificação') tipo,

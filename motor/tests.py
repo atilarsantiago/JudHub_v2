@@ -59,6 +59,14 @@ class BloqueiosIguaisTest(TestCase):
         self.assertTrue(all("quanto_custa" in x for x in ex.bloqueios_diferentes(dados)))
         self.assertEqual(len(ex.bloqueios_diferentes(dados)), 2)
 
+    def test_bloqueio_de_mes_depois_da_ultima_decisao_vira_aviso(self):
+        dados = self._dados()
+        dados["meta"]["ultima_decisao"] = "2026-12-31"
+        self.assertEqual(ex.bloqueios_diferentes(dados), [])
+        dados["meta"]["ultima_decisao"] = "2026-11-30"  # o bloqueio de dezembro some de "Quanto custa"
+        self.assertTrue(all("quanto_custa" in x for x in ex.bloqueios_diferentes(dados)))
+        self.assertEqual(len(ex.bloqueios_diferentes(dados)), 2)
+
     def test_motor_corta_bloqueios_pela_data_das_garantias(self):
         s = ex.SCRIPT_APP.read_text(encoding="utf-8")
         self.assertNotIn("<= DATE '{_B}'", s)
