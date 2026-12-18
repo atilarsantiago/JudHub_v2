@@ -514,9 +514,16 @@ class AuditoriaQuatroTest(ModificadosTest):
             # a passada seguinte emenda: continua valendo desde a carga
             md.buscar(self._cli(_Modif(regs)), "garantia")
             self.assertEqual(md.em_dia_desde_a_carga("garantia"), dt.date.today().isoformat())
-            # apagado no ProJuris (o total não confere): não vale mais
+            # apagado no ProJuris: sai da base (achado por bissecção) e continua valendo
             menos = dict(regs)
             del menos[max(menos)]
+            md.buscar(self._cli(_Modif(menos)), "garantia")
+            self.assertTrue(md.estado()["garantia"]["total_confere"])
+            self.assertEqual(len(api.carregar("garantia")), len(menos))
+            self.assertIsNotNone(md.em_dia_desde_a_carga("garantia"))
+            # lá tem um registro abaixo do maior ID que falta aqui (tirar não resolve): não vale mais
+            b = api.carregar("garantia")
+            api._gravar("garantia", b[b["id-processo-garantia"] != "77"].reset_index(drop=True))
             md.buscar(self._cli(_Modif(menos)), "garantia")
             self.assertFalse(md.estado()["garantia"]["total_confere"])
             self.assertIsNone(md.em_dia_desde_a_carga("garantia"))
@@ -709,3 +716,58 @@ class AuditoriaNoveTest(AuditoriaSeteTest):
             r = api.releitura(cliente=self._cli(_Modif(_tabela())), inteira=False)
         self.assertIn("garantia (modificados)", r)
         self.assertIn("disco cheio", r["evento"]["erro"])
+
+
+class ApagadosTest(ModificadosTest):
+    """18/12: registros apagados no ProJuris depois da extração saem da base (achados por bissecção nas posições)."""
+    test_traz_as_mudancas_e_anda_a_marca = test_primeira_passada_vai_dez_dias_para_tras = None
+    test_passada_interrompida_continua_e_nao_pula = test_mudanca_e_exclusao_durante_a_leitura = None
+    test_palpite_do_bloco_sem_data_poupa_chamadas = test_fora_de_ordem_para = None
+
+    def _sem(self, regs, *ids):
+        return _Modif({i: v for i, v in regs.items() if i not in ids})
+
+    def test_acha_os_apagados(self):
+        regs = _tabela()
+        _base(regs)
+        srv = self._sem(regs, 3, 37, 38, 200, 330)
+        self.assertEqual(md._achar_apagados(self._cli(srv), "garantia"), [3, 37, 38, 200, 330])
+        self.assertLess(len(srv.pedidos), 5 * 2 * 10 + 10)  # bissecção, não leitura inteira
+        self.assertEqual(md._achar_apagados(self._cli(_Modif(regs)), "garantia"), [])
+
+    def test_nao_conclui_quando_falta_aqui_ou_sao_muitos(self):
+        regs = _tabela()
+        _base({i: v for i, v in regs.items() if i != 50})  # lá tem o 50, aqui não: tirar não resolve
+        self.assertIsNone(md._achar_apagados(self._cli(_Modif(regs)), "garantia"))
+        _base(regs)
+        self.assertIsNone(md._achar_apagados(self._cli(self._sem(regs, *range(100, 110))), "garantia", max_apagados=5))
+        self.assertIsNone(md._achar_apagados(self._cli(self._sem(regs, 7)), "garantia", prazo_fim=0))
+
+    def test_passada_tira_os_apagados_e_guarda_a_parte(self):
+        regs = _tabela()
+        _base(regs)
+        with mock.patch.object(md, "inicio_da_carga", return_value=_t(200)[:19]), \
+                mock.patch.object(md, "_arquivos_da_carga", return_value=[]):
+            md.registrar_carga("garantia")
+            md._gravar_estado("garantia", {**md.estado()["garantia"], "marca": _t(300)})
+            with mock.patch.object(md, "_amostra_confere", return_value=True):
+                md.buscar(self._cli(self._sem(regs, 12, 90)), "garantia")
+            e = md.estado()["garantia"]
+            self.assertTrue(e["total_confere"])
+            self.assertEqual(e["apagados_tirados"], 2)
+            self.assertEqual(len(api.carregar("garantia")), 328)
+            guardados = pd.concat(pd.read_parquet(a) for a in (api.pasta() / "apagados").glob("garantia_*.parquet"))
+            self.assertEqual(sorted(guardados["id-processo-garantia"].astype(int)), [12, 90])
+            self.assertIsNotNone(md.em_dia_desde_a_carga("garantia"))
+
+    def test_busca_de_hora_em_hora_nao_procura(self):
+        regs = _tabela()
+        _base(regs)
+        with mock.patch.object(md, "inicio_da_carga", return_value=_t(200)[:19]), \
+                mock.patch.object(md, "_arquivos_da_carga", return_value=[]):
+            md.registrar_carga("garantia")
+            md._gravar_estado("garantia", {**md.estado()["garantia"], "marca": _t(300)})
+            with mock.patch.object(md, "_achar_apagados") as ach:
+                md.buscar(self._cli(self._sem(regs, 12)), "garantia", com_amostra=False)
+            self.assertEqual(ach.call_count, 0)
+            self.assertFalse(md.estado()["garantia"]["total_confere"])
