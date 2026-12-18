@@ -29,7 +29,7 @@ MONTAR = Path(__file__).resolve().parent / "banco_dinheiro_montar.py"
 TABELAS = {"dados_dinheiro": "lancamentos.parquet", "dados_liminar": "liminares.parquet", "dados_processo": "processos.parquet",
            "dados_dinheiro_pasta": "lancamentos_pasta.parquet"}
 INDICES = {
-    "dados_dinheiro": [("tipo", "ano", "natureza"), ("mes",), ("processo_ligado",), ("pasta_ligada",), ("camada",), ("numero_lido",)],
+    "dados_dinheiro": [("id",), ("tipo", "ano", "natureza"), ("mes",), ("processo_ligado",), ("pasta_ligada",), ("camada",), ("numero_lido",)],
     "dados_liminar": [("numero_processo",), ("pasta",), ("mes_decisao",)],
     "dados_processo": [("digitos",), ("numero_processo",)],
     "dados_dinheiro_pasta": [("pasta",), ("id",)],
@@ -57,7 +57,10 @@ VISOES = {
         sum(CASE WHEN tipo = 'resgatado' THEN valor ELSE 0 END) AS resgatado,
         sum(CASE WHEN tipo = 'despesamento' THEN valor ELSE 0 END) AS despesamento,
         sum(CASE WHEN tipo IN ('bloqueio', 'DJO sem bloqueio antes') THEN valor
-                 WHEN tipo IN ('excesso', 'desbloqueado', 'resgatado', 'despesamento') THEN -valor ELSE 0 END) AS ainda_preso
+                 WHEN tipo IN ('excesso', 'desbloqueado', 'resgatado', 'despesamento') THEN -valor ELSE 0 END) AS ainda_preso,
+        -- como no painel: zero ou negativo = não calculável no período (saiu dinheiro bloqueado antes dele)
+        sum(CASE WHEN tipo IN ('bloqueio', 'DJO sem bloqueio antes') THEN valor
+                 WHEN tipo IN ('excesso', 'desbloqueado', 'resgatado', 'despesamento') THEN -valor ELSE 0 END) > 0 AS calculavel
         FROM dados_dinheiro WHERE soma AND tipo IN ('bloqueio', 'excesso', 'DJO sem bloqueio antes', 'desbloqueado', 'resgatado', 'despesamento')
         GROUP BY ano, natureza""",
 }

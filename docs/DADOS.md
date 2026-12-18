@@ -21,7 +21,7 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `dados_dinheiro` | lançamento de dinheiro | bloqueios, DJO, desbloqueios, resgates, despesamento, garantias, liberações |
 | `dados_liminar` | liminar (a mesma lista de casos do painel) | decisão, prazos, cumprimento, situação na PBL e na planilha |
 | `dados_processo` | processo (a mesma tabela por processo para IA do painel) | bases em que aparece, liminares, prazos, dinheiro, escritório |
-| `dados_dinheiro_pasta` | lançamento e pasta ligada | consultar por pasta (o número que tem mais de uma pasta aparece em todas) |
+| `dados_dinheiro_pasta` | lançamento e pasta ligada | consultar UMA pasta. O número que tem mais de uma pasta aparece em todas, com o valor inteiro: para somar várias pastas (ranking, por escritório), use `valor * fracao` |
 | `dados_rodada` | rodada carregada (só a atual) | data das bases e conferência |
 
 ### Colunas de `dados_dinheiro`
@@ -33,10 +33,10 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `data` | data do lançamento. No banco, é a data efetiva (dia em que o dinheiro se moveu) |
 | `mes`, `ano` | mês e ano em que o painel conta o lançamento. O excesso conta no mês do bloqueio que ele desfaz |
 | `valor` | valor em reais |
-| `natureza` | Cível, Trabalhista, Tributária, Outras (no banco, pela conta judicial; no ProJuris, pela natureza da pasta) |
+| `natureza` | no banco (pela conta judicial) e no despesamento: Cível, Trabalhista, Tributária, Outras. Nas garantias e liberações do ProJuris (pela natureza da pasta): também Regulatória (ANS), Criminal e Não informada |
 | `fonte`, `id_fonte` | de onde veio o lançamento e o número do documento |
 | `numero_lido` | número do processo lido no texto do lançamento do banco |
-| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6. Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
+| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6 (a pasta também fica vazia quando o processo é mais novo que o cadastro de processos da rodada). Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
 | `camada`, `descricao_camada`, `como_ligou` | como a ligação foi feita (lista abaixo) |
 | `ligacao` | resumo da camada: `ligado`, `ligado por inferência` ou `não ligado` |
 | `camada_sem_documento` | a camada que o lançamento teria sem a ligação pelo documento (para comparar com análises antigas) |
@@ -113,7 +113,7 @@ Cada lançamento entra na primeira camada que servir:
 | `dinheiro_por_tipo` | soma por ano, natureza, tipo e grupo de ligação |
 | `dinheiro_por_processo` | soma por processo ligado, visão (banco ou ProJuris), tipo e grupo de ligação |
 | `dinheiro_por_camada` | soma por ano, natureza, tipo e camada |
-| `dinheiro_ainda_preso` | "ainda fora da empresa" pela movimentação judicial, por ano e natureza: bloqueado − excesso + DJO sem bloqueio antes − desbloqueado − resgatado − despesamento. A linha "Outras" não tem conta própria no painel (ele não a calcula pela movimentação): não use |
+| `dinheiro_ainda_preso` | "ainda fora da empresa" pela movimentação judicial, por ano e natureza: bloqueado − excesso + DJO sem bloqueio antes − desbloqueado − resgatado − despesamento. A linha "Outras" não tem conta própria no painel: não use. Valor zero ou negativo (`calculavel = falso`) = não calculável no período, como no painel (saiu dinheiro bloqueado antes dele) |
 
 ## Exemplos de consulta
 
@@ -134,8 +134,17 @@ WHERE tipo = 'resgatado' AND natureza = 'Cível' AND ano = 2026 GROUP BY ligacao
 Todo o dinheiro ligado a uma pasta, por tipo:
 
 ```sql
-SELECT d.visao, d.tipo, sum(d.valor) FROM dinheiro_completo d JOIN dados_dinheiro_pasta p ON p.id = d.id
-WHERE p.pasta = '<pasta>' GROUP BY d.visao, d.tipo;
+SELECT d.visao, d.tipo, d.ligacao, sum(d.valor) FROM dinheiro_completo d JOIN dados_dinheiro_pasta p ON p.id = d.id
+WHERE p.pasta = '<pasta>' GROUP BY d.visao, d.tipo, d.ligacao;
+```
+
+(`ligacao` separa o ligado com segurança do inferido e do provável. Para só o relacionado, acrescente `AND d.camada <= 1`.)
+
+As 20 pastas com mais bloqueio em 2026, sem contar duas vezes o número que tem mais de uma pasta:
+
+```sql
+SELECT p.pasta, sum(d.valor * p.fracao) AS bloqueado FROM dinheiro_completo d JOIN dados_dinheiro_pasta p ON p.id = d.id
+WHERE d.tipo = 'bloqueio' AND d.ano = 2026 GROUP BY p.pasta ORDER BY bloqueado DESC LIMIT 20;
 ```
 
 Liberações de liminar em 2026, como no painel (inclui o despesamento):
@@ -161,7 +170,7 @@ WHERE processo_ligado = '<número com 20 dígitos>' ORDER BY data;
 Ainda preso por natureza em 2026:
 
 ```sql
-SELECT natureza, ainda_preso FROM dinheiro_ainda_preso WHERE ano = 2026;
+SELECT natureza, ainda_preso, calculavel FROM dinheiro_ainda_preso WHERE ano = 2026 AND natureza <> 'Outras';
 ```
 
 Liminares cíveis decididas em 2026 cumpridas depois da data fatal (data vazia = nula, fica de fora sozinha):

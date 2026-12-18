@@ -272,7 +272,9 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
     T.to_parquet(saida / "lancamentos.parquet", index=False)
     # uma linha por (lançamento, pasta): o número que pertence a mais de uma pasta fica com todas (consulta por pasta)
     LP = T.loc[T.pasta_ligada != "", ["id", "pasta_ligada"]].assign(pasta=lambda d: d.pasta_ligada.str.split(";")).explode("pasta")
-    LP[["id", "pasta"]].drop_duplicates().to_parquet(saida / "lancamentos_pasta.parquet", index=False)
+    LP = LP[["id", "pasta"]].drop_duplicates()
+    LP["fracao"] = 1.0 / LP.groupby("id").pasta.transform("size")  # somar várias pastas: valor * fracao (sem contar duas vezes)
+    LP.to_parquet(saida / "lancamentos_pasta.parquet", index=False)
     # ---------- liminares (_H) e processos (tabela A para IA) ----------
     H = pickle.load(open(hpkl, "rb"))["_H"]
     lim = pd.DataFrame({
