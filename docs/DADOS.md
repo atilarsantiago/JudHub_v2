@@ -36,7 +36,7 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `natureza` | no banco (pela conta judicial) e no despesamento: Cível, Trabalhista, Tributária, Outras. Nas garantias e liberações do ProJuris (pela natureza da pasta): também Regulatória (ANS), Criminal e Não informada |
 | `fonte`, `id_fonte` | de onde veio o lançamento e o número do documento |
 | `numero_lido` | número do processo lido no texto do lançamento do banco |
-| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6 (a pasta também fica vazia quando o processo é mais novo que o cadastro de processos da rodada). Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
+| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6 (nas camadas 1 a 4 a pasta também fica vazia quando o processo é mais novo que o cadastro de processos da rodada; na camada 0 a pasta é a da garantia que casou). Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
 | `camada`, `descricao_camada`, `como_ligou` | como a ligação foi feita (lista abaixo) |
 | `ligacao` | resumo da camada: `ligado`, `ligado por inferência` ou `não ligado` |
 | `camada_sem_documento` | a camada que o lançamento teria sem a ligação pelo documento (para comparar com análises antigas) |
