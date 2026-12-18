@@ -83,8 +83,23 @@ class ProcessosTest(Base):
         self.assertEqual(um["uf_foro"], "PE")  # o que a API não traz vem do relatório pela pasta
         self.assertEqual(um["coluna_so_do_relatorio"], "x")
         novo = conv.set_index("pasta").loc[str(1000 + self.N + 1)]
-        self.assertEqual(novo["uf_foro"], "PE")  # processo novo: a UF do foro dos outros processos com o mesmo número final
+        self.assertTrue(pd.isna(novo["uf_foro"]))  # processo novo de foro sem histórico: sem UF (o painel mostra "?")
         self.assertEqual(novo["chave_processo"], _numero(self.N + 1))
+
+    def test_processos_novos_recebem_cada_um_a_sua_uf(self):
+        n = lambda i, fim: str(i).zfill(13) + fim  # noqa: E731
+        arq = self.prontas / "projuris" / "processos" / "2026-12-15.parquet"
+        r = pd.read_parquet(arq)
+        r["uf_foro"] = ["PE" if i % 2 else "CE" for i in range(self.N)]
+        r["chave_processo"] = [n(i, "8170001" if i % 2 else "8060001") for i in range(self.N)]
+        r.to_parquet(arq, index=False)
+        fins = {"9001": "8060001", "9002": "8170001", "9003": "8170001", "9004": "8060001"}
+        p = [_api_proc(int(k), pasta=k, **{"numero-processo-atual-num-ori": n(int(k), f), "data-cadastro": "2026-12-17 09:00:00.0"})
+             for k, f in fins.items()]
+        api._gravar("processo", pd.concat([api.carregar("processo"), pd.DataFrame(p).astype("string")], ignore_index=True))
+        conv = pm.converter_processos(self.prontas)[0].set_index("pasta")
+        self.assertEqual(conv.loc[list(fins), "uf_foro"].tolist(), ["CE", "PE", "PE", "CE"])
+        self.assertEqual(conv["uf_foro"].iloc[:self.N].tolist(), r["uf_foro"].tolist())  # os do relatório não mudam
 
     def test_uf_pelo_numero(self):
         arq = self.prontas / "projuris" / "processos" / "2026-12-15.parquet"
@@ -96,6 +111,9 @@ class ProcessosTest(Base):
                                       "123", None])
         # foro conhecido; foro novo de tribunal de uma UF só; foro de tribunal com duas UFs; foro novo dele; sem histórico; NIP
         self.assertEqual([None if pd.isna(x) else x for x in sai], ["PE", "PE", "PI", None, None, None, None])
+        r.loc[30:, "uf_foro"] = "CE"  # tribunal do trabalho de 2 estados com histórico só de um: foro novo fica vazio
+        r.to_parquet(arq, index=False)
+        self.assertTrue(pm.uf_pelo_numero(arq, [n(99, "5079999")]).isna().all())
         r["uf_foro"] = ["PE", "CE"] * 25  # relatório sem padrão: não usa o mapa
         r.to_parquet(arq, index=False)
         self.assertTrue(pm.uf_pelo_numero(arq, [n(99, "8170001")]).isna().all())

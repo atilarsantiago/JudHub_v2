@@ -679,8 +679,9 @@ _SEM_GRAFIA = ("pasta", "chave_processo", "numero_atual_sem_mascara", "numero_at
 
 def uf_pelo_numero(ref_arq, chaves):
     """UF do foro pelo número único do processo (20 algarismos): os de posição 14 a 20 são justiça, tribunal e foro. O mapa
-    sai do próprio relatório: a UF de 95% ou mais dos processos de cada foro (ou, no foro sem histórico, de cada tribunal).
-    Medido em 18/12/2026 nos 5.527 processos mais novos do relatório: 99,98% certo nos que têm número único. O resto
+    sai do próprio relatório: a UF de 95% ou mais dos processos de cada foro (na Justiça
+    Estadual, em que cada tribunal é de um estado só, o foro fora do mapa usa a do tribunal).
+    Medido em 18/12/2026 nos 5.527 processos mais novos do relatório: 99,96% certo nos que têm número único. O resto
     (NIP, Procon, número antigo) fica vazio. O mapa que não reproduzir 99% do próprio relatório não é usado."""
     r = pd.read_parquet(ref_arq, columns=["chave_processo", "uf_foro"]).astype("string")
     r = r[(r["chave_processo"].str.len() == 20) & r["uf_foro"].str.fullmatch("[A-Z]{2}").fillna(False)]
@@ -693,6 +694,7 @@ def uf_pelo_numero(ref_arq, chaves):
         return t.idxmax(axis=1)[(soma >= minimo) & (t.max(axis=1) >= 0.95 * soma)].to_dict() if len(t) else {}
 
     foro, tribunal = mapa(20, 5), mapa(16, 20)
+    tribunal = {k: v for k, v in tribunal.items() if k.startswith("8")}  # trabalhista e federal: tribunal de vários estados
     uf = lambda s: s.str[13:20].map(foro).astype("string").fillna(s.str[13:16].map(tribunal).astype("string"))  # noqa: E731
     prova = uf(r["chave_processo"])
     tem = prova.notna()
