@@ -42,6 +42,9 @@ __PET__const PET = c => { const v = PETM && PETM.get(String(c[1]).replace(/\D/g,
   return PETP.get(String(c[0]).split('-')[0].replace(/^0+/, '')) || v || PETS[3]; };
 const AREA = c => { const a = DIC.area[c[8]]; if (a !== 'Jurídico' || c[38] == null || !DIC.pcom) return a; const p = String(dv('pcom', c[38]) || '').trim().toUpperCase();
   return !p ? 'Jurídico' : p === 'JURÍDICO GESTÃO' ? 'Jurídico - Gestão' : p === 'JURÍDICO CADASTRO' ? 'Jurídico - Cadastro' : 'Jurídico (outros)'; };
+// lista do filtro de área: com perfis do Jurídico, entra antes deles "Jurídico (todos)" (valor 'Jurídico', que pega os três)
+const AREA_OPTS = L => { const j = L.filter(x => String(x).startsWith('Jurídico')); if (!j.length || (j.length === 1 && j[0] === 'Jurídico')) return L;
+  const k = L.findIndex(x => String(x).startsWith('Jurídico')); const r = L.filter(x => x !== 'Jurídico'); r.splice(Math.min(k, r.length), 0, ['Jurídico', 'Jurídico (todos)']); return r; };
 const AREA_OK = c => { const a = AREA(c); return a === F.area || (F.area === 'Jurídico' && String(a).startsWith('Jurídico')); };
 const AREA_EST = () => String(F.area).startsWith('Jurídico') ? 'Jurídico' : F.area;
 function avisoTP(){ document.querySelectorAll('.ntp').forEach(x => x.remove()); const sub = !!F.area && F.area !== AREA_EST();
@@ -86,7 +89,7 @@ TROCAS = [
      "opts('f_mul', MUL, F.mul, 'Todas'); opts('f_tema', TEMAS.map(t => t[0]), F.tema, 'Todos'); opts('f_pet', PETS, F.pet, 'Todos');"
      " $('w_pet').style.display = IA_TEM() ? '' : 'none';"),
     ("opts('f_area', cnt(D.C[F.foto], c => dv('area', c[8])), F.area);",
-     "opts('f_area', cnt(D.C[F.foto], c => dv('area', c[8])).concat(F.area === 'Jurídico' ? ['Jurídico'] : []), F.area);"),
+     "opts('f_area', AREA_OPTS(cnt(D.C[F.foto], c => dv('area', c[8]))), F.area);"),
     ("CHIPN = {setor:'Setor',", "CHIPN = {tema:'Tema', pet:'Petição pelo escritório', setor:'Setor',"),
     ("'busca','etapa','desf','falta','sinal','lsit'].filter(k => F[k]).length",
      "'busca','etapa','desf','falta','sinal','lsit','tema','pet'].filter(k => F[k]).length"),
