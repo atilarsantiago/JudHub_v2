@@ -9,7 +9,7 @@ Entrada (tudo da rodada):
   (despesamento ligado a processo e baixa contábil), F (bases da rodada) e _MF;
 - H.pkl: tabela de liminares da rodada (_H); IA_PROC_A.csv.gz: tabela por processo para IA; DADOS.json: totais do painel.
 
-Saída em SAIDA/: lancamentos.parquet, liminares.parquet, processos.parquet e resumo.json (com a conferência).
+Saída em SAIDA/: lancamentos.parquet, lancamentos_pasta.parquet, liminares.parquet, processos.parquet e resumo.json (com a conferência).
 
 Ligação de cada lançamento do banco a um processo do ProJuris, em camadas (cada um na 1ª que servir):
  0 documento e valor batem com a garantia da pasta (kdoc do motor; bloqueio e DJO). Lançamentos do próprio ProJuris
@@ -48,7 +48,7 @@ DETALHE_KK = {"B": "bloqueio judicial lançado pelo banco",
               "t": "desbloqueio com depósito judicial de mesmo valor em até 15 dias: o dinheiro segue preso",
               "x": "depósito judicial que é o mesmo dinheiro do desbloqueio (não soma de novo)",
               "j": "depósito judicial sem bloqueio antes", "d": "desbloqueio sem depósito: voltou para a empresa",
-              "e": "desbloqueio em até 10 dias de um bloqueio: bloqueio em excesso desfeito (fica fora das somas)",
+              "e": "desbloqueio em até 10 dias de um bloqueio: bloqueio em excesso desfeito (desconta do bloqueio no ainda preso)",
               "rv": "resgate judicial já ligado a uma liberação do ProJuris", "rp": "resgate judicial ainda sem liberação ligada"}
 GRUPO_LIB = {"r": "resgatado", "d": "desbloqueado", "p": "despesamento (foi para o adverso)", "t": "transferência para depósito judicial",
              "o": "outro motivo"}
@@ -270,6 +270,9 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
     T["ligacao"] = np.select([T.camada <= 1, T.camada <= 3], ["ligado", "ligado por inferência"], "não ligado")
     T.insert(0, "id", np.arange(1, len(T) + 1))
     T.to_parquet(saida / "lancamentos.parquet", index=False)
+    # uma linha por (lançamento, pasta): o número que pertence a mais de uma pasta fica com todas (consulta por pasta)
+    LP = T.loc[T.pasta_ligada != "", ["id", "pasta_ligada"]].assign(pasta=lambda d: d.pasta_ligada.str.split(";")).explode("pasta")
+    LP[["id", "pasta"]].drop_duplicates().to_parquet(saida / "lancamentos_pasta.parquet", index=False)
     # ---------- liminares (_H) e processos (tabela A para IA) ----------
     H = pickle.load(open(hpkl, "rb"))["_H"]
     lim = pd.DataFrame({

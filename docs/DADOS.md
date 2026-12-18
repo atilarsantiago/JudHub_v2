@@ -21,6 +21,7 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `dados_dinheiro` | lançamento de dinheiro | bloqueios, DJO, desbloqueios, resgates, despesamento, garantias, liberações |
 | `dados_liminar` | liminar (a mesma lista de casos do painel) | decisão, prazos, cumprimento, situação na PBL e na planilha |
 | `dados_processo` | processo (a mesma tabela por processo para IA do painel) | bases em que aparece, liminares, prazos, dinheiro, escritório |
+| `dados_dinheiro_pasta` | lançamento e pasta ligada | consultar por pasta (o número que tem mais de uma pasta aparece em todas) |
 | `dados_rodada` | rodada carregada (só a atual) | data das bases e conferência |
 
 ### Colunas de `dados_dinheiro`
@@ -35,7 +36,7 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `natureza` | Cível, Trabalhista, Tributária, Outras (no banco, pela conta judicial; no ProJuris, pela natureza da pasta) |
 | `fonte`, `id_fonte` | de onde veio o lançamento e o número do documento |
 | `numero_lido` | número do processo lido no texto do lançamento do banco |
-| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6. Na camada 4 é só o processo provável (não conta como ligado) |
+| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6. Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
 | `camada`, `descricao_camada`, `como_ligou` | como a ligação foi feita (lista abaixo) |
 | `ligacao` | resumo da camada: `ligado`, `ligado por inferência` ou `não ligado` |
 | `camada_sem_documento` | a camada que o lançamento teria sem a ligação pelo documento (para comparar com análises antigas) |
@@ -49,7 +50,7 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 
 **Atenção: banco e ProJuris são duas visões do mesmo dinheiro.** O bloqueio que o banco avisou é, em geral, o mesmo que
 virou garantia na pasta; o resgate do banco é, em geral, o mesmo da liberação "resgatado" do ProJuris. Some sempre
-dentro de um `tipo` (ou de uma `visao`), nunca todos os tipos juntos. O despesamento só existe pelo ProJuris (mais a
+dentro de um `tipo`, nunca tipos diferentes juntos (há entradas e saídas, e o mesmo dinheiro nas duas visões). O despesamento só existe pelo ProJuris (mais a
 baixa contábil), e por isso entra no "ainda preso" calculado pelo banco, como no painel.
 
 Vindos do banco (avisos do banco lançados no ProJuris como "movimentação financeira"):
@@ -93,8 +94,10 @@ Cada lançamento entra na primeira camada que servir:
 
 - **"Dados completos"**: use `dinheiro_completo`. Tem todo o dinheiro, inclusive o que não ligou a processo. Pela
   movimentação do banco, bate com os totais do painel. Nas garantias e liberações do ProJuris, os totais de liminar do
-  painel usam só `NOT condenacao` (a condenação aparece à parte), e as garantias contam a partir de 2022: use
-  `AND NOT condenacao AND ano >= 2022` para bater com eles. Separe pela coluna `ligacao` quando precisar mostrar quanto é ligado, inferido ou sem ligação.
+  painel usam só `NOT condenacao` (a condenação aparece à parte):
+  - garantias do painel: `tipo = 'garantia ProJuris' AND NOT condenacao AND ano >= 2022`;
+  - liberações do painel: `fonte = 'ProJuris (liberações)' AND NOT condenacao`. Atenção: o painel conta o despesamento
+    dentro das liberações; aqui ele tem tipo próprio (`despesamento`), por isso o filtro é pela `fonte`, não pelo tipo. Separe pela coluna `ligacao` quando precisar mostrar quanto é ligado, inferido ou sem ligação.
 - **"Só o que está relacionado ao processo"**: use `dinheiro_ligado` (camadas 0 e 1: documento ou número igual ao
   processo). É o mais seguro para análise por processo ou pasta. Não bate com os totais do painel, porque deixa de fora
   o que não ligou.
@@ -110,7 +113,7 @@ Cada lançamento entra na primeira camada que servir:
 | `dinheiro_por_tipo` | soma por ano, natureza, tipo e grupo de ligação |
 | `dinheiro_por_processo` | soma por processo ligado, visão (banco ou ProJuris), tipo e grupo de ligação |
 | `dinheiro_por_camada` | soma por ano, natureza, tipo e camada |
-| `dinheiro_ainda_preso` | "ainda fora da empresa" pela movimentação judicial, por ano e natureza: bloqueado − excesso + DJO sem bloqueio antes − desbloqueado − resgatado − despesamento |
+| `dinheiro_ainda_preso` | "ainda fora da empresa" pela movimentação judicial, por ano e natureza: bloqueado − excesso + DJO sem bloqueio antes − desbloqueado − resgatado − despesamento. A linha "Outras" não tem conta própria no painel (ele não a calcula pela movimentação): não use |
 
 ## Exemplos de consulta
 
@@ -126,6 +129,19 @@ Resgates cíveis de 2026, por grupo de ligação:
 ```sql
 SELECT ligacao, sum(valor) FROM dinheiro_completo
 WHERE tipo = 'resgatado' AND natureza = 'Cível' AND ano = 2026 GROUP BY ligacao;
+```
+
+Todo o dinheiro ligado a uma pasta, por tipo:
+
+```sql
+SELECT d.visao, d.tipo, sum(d.valor) FROM dinheiro_completo d JOIN dados_dinheiro_pasta p ON p.id = d.id
+WHERE p.pasta = '<pasta>' GROUP BY d.visao, d.tipo;
+```
+
+Liberações de liminar em 2026, como no painel (inclui o despesamento):
+
+```sql
+SELECT sum(valor) FROM dinheiro_completo WHERE fonte = 'ProJuris (liberações)' AND NOT condenacao AND ano = 2026;
 ```
 
 Garantias de liminar lançadas no ProJuris em 2026 (como no painel, sem condenação):

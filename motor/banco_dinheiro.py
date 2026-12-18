@@ -7,6 +7,7 @@ Tabelas (trocadas de uma vez, numa transação, só quando a conferência com o 
   dados_dinheiro   um lançamento de dinheiro por linha
   dados_liminar    uma liminar por linha (a mesma tabela de casos do painel)
   dados_processo   um processo por linha (a mesma tabela por processo para IA do painel)
+  dados_dinheiro_pasta  lançamento x pasta ligada (uma linha por pasta, quando o número tem mais de uma)
   dados_rodada     de que rodada são os dados, bases usadas e a conferência
 Visões: dinheiro_completo, dinheiro_ligado, dinheiro_por_mes, dinheiro_por_tipo, dinheiro_por_processo,
 dinheiro_por_camada, dinheiro_ainda_preso.
@@ -25,11 +26,13 @@ from . import execucao as ex
 from . import ia_tabelas
 
 MONTAR = Path(__file__).resolve().parent / "banco_dinheiro_montar.py"
-TABELAS = {"dados_dinheiro": "lancamentos.parquet", "dados_liminar": "liminares.parquet", "dados_processo": "processos.parquet"}
+TABELAS = {"dados_dinheiro": "lancamentos.parquet", "dados_liminar": "liminares.parquet", "dados_processo": "processos.parquet",
+           "dados_dinheiro_pasta": "lancamentos_pasta.parquet"}
 INDICES = {
     "dados_dinheiro": [("tipo", "ano", "natureza"), ("mes",), ("processo_ligado",), ("pasta_ligada",), ("camada",), ("numero_lido",)],
     "dados_liminar": [("numero_processo",), ("pasta",), ("mes_decisao",)],
     "dados_processo": [("digitos",), ("numero_processo",)],
+    "dados_dinheiro_pasta": [("pasta",), ("id",)],
 }
 # visões: SQL que roda igual no PostgreSQL e no SQLite (testes)
 VISOES = {

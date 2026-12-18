@@ -53,6 +53,7 @@ class BancoDinheiroTest(TestCase):
         L.to_parquet(self.p / "lancamentos.parquet", index=False)
         pd.DataFrame({"numero_processo": [_proc(1)], "pasta": ["11"], "decisao_em": ["2026-03-01"]}).to_parquet(self.p / "liminares.parquet", index=False)
         pd.DataFrame({"numero_processo": [_proc(1)], "digitos": [_proc(1)]}).to_parquet(self.p / "processos.parquet", index=False)
+        pd.DataFrame({"id": [1, 1], "pasta": ["11", "12"]}).to_parquet(self.p / "lancamentos_pasta.parquet", index=False)
         self.resumo = {"conferencia_ok": True, "conferencia": {"movimentacao": True}, "linhas": {"lancamentos": len(L)}, "bases": {}}
 
     def tearDown(self):
