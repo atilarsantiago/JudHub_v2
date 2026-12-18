@@ -18,7 +18,7 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
-from motor import atualizacao, fontes, projuris_api
+from motor import atualizacao, exportar, fontes, projuris_api
 from motor.models import Conferencia, Fonte
 
 PASSO_S = 60
@@ -174,6 +174,10 @@ class Command(BaseCommand):
             self.stdout.write(f"{timezone.localtime():%d/%m %H:%M} ProJuris (API): releitura não iniciou ({type(e).__name__})")
         if agora.minute < 2:  # uma vez por hora, mais ou menos
             fontes.limpar_copias_antigas()
+            try:
+                exportar.arrumar()  # pacotes vencidos e restos de exportação interrompida
+            except Exception as e:
+                self.stdout.write(f"exportações: não arrumei ({type(e).__name__})")
             if atualizacao.ler_trava() is None:  # nunca durante uma rodada
                 fontes.limpar_rodadas_antigas()
 

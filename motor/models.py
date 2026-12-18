@@ -1,4 +1,5 @@
 """Fontes de dados do motor e o registro de cada conferência (agendador)."""
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -90,3 +91,31 @@ class AcompanhamentoRodada(models.Model):
 
     def __str__(self):
         return self.rodada
+
+
+class Exportacao(models.Model):
+    """Pacote das bases pedido na tela Exportar bases (só Administrador). Guarda quem, quando e quais tabelas: sem dados."""
+
+    class Tipo(models.TextChoices):
+        PROJURIS = "projuris", "Só ProJuris"
+        TUDO = "tudo", "Tudo"
+
+    tipo = models.CharField(max_length=10, choices=Tipo.choices)
+    com_pessoais = models.BooleanField("com dados pessoais", default=False)
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    usuario_nome = models.CharField(max_length=150)
+    pedida_em = models.DateTimeField(default=timezone.now)
+    sinal_em = models.DateTimeField(default=timezone.now)
+    concluida_em = models.DateTimeField(null=True, blank=True)
+    situacao = models.CharField(max_length=10, default="fila")  # fila, gerando, pronta, erro, vencida
+    andamento = models.CharField(max_length=200, blank=True)
+    erro = models.CharField(max_length=300, blank=True)
+    arquivo = models.CharField(max_length=200, blank=True)
+    tamanho = models.BigIntegerField(default=0)
+    tabelas = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ["-pedida_em", "-id"]
+        default_permissions = ()
+        constraints = [models.UniqueConstraint(models.Value(1), condition=models.Q(situacao__in=["fila", "gerando"]),
+                                               name="exportacao_uma_por_vez")]

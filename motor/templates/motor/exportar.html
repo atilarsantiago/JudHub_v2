@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% block titulo %}Exportar bases · FarolJud{% endblock %}
+{% block conteudo %}
+{% if andamento %}<meta http-equiv="refresh" content="10">{% endif %}
+<div class="cartao">
+  <h2 style="margin-top:0">Exportar bases</h2>
+  <p>Gera um arquivo .zip com uma planilha CSV por tabela e um LEIA-ME com a data e o total de linhas de cada uma. Leva alguns minutos; você pode sair desta tela e voltar.</p>
+  {% if aviso %}<p class="aviso">{{ aviso }}</p>{% endif %}
+  {% if andamento %}
+    <p class="aviso"><b>Gerando</b> "{{ andamento.get_tipo_display }}", pedido por {{ andamento.usuario_nome }} às {{ andamento.pedida_em|date:"H:i" }}{% if andamento.andamento %}: {{ andamento.andamento }}{% endif %}. Esta página se atualiza sozinha.</p>
+  {% else %}
+  <form method="post">{% csrf_token %}
+    <p><label><input type="radio" name="pessoais" value="sem" checked> <b>Sem dados pessoais</b>: só categorias, situações, datas, valores, número do processo e pasta</label><br>
+    {% if pode_pessoais %}<label><input type="radio" name="pessoais" value="com"> <b>Com dados pessoais</b>: todas as colunas, inclusive nomes, CPF, dados de saúde e textos livres</label>{% endif %}</p>
+    <p style="display:flex;gap:10px;flex-wrap:wrap">
+      <button type="submit" name="tipo" value="projuris">Exportar só ProJuris</button>
+      <button type="submit" name="tipo" value="tudo">Exportar tudo</button>
+    </p>
+  </form>
+  <p class="suave">"Tudo" junta ao ProJuris a PBL, a planilha, a deliberação da alta gestão, o Pulso e as tabelas do FarolJud. O número do processo identifica o caso na consulta pública, mesmo sem o nome.</p>
+  {% endif %}
+  <h3>Últimas exportações</h3>
+  <p class="suave">Cada arquivo fica guardado por {{ dias }} dias. O pedido e cada download ficam no registro de auditoria.</p>
+  {% if lista %}
+  <table><thead><tr><th>Pedida em</th><th>Por</th><th>O quê</th><th>Dados pessoais</th><th>Situação</th><th>Tamanho</th><th></th></tr></thead><tbody>
+  {% for e in lista %}<tr><td>{{ e.pedida_em|date:"d/m/Y H:i" }}</td><td>{{ e.usuario_nome }}</td><td>{{ e.get_tipo_display }}</td><td>{% if e.com_pessoais %}com{% else %}sem{% endif %}</td>
+    <td>{% if e.situacao == "pronta" %}{% if e.tem_arquivo %}pronta{% else %}arquivo não está mais guardado{% endif %}{% elif e.situacao == "vencida" %}apagada depois de {{ dias }} dias{% elif e.situacao == "erro" %}<span class="erro">{{ e.erro }}</span>{% else %}em andamento{% endif %}</td>
+    <td>{% if e.tamanho %}{{ e.tamanho|filesizeformat }}{% endif %}</td>
+    <td>{% if e.pode_baixar %}<a class="botao" href="{% url 'motor:exportar_baixar' e.pk %}">Baixar</a>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p class="suave">Nenhuma ainda.</p>{% endif %}
+</div>
+{% endblock %}

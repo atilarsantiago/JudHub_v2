@@ -1,0 +1,152 @@
+"""Colunas que entram na exportação SEM dados pessoais (exportar.py), pelo nome exato na base (no Pulso, pelo nome simplificado:
+sem acento, minúsculo, com _ no lugar do resto).
+
+Coluna que não está aqui fica de fora: o erro possível é faltar coluna. Nunca pôr aqui nome, documento, diagnóstico,
+tratamento, tema do caso, dado trabalhista nem texto digitado livremente. Antes de acrescentar, conferir os valores na base
+inteira, não numa amostra.
+"""
+
+# pasta e número do processo: só algarismos e pontuação; CPF formatado não passa
+CHAVES = frozenset("""
+chave_processo digitos n_cnj_do_processo n_do_processo numero-sem-mascara numero_atual_sem_mascara numero_lido
+numero_processo numero_requisicao numerobloqueio numeroliminar numeroprocessoprincipal pasta
+pasta-anterior-custom pasta_2 pasta_anterior pasta_ligada pasta_projuris pasta_universo pastaprojuris
+pastas_projuris pbl_processo_principal processo_ligado
+""".split())
+
+# código do caso no Pulso (letras, hífen e algarismos)
+CODIGOS = frozenset("""
+codigo codigo_do_caso codigo_do_caso_pai codigo_do_pai
+""".split())
+
+# número de registro do sistema de origem: só algarismos
+IDS = frozenset("""
+id id-bloqueio-custom id-competencia-lancamento id-distribuicao-integracao id-especie-custom
+id-forma-pagamento id-garantia id-gestao-escritorio id-imovel id-item-lancamento
+id-item-lancamento-numero id-manifestacao-custom id-metodo-atualizacao id-motivo-liberacao id-processo
+id-processo-evento id-processo-garantia id-processo-garantia-liberacao id-processo-hon-par-tip-val
+id-processo-honorario id-processo-lancamento id-processo-objeto id-processo-quitacao
+id-publicacao-id-publicacao id-requisicao id-requisicao-garantia id-requisicao-garantia-list
+id-requisicao-lancamento id-requisicao-quitacao id-status-segura-custom id-tipo-bloqueio-custom
+id-tipo-pagamento-custom id_fonte id_liminar idbloqueio idetapa idheranca idliminar idlista idmedida
+idmedidaheranca idpeticao idprocesso n_do_andamento_no_projuris pbl_id_do_registro
+""".split())
+
+# só a data (e a hora); o texto que vier junto é cortado
+DATAS = frozenset("""
+mes mes_decisao
+aberto_em abre_em atualizada_em cancelada_em com_garantia_desde criada_em criadoem cumprida_em
+cumprimento_integral_em cumprimento_parcial_em data data-base-correcao data-base-juros data-cadastro
+data-cumprimento data-devida data-encerramento data-estorno data-fim data-final data-final-text data-id-evento
+data-inclusao data-inicio data-liberacao data-pagamento data-pagamento-list data-realizacao
+data-receb-liminar-custom data-vencimento data_analise_fundamento data_da_analise_do_processo
+data_da_autorizacao data_da_baixa_provisoria data_da_citacao_intimacao_da_liminar data_da_concessao_da_liminar
+data_da_conclusao data_da_conclusao_envio_para_jc data_da_decisao data_da_distribuicao data_da_finalizacao
+data_da_liminar data_da_liminar_data_de_citacao data_da_liminar_data_de_recebimento data_da_negativa
+data_da_realizacao data_da_requisicao data_da_revogacao data_da_ultima_aprovacao data_da_ultima_captura
+data_da_ultima_execucao data_da_ultima_movimentacao data_de_cadastro data_de_cadastro_plataforma
+data_de_citacao data_de_compensacao data_de_conclusao_desejada data_de_deliberacao data_de_envio_para_area
+data_de_envio_para_as_areas data_de_inclusao_inicio_da_vigencia data_de_inicio data_de_inicio_da_multa
+data_de_inicio_da_vigencia data_de_lancamento data_de_pagamento_entrada data_de_retorno
+data_de_solicitacao_p_i data_de_vencimento_desabilitado data_de_vencimento_premio data_deliberacao
+data_deliberacao_2 data_do_bloqueio data_do_cancelamento data_do_envio_para_area data_do_estorno
+data_do_fato_gerador data_do_inicio_do_monitoramento data_do_input data_do_monitoramento data_do_pagamento
+data_do_processo_principal data_do_recebimento_da_base data_do_ultimo_envio_para_aprovacao data_do_vencimento
+data_do_vencimento_fim_da_vigencia data_efetiva data_efetiva_do_encerramento
+data_encerramento_efetivo_tribunal_orgao data_encerramento_no_projuris data_evento data_fatal data_fim
+data_inicio data_liberacao data_pre_cadastro data_reabertura data_recebimento data_recebimento_liminar
+data_recebimento_no_juridico data_recebimento_planner data_retorno dataagendamento databacklog databloqueio
+datacitacao datacitacaobloqueio datacitacaoliminar dataconsulta datacumprimento datadesbloqueiofavorhapvidandi
+datadistribuicao datadistribuicaobloqueio datadistribuicaoliminar dataenvio dataenvioetapa
+datahorafimprocessamento datahorainicioprocessamento datainiciotratativa datanegativa datapeticao
+datapreenchimentoform datapriorizado datarecebimentoliminar datasanitizacao decisao_em editandodesde
+encerrado_em escritorio_primeira_solicitacao_em escritorio_ultima_concluida_em
+escritorio_ultima_solicitacao_em garantias_lidas_em jc_data_da_peticao_nos_autos jc_data_de_cadastro_projuris
+liberada_para_a_area_em liminar_recebida_em menor_vencimento_das_pendentes modificadoem nao_cumprida_em
+pbl_citacao pbl_data_do_bloqueio pbl_distribuicao pbl_envio_a_etapa_atual pbl_inicio_da_tratativa
+pbl_recebimento_da_liminar prazo prazo_da_tarefa_em_curso prazo_de_entrega prazo_fatal_pagamentos prazo_final
+prazo_judicial prazo_operacional prazo_que_vale prazofinalparacumprimento primeira_decisao primeiro_bloqueio
+primeiro_cumprimento_em recebida_em ultima-modificacao ultima_decisao ultima_devolucao_em ultima_modificacao
+ultimo_bloqueio vencimento_aprovacao vencimento_execucao vencimento_retorno_informacoes
+""".split())
+
+# valores, prazos e quantidades: só o número
+NUMEROS = frozenset("""
+ano ano_da_liminar ano_do_processo bloqueado_2026 bloqueado_desde_corte bloqueio_lancado_pelo_banco
+bloqueios_qtd camada camada_sem_documento ciclo_n condenacao_bloqueada deposito_judicial
+desbloqueado_voltou_direto despesamento_foi_para_o_adverso dias_corridos_apos_data_fatal dias_parados
+dias_uteis_decisao_ate_cumprimento escritorio_requisicoes_abertas escritorio_requisicoes_qtd
+escritorio_ultima_dias_corridos fracao garantias_ativas_quantidade garantias_em_conta_judicial
+garantias_quantidade liberacao_desbloqueio liberacao_resgate_judicial liminares_desde_corte
+liminares_sem_desfecho maior_valor_em_conta_do_periodo n_da_obrigacao n_de_devolucoes
+n_de_entregas_parciais n_de_perguntas novadiferencacustociclo obrigacoes_cumpridas obrigacoes_nao_cumpridas
+obrigacoes_pendentes obrigacoes_total parcela parcela-conciliacao pbl_bloqueio_assistencial
+pbl_bloqueio_nao_assistencial pbl_prazo_em_horas pbl_valor_do_risco_de_bloqueio percentual-bain-custom
+percentual-vendedor-custom percentual_bain percentual_de_perda percentual_vendedor posicao_na_priorizacao
+prazo_de_cumprimento prazo_juiz_horas prazo_resposta_dias_uteis qtd qtd_dias_bloqueio_vs_deliberacao
+qtde_dias_cadastro_vs_deliberacao qtde_dias_recebimento_vc_retorno qtde_dias_recebimento_vs_deliberacao
+qtde_dias_recebimento_vs_retorno qtde_horas_prazo_de_cumprimento_vs_citacao resgatado_voltou_do_deposito
+total_das_garantias total_juros_inicial total_quitacoes valor valor-assintencial-custom
+valor-bain-custa-custom valor-bain-custom valor-comprador valor-devido valor-estornado valor-liberado
+valor-maximo-multa-custom valor-multa-custom valor-n-assistencial-custom valor-ordem valor-pago
+valor-pago-list valor-pedido-atual valor-perda-remota-atual valor-possivel-atual valor-premio-liq
+valor-provavel-atual valor-realizado valor-referencia valor-resgatado valor-resp-vendedor
+valor-vend-custa-custom valor-vendedor-custom valor_assistencial valor_bain valor_bloqueado valor_bloqueio
+valor_comprador valor_da_astreinte_por_dia_r valor_da_causa valor_da_causa_2 valor_da_garantia
+valor_da_garantia_bloqueado_djo_r valor_da_multa valor_da_ordem valor_da_ordem_r valor_da_provisao
+valor_devido valor_do_bloqueio valor_do_ciclo_r valor_do_custo_efeitvo valor_do_custo_efetivo
+valor_do_maior_risco valor_do_premio_liquido valor_do_risco_original valor_em_risco_r valor_estorno
+valor_liberado valor_liberado_2 valor_maximo_da_multa valor_medio_de_condenacao valor_multa
+valor_nao_assistencial valor_nao_assistencial_r valor_pago valor_pedido valor_perda_possivel
+valor_perda_provavel valor_perda_remota valor_perda_remota_atualizado valor_possivel_atualizado
+valor_provavel_atualizado valor_resgatado valor_risco_atualizado valor_vendedor valorbloqueioassistencial
+valorbloqueionaoassistencial valorcausa valorciclo valordesbloqueadofavorhapvidandi valorpossivelresgate
+valorriscobloqueio
+""".split())
+
+# situações, marcas e setores: os valores passam por exportar.valores_liberados
+CATEGORIAS = frozenset("""
+id-evento-disparado-evento
+acao_contabil acaobloqueio acaoliminar achado ainda_sem_pasta area area_escolhida_na_triagem
+area_final arquivado ativo-indenizatorio ativo_indenizatorio atual atualmentecom bases bloq_ou_liminar
+bloqueado bloquear cadastro_herdado_do_principal casosensivel categorias_de_requisicoes
+classificacao_do_processo classificacao_grupo classificacaobloqueio classificacaodespesamentoresgate
+classificacaoliminar cnj_valido codigo_motor como_casou como_ligou condenacao condutadespesamentoresgate
+confidencial consta_garantia_a_ser_liberada criterio_de_classificacao_do_processo cumprida_no_prazo cumprido
+cumprimento_da_liminar cumprimento_no_prazo decisao decisaofavoravel decretar_sigilo deliberacao_alta_gestao
+descricao_camada desfecho desfecho_ultima_liminar detalhe_tipo devolvido disparado_pelo_evento em_conferencia
+embargos_a_execucao encerrado escritorio_ultima_dias_conta escritorio_ultima_situacao escritorio_ultima_tipo
+esta_em_outra_aba estado estornado etapa etapa_atual etapa_do_caso etapa_esteira etapa_ultima_liminar
+etapaconcluida evento exito exito_do_processo fase_atual fila_da_tarefa fila_kanban finalizacao finalizado
+fonte forma_de_pagamento garantia garantia_deposito_a_ser_liberado grau_de_urgencia
+id-acao-contabil-acao-contabil id-encerramento-encerramento id-especie-custom-nome id-evento-evento
+id-forma-pagamento-forma-pag id-garantia-garantia id-manifestacao-custom-nome id-metodo-atualizacao-met-atu
+id-motivo-liberacao-motivo-lib id-natureza-natureza id-periodicidade-custom-nome id-status-liminar-custom-nome
+id-status-segura-custom-nome id-tipo-acao-tipo-acao id-tipo-bloqueio-custom-nome id-tipo-civel-custom-nome
+id-tipo-liminar-custom-nome id-tipo-pagamento-custom-nome id-unidade-organizacional-cent
+id-vertical-custom-nome item-quitacao item_quitacao jc_cadastrado_no_projuris jc_movimentado_pbl
+jc_tipo_de_evidencia kanban_fila liberada liberar ligacao liminarencerrada lista listar-andamento
+listar_como_andamento manifestacao_tempestiva metodo_de_atualizacao moeda
+momiventado_pbl_ou_projuris montante-integral montante_integral motivo-estorno motivo_da_liberacao
+motivo_do_estorno motivo_encerramento motivobloqueioencerrado motivoliminarencerrada
+movimentado_pbl_ou_projuris multiplas-parcelas na_pbl na_planilha na_pulso nao_pode_esperar natureza
+natureza_financeira natureza_rotulo o_que_falta ocorrenciabloqueio ongoing ongoing_final operacao origem
+outro_desfecho pago parametro_data_fato_gerador parcelamento pasta_pelo_universo pasta_situacao pbl pbl_area
+pbl_classificacao pbl_com_quem pbl_como pbl_natureza pbl_ocorrencia_do_bloqueio pbl_risco_de_bloqueio
+pbl_setor pbl_sinal pbl_situacao_validada pbl_status pbl_ultima_etapa pedido_de_liminar
+pedido_de_obrigacao_de_fazer perfildestino perfilorigem periodicidade_da_multa periodicidade_multa
+planilha_acervo planilha_kanban planilha_setor planilha_situacao planilha_situacao_ultima_liminar
+polo-acao-custom polo_da_acao possui-seguro-garantia prioridade projuris projuris_ou_nao_projuris provisionar
+proximo pulso pulso_caso_aberto pulso_etapa realizado recolhimento-legal recolhimento_legal reincidente
+reivindicacao relevante renovacao resp-compartilhada resultado risco_processual_grave riscobloqueio riscomulta
+safra_anterior_a_ago_26 segredo_de_justica sem_projuris setor setor_area_corrigida setor_final
+setor_pbl_de_para situacao situacao_do_prazo situacao_pasta soma status status_2 status_da_liminar
+status_da_liminar_rotulo status_da_ultima_captura status_de_liberacao_em_andamento_cumprir status_do_caso
+status_operacional_da_obrigacao_de_fazer status_seguro_garantia statusetapa statusgeral statusheranca
+statusoperacional subtipo subtipo_do_caso tem-aplicacao-multa-custom tem_aplicacao_de_multa tem_teto_da_multa
+tipo tipo-lancamento tipo_classificacao_civel tipo_de_acao tipo_de_bloqueio tipo_de_classificacao
+tipo_de_evidencia tipo_de_liminar tipo_de_processo tipo_de_vinculo tipo_do_caso tipo_liminar_bloqueio
+tipo_liminar_bloqueio_2 tipo_requisicao tipo_status_da_producao uf_foro ufoab ufoabbloqueio ufoabliminar
+ultimaetapaconcluida unidade_organizacional unidade_organizacional_centralizadora universo_como_casou
+universo_origem urgente validacao_setor vencida vencido_pelo_prazo_que_vale vertical vice_presidencia visao
+""".split())
