@@ -316,7 +316,12 @@ class BuscaDeHoraEmHoraTest(TestCase):
         (api.arq_base("processo")).write_bytes(b"estragado")
         for inteira in (False, True):
             cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=_Filtra({}), dormir=lambda s: None)
-            r = api.releitura(cliente=cli, inteira=inteira)
+            ok = {"lidos": 1, "completo": True}
+            api._gravar("evento", pd.DataFrame({"id-processo-evento": ["1"]}).astype("string"))
+            ev._gravar_estado(desde="2026-12-10")
+            with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("processo", "evento")}), \
+                    mock.patch.object(ev, "reler_janela", return_value=ok):
+                r = api.releitura(cliente=cli, inteira=inteira)
             self.assertTrue(r["processo"]["erro"], inteira)
             self.assertTrue(r["evento"]["completo"], inteira)
 
