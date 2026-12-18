@@ -677,7 +677,7 @@ COLUNAS_DO_MOTOR["processos"] = (
 # processos novos, de hora em hora pela busca de novidades. Mais velha que isto, fica o relatório.
 MAX_DIAS_PROCESSOS = 4  # pelas modificações, de madrugada nos dias de semana: na segunda vale a passada de sexta
 MAX_DIF_PROCESSOS = 0.005  # processos cadastrados até a data do relatório: diferença máxima de contagem (fração)
-# processos cadastrados depois do relatório sem número único ficam sem UF (a API de processo não traz): acima disto, fica o relatório
+# processos cadastrados depois do relatório sem número único e sem desdobramento lido ficam sem UF: acima disto, fica o relatório
 MAX_NOVOS_SEM_UF = 300
 
 
@@ -816,8 +816,8 @@ def conferir_processos(prontas, conv, ignorar=()):
         cols[c] = round(float(igual.mean()), 5) if len(m) else 0.0
         if cols[c] < MIN_IGUAIS:
             problemas.append(f"processos.{c}: só {cols[c]:.1%} igual ao relatório")
-    # processos cadastrados depois do relatório: entram com o que a API traz. A UF sai do número do processo; sem número
-    # único, fica vazia (no painel, UF "?"). Fase e foro (do desdobramento, que a API de processo não traz) ficam vazios
+    # processos cadastrados depois do relatório: entram com o que a API traz. A UF sai do número do processo ou, sem número
+    # único, do desdobramento atual; sem os dois, fica vazia (no painel, UF "?"). Fase e foro (do desdobramento, que a API de processo não traz) ficam vazios
     novos = conv[conv["data_de_cadastro"] >= ate]
     sem_uf = int(novos["uf_foro"].isna().sum()) if "uf_foro" in novos.columns else 0
     if sem_uf > MAX_NOVOS_SEM_UF:  # o painel por UF ficaria torto: espera um relatório mais novo

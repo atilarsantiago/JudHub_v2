@@ -465,13 +465,13 @@ SUFIXO_MODIFICADOS = " (modificados)"
 
 
 def _modificados(cli, servicos, resumo, prazo_fim, livre, para_busca=False, com_processo=True):
-    """As mudanças por ordem de última modificação de cada tabela com base (as do motor primeiro, processo por último).
+    """As mudanças por ordem de última modificação de cada tabela com base (as do motor primeiro, depois processo, depois os PARCIAIS).
     Erros ficam por tabela; rede/extração param as seguintes. com_processo: também os processos e os PARCIAIS (que não estão em
     'servicos', lidos à parte) — só no pedido sem nomes e fora da busca de hora em hora."""
     from . import projuris_api_modificados as md
     alvo = [s for s in md.SERVICOS if arq_base(s).is_file()
             and ((s in servicos and s != "processo") or ((s == "processo" or s in PARCIAIS) and com_processo))]
-    alvo.sort(key=lambda x: (x not in PRIORIDADE, x == "processo"))
+    alvo.sort(key=lambda x: (x not in PRIORIDADE, x in PARCIAIS, x == "processo"))  # falha num parcial não tira os processos da vez
     for s in alvo:
         nome = s + SUFIXO_MODIFICADOS
         if prazo_fim is not None and time.monotonic() > prazo_fim:
@@ -484,7 +484,7 @@ def _modificados(cli, servicos, resumo, prazo_fim, livre, para_busca=False, com_
         except DadosInconsistentes as e:
             resumo[nome] = {"recebidos": 0, "completo": False, "erro": str(e)[:300]}
         except (FalhaApi, ApiIndisponivel) as e:
-            opc = para_busca or s in OPCIONAIS  # processo: o último da fila; a falha fica com ele
+            opc = para_busca or s in OPCIONAIS  # processo e parciais: os últimos da fila; a falha fica com eles
             resumo[nome] = {"recebidos": 0, "completo": False, "erro" if opc else "aviso": str(e)[:300]}
             if not opc:
                 e.resumo = resumo
