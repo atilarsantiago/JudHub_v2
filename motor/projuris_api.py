@@ -399,14 +399,19 @@ class Cliente:
             pass  # PJ002 ao fechar sessão já fechada, ou fora do ar: não é erro (a sessão expira no ProJuris)
         self.sessao = None
 
-    def pagina(self, servico, start=0, decrescente=False, ordenar=None, limite=None):
+    def pagina(self, servico, start=0, decrescente=False, ordenar=None, limite=None, mod_desde=None):
         """Uma página (até 50) da tabela inteira, em ordem crescente de ID, a partir da posição start.
         Teste ao vivo (17/12/2026): os serviços financeiros IGNORAM o filtro por ID (como os eventos), mas respeitam a
-        ordem; o <total> é o da tabela inteira e vem dentro de cada registro."""
+        ordem; o <total> é o da tabela inteira e vem dentro de cada registro.
+        mod_desde (datetime.date): só os modificados desse dia em diante (o <total> passa a ser o deles). Teste ao vivo
+        (18/12/2026): o filtro por ULTIMA_MODIFICACAO vale sem o ctx, com a data em DD/MM/AAAA, e ">" exclui o dia."""
         _nao_pausado()  # pausado no meio de uma busca: para aqui (o trecho deste serviço vem de novo na próxima busca)
         self.ultimo_total = None
         ws, ctx, campo, el = SERVICOS[servico]
         filtro = '{gA:[{c:{ctx:"%s",o:">",f:"%s",v1:"0",vc:"0"}}]}' % (ctx, campo)
+        if mod_desde is not None:
+            vespera = (mod_desde - dt.timedelta(days=1)).strftime("%d/%m/%Y")
+            filtro = '{gA:[{c:{f:"ULTIMA_MODIFICACAO",o:">",v1:"%s",vc:"%s"}}]}' % (vespera, vespera)
         pedido = (f"<impl:LazyListaRequest><{el}><dir>{'DESC' if decrescente else 'ASC'}</dir>"
                   f"<sort>{ordenar or campo}</sort><filtro>{escape(filtro)}</filtro><paginate>true</paginate>"
                   f"<start>{start}</start><limit>{limite or POR_PAGINA}</limit></{el}></impl:LazyListaRequest>")
@@ -444,7 +449,6 @@ class Cliente:
 DIAS_RELEITURA_INTEIRA = (5, 6)
 PRAZO_MODIFICADOS_S = 90 * 60
 SUFIXO_MODIFICADOS = " (modificados)"
-SO_DE_MADRUGADA = {"processo"}  # ~28 s por página na ordem por modificação: não cabe na busca de hora em hora
 
 
 def _modificados(cli, servicos, resumo, prazo_fim, livre, para_busca=False, com_processo=True):
@@ -453,8 +457,7 @@ def _modificados(cli, servicos, resumo, prazo_fim, livre, para_busca=False, com_
     'servicos', lidos à parte) — só no pedido sem nomes e fora da busca de hora em hora."""
     from . import projuris_api_modificados as md
     alvo = [s for s in md.SERVICOS if arq_base(s).is_file()
-            and ((s in servicos and s != "processo") or (s == "processo" and com_processo))
-            and not (para_busca and s in SO_DE_MADRUGADA)]
+            and ((s in servicos and s != "processo") or (s == "processo" and com_processo))]
     alvo.sort(key=lambda x: (x not in PRIORIDADE, x == "processo"))
     for s in alvo:
         nome = s + SUFIXO_MODIFICADOS
@@ -722,6 +725,11 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
     com_eventos = _eventos_no_pedido(servicos)
     com_modificados = True
     servicos = [s for s in (servicos or _com_base()) if s not in DECRESCENTES]
+    from . import projuris_api_modificados as md
+    # processos: os novos também têm data de modificação, então o filtro por ela traz novos e mudados (a busca em ordem
+    # de ID, lá no fim da tabela de 306 mil, passou a estourar o tempo em 18/12/2026 e levava os eventos junto)
+    pelo_filtro = [s for s in servicos if md.pelo_filtro(s)]
+    servicos = [s for s in servicos if s not in pelo_filtro]
     fim = time.monotonic() + prazo_s if prazo_s else None
     sem_base = [s for s in servicos if not arq_base(s).is_file()]
     if sem_base:
@@ -849,6 +857,17 @@ def incremental(servicos=None, cliente=None, max_paginas=200, prazo_s=None, curt
                 resumo[ev.S] = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0,
                                 "maior_id": None, "completo": False, "diferenca_total": None,
                                 "erro": f"{type(e).__name__}: {e}"[:300]}
+        for s in pelo_filtro:  # por último, com o tempo que sobrar: o que não der continua na próxima vez
+            vazio = {"antes": None, "recebidos": 0, "esperados": None, "depois": None, "paginas": 0, "maior_id": None,
+                     "completo": False, "diferenca_total": None}
+            try:
+                if not com_modificados or (fim is not None and time.monotonic() > fim):
+                    resumo[s] = vazio
+                    continue
+                r = md.buscar(cli, s, prazo_fim=fim, livre=livre, com_amostra=False)
+                resumo[s] = {**vazio, **r, "recebidos": r["mudados"], "depois": _linhas(s)}
+            except Exception as e:  # noqa: BLE001 — opcional: a falha fica com ele
+                resumo[s] = {**vazio, "erro": f"{type(e).__name__}: {e}"[:300]}
     finally:
         try:
             cli.sair()

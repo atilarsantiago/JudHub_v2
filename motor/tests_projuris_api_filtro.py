@@ -1,0 +1,184 @@
+"""Processos pelo filtro de última modificação. Sem rede: ProjurisFalso que, como o de verdade (teste ao vivo de
+18/12/2026), respeita o filtro sem ctx, com a data em DD/MM/AAAA e ">" excluindo o próprio dia."""
+import datetime as dt
+import io
+import re
+from unittest import mock
+
+import pandas as pd
+from django.test import SimpleTestCase, TestCase
+
+from motor import projuris_api as api
+from motor import projuris_api_eventos as ev
+from motor import projuris_api_modificados as md
+from motor import projuris_api_motor as pm
+from motor import tests_projuris_api as tpa
+from motor.tests_projuris_api import SEN, USU, _resp
+from motor.tests_projuris_api_modificados import _com_modificados
+
+HOJE = dt.datetime.combine(dt.date.today(), dt.time(0, 0))
+
+
+def _t(horas):
+    """'horas' antes da meia-noite de hoje (nunca no futuro, a qualquer hora em que o teste rode)."""
+    return (HOJE - dt.timedelta(hours=horas)).strftime("%Y-%m-%d %H:%M:%S") + ".0"
+
+
+class _Filtra:
+    """{id: (data de modificação, valor)}; respeita o filtro por data, a ordem e a página."""
+
+    def __init__(self, regs, mudar=None, cair=()):
+        self.regs, self.mudar, self.cair, self.pedidos = dict(regs), mudar, cair, []
+
+    def __call__(self, req, timeout=None, context=None):
+        corpo = req.data.decode("utf-8").replace("&quot;", '"').replace("&gt;", ">")
+        if "IniciarSessao" in corpo:
+            return io.BytesIO(_resp("<ns:IniciarSessaoResponse><session>sess-1</session></ns:IniciarSessaoResponse>"))
+        if "EncerrarSessao" in corpo:
+            return io.BytesIO(_resp('<soapenv:Fault><faultstring>PJ002 sessão inválida</faultstring></soapenv:Fault>'))
+        self.pedidos.append(corpo)
+        if any(c in req.full_url for c in self.cair):
+            raise api.FalhaApi("HTTP 503")
+        start = int(re.search(r"<start>(\d+)</start>", corpo).group(1))
+        lim = int(re.search(r"<limit>(\d+)</limit>", corpo).group(1))
+        m = re.search(r'f:"ULTIMA_MODIFICACAO",o:">",v1:"(\d\d)/(\d\d)/(\d{4})"', corpo)
+        ids = sorted(self.regs)
+        if m:
+            assert "ctx" not in corpo, "com o ctx o ProJuris ignora o filtro"
+            if self.mudar:
+                self.mudar(self, start)
+            d = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+            ids = [i for i in self.regs if self.regs[i][0][:10] > d]
+            ids.sort(key=lambda i: (self.regs[i][0], i), reverse=True)
+        sel = ids[start:start + lim]
+        if not sel:
+            return io.BytesIO(_resp("<soapenv:Fault><faultstring>Consulta não retornou registros.</faultstring>"
+                                    "</soapenv:Fault>"))
+        x = "".join(f"<processo-response><id-processo>{i}</id-processo><ultima-modificacao>{self.regs[i][0]}"
+                    f"</ultima-modificacao><status>{self.regs[i][1]}</status><total>{len(ids)}</total>"
+                    "</processo-response>" for i in sel)
+        return io.BytesIO(_resp(f"<ns:LazyListaResponse>{x}</ns:LazyListaResponse>"))
+
+
+def _base(regs, **extra):
+    api._gravar("processo", pd.DataFrame([{"id-processo": str(i), "ultima-modificacao": t, "status": str(v), **extra}
+                                          for i, (t, v) in sorted(regs.items())]).astype("string"))
+
+
+def _tabela(n):
+    return {i: (_t(n - i + 1), f"v{i}") for i in range(1, n + 1)}  # o ID maior, o mais novo; um por hora
+
+
+class FiltroTest(SimpleTestCase):
+    setUp, tearDown = _com_modificados, tpa.ProjurisApiTest.tearDown
+
+    def _cli(self, srv):
+        c = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        c.entrar()
+        return c
+
+    def _buscar(self, srv, **k):
+        with mock.patch.object(api, "_renovar_trava"):
+            return md.buscar(self._cli(srv), "processo", **k)
+
+    def test_traz_novos_e_mudados_sem_ler_a_tabela(self):
+        regs = _tabela(2000)
+        _base(regs)
+        srv = _Filtra(regs)
+        srv.regs[5] = (_t(0.5), "mudou")  # antigo mudado
+        srv.regs[2001] = (_t(0.2), "novo")
+        md._gravar_estado("processo", {"marca": _t(3)})
+        r = self._buscar(srv)
+        self.assertTrue(r["completo"], r)
+        self.assertEqual(r["mudados"], 2)
+        b = api.carregar("processo")
+        self.assertEqual(b["id-processo"].astype(int).tolist(), list(range(1, 2002)))  # em ordem, um por ID
+        b = b.set_index("id-processo")["status"]
+        self.assertEqual((b["5"], b["2001"], b["6"]), ("mudou", "novo", "v6"))
+        self.assertEqual(md.estado()["processo"]["marca"], _t(0.2)[:19])
+        self.assertLessEqual(len(srv.pedidos), 3)  # uma página de mudanças e o total da tabela
+
+    def test_varias_paginas_com_mudanca_no_meio_e_continuacao(self):
+        regs = _tabela(400)
+        _base({i: (_t(5000), "velho") for i in regs})
+
+        def mudar(s, start):
+            if start:
+                s.regs[900 + start] = (_t(0.01), "no meio")  # chega durante a leitura: empurra a lista para baixo
+        srv = _Filtra(regs, mudar=mudar)
+        md._gravar_estado("processo", {"marca": _t(390)})
+        r = self._buscar(srv, max_paginas=3)
+        self.assertFalse(r["completo"])
+        self.assertEqual(md.estado()["processo"]["marca"], _t(390))  # a marca só anda no fim
+        r = self._buscar(srv)
+        self.assertTrue(r["completo"], r)
+        b = api.carregar("processo").set_index("id-processo")["status"]
+        self.assertEqual([i for i in range(12, 401) if b[str(i)] != f"v{i}"], [])  # nenhum pulado
+
+    def test_sem_novidade_e_resposta_vazia(self):
+        regs = _tabela(50)
+        _base(regs)
+        md._gravar_estado("processo", {"marca": _t(1)[:19]})
+        r = self._buscar(_Filtra(regs))
+        self.assertTrue(r["completo"], r)
+        self.assertEqual((r["mudados"], md.estado()["processo"]["marca"]), (0, _t(1)[:19]))
+        r = self._buscar(_Filtra({}))  # o registro da marca teria de voltar: vazio é falha do ProJuris, não "em dia"
+        self.assertFalse(r["completo"], r)
+        self.assertEqual((len(api.carregar("processo")), md.estado()["processo"]["marca"]), (50, _t(1)[:19]))
+
+    def test_coluna_so_da_carga_fica_e_tipos_iguais_aos_do_pandas(self):
+        regs = _tabela(30)
+        _base(regs, **{"so-da-carga": "x"})
+        antes = api.carregar("processo")
+        novos = [{"id-processo": "7", "status": "a", "ultima-modificacao": _t(0)},
+                 {"id-processo": "31", "status": "b", "ultima-modificacao": _t(0), "coluna-nova": "z"}]
+        md._juntar("processo", novos, ["id-processo", "status", "ultima-modificacao", "coluna-nova"])
+        b = api.carregar("processo")
+        self.assertEqual(b.dtypes[list(antes.columns)].astype(str).tolist(), antes.dtypes.astype(str).tolist())
+        b = b.set_index("id-processo")
+        self.assertEqual(b.loc["7", "so-da-carga"], "x")
+        self.assertTrue(pd.isna(b.loc["31", "so-da-carga"]))
+        self.assertEqual((b.loc["31", "coluna-nova"], b.loc["7", "status"], len(b)), ("z", "a", 31))
+
+    def test_em_dia_so_com_cobertura_e_total(self):
+        _base(_tabela(1000))
+        bom = {"marca": _t(1), "cobre_desde": "2026-12-14 22:05:30", "carga_desde": "2026-12-15 19:04:21",
+               "completa_em": "2026-12-18T10:00:00", "iniciada_em": "2026-12-18T09:59:00", "total_geral": 1000}
+        md._gravar_estado("processo", bom)
+        with mock.patch.object(pm, "releitura_feita", side_effect=pm.SemDados("nunca")):
+            self.assertEqual(pm.em_dia("processo"), "2026-12-18")
+            for ruim in ({"cobre_desde": "2026-12-15 18:30:00"}, {"total_geral": 900}, {"total_geral": None},
+                         {"carga_desde": None}, {"completa_em": None}, {"incerta": True}):
+                md._gravar_estado("processo", {**bom, **ruim})
+                with self.assertRaises(pm.SemDados, msg=ruim):
+                    pm.em_dia("processo")
+
+
+class BuscaDeHoraEmHoraTest(TestCase):
+    setUp, tearDown = _com_modificados, tpa.ProjurisApiTest.tearDown
+
+    def _rodar(self, srv):
+        api._gravar("evento", pd.DataFrame({"id-processo-evento": ["1"]}).astype("string"))
+        ev._gravar_estado(desde="2026-12-10")
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        novos = {"antes": 1, "recebidos": 4, "esperados": 5, "depois": 5, "paginas": 1, "maior_id": 5, "completo": True,
+                 "diferenca_total": None}
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("processo", "evento")}), \
+                mock.patch.object(ev, "buscar_novos", return_value=novos) as b:
+            c = api.atualizar_antes_do_motor(cliente=cli)
+        self.assertEqual(b.call_count, 1)  # os eventos vêm, com ou sem os processos
+        return c.detalhe["servicos"]
+
+    def test_processo_fora_do_ar_nao_leva_os_eventos(self):
+        _base(_tabela(10))
+        s = self._rodar(_Filtra(_tabela(10), cair=("ProcessoWS",)))
+        self.assertTrue(s["evento"]["completo"])
+        self.assertIn("FalhaApi", s["processo"]["erro"])
+
+    def test_processo_completo_na_busca(self):
+        regs = _tabela(10)
+        _base(regs)
+        srv = _Filtra({**regs, 11: (_t(0.1), "novo")})
+        s = self._rodar(srv)
+        self.assertEqual((s["processo"]["completo"], s["processo"]["recebidos"], s["processo"]["depois"]), (True, 1, 11))
+        self.assertTrue(all("ULTIMA_MODIFICACAO" in p or "<start>0</start>" in p for p in srv.pedidos))  # nada no fim por ID
