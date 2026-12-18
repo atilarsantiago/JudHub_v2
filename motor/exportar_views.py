@@ -30,16 +30,15 @@ def exportar(request):
             raise PermissionDenied("Seu perfil não pode exportar dados pessoais.")
         else:
             try:
-                e = ex.pedir(tipo, com, request.user)
-                registrar(request, RegistroAuditoria.Evento.EXPORTACAO, relatorio="bases", acao="pediu", tipo=tipo,
-                          com_dados_pessoais=com, pedido=e.pk)
+                ex.pedir(tipo, com, request.user, antes=lambda e: registrar(
+                    request, RegistroAuditoria.Evento.EXPORTACAO, relatorio="bases", acao="pediu", tipo=tipo,
+                    com_dados_pessoais=com, pedido=e.pk))
                 return redirect("motor:exportar")
             except ex.JaExportando as e:
                 aviso = str(e)
             except OSError:
                 aviso = "Não consegui iniciar a exportação. Tente de novo."
-    ex.marcar_paradas()
-    ex.limpar_vencidos()
+    ex.arrumar()
     lista = list(Exportacao.objects.all()[:20])
     for e in lista:
         e.tem_arquivo = e.situacao == "pronta" and ex.caminho(e) is not None
@@ -56,9 +55,8 @@ def baixar(request, pk):
     if e.com_pessoais and not _pode_pessoais(request.user):
         raise PermissionDenied("Seu perfil não pode baixar dados pessoais.")
     arq = ex.caminho(e)
-    if arq is None:
+    if arq is None or ex.vencida(e):
         raise Http404("O arquivo não está mais guardado. Gere de novo.")
-    resposta = FileResponse(open(arq, "rb"), as_attachment=True, filename=arq.name, content_type="application/zip")
     registrar(request, RegistroAuditoria.Evento.EXPORTACAO, relatorio="bases", acao="baixou", tipo=e.tipo,
               com_dados_pessoais=e.com_pessoais, pedido=e.pk, tabelas=[t["nome"] for t in e.tabelas])
-    return resposta
+    return FileResponse(open(arq, "rb"), as_attachment=True, filename=arq.name, content_type="application/zip")

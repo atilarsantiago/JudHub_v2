@@ -1,13 +1,16 @@
 """Exportação das bases (só Administrador): "Exportar só ProJuris" e "Exportar tudo", num .zip de CSV com o LEIA-ME.
 
-- Roda em segundo plano (comando exportar_bases), uma por vez e nunca junto com uma rodada do motor (memória).
-- Com dados pessoais: todas as colunas. Sem: só as colunas da lista exportar_colunas.py (revista à mão) e as que pelo
-  nome são número, valor, data ou chave; dessas, só passa conteúdo com cara de número ou data. Coluna nova ou
-  desconhecida fica de fora e aparece no LEIA-ME: o erro possível é faltar coluna, nunca vazar nome.
+- Roda em segundo plano (comando exportar_bases), uma por vez. Espera a rodada do motor terminar antes de cada tabela.
+- Com dados pessoais: todas as colunas, como estão nas bases. Sem: só as colunas das listas de exportar_colunas.py, e
+  delas só o conteúdo com cara do que a coluna deve ter (data, número, pasta); nas categorias, só valor que se repete e
+  não fala de saúde nem traz documento, telefone ou e-mail. As planilhas separadas por doença ou tratamento não entram: só
+  de estar nelas o processo já diria o tratamento. O que ficou de fora é contado no LEIA-ME.
 - O número do processo e a pasta ficam nas duas versões (são a chave de ligação); o LEIA-ME avisa que o número identifica
   o processo na consulta pública.
-- Os pacotes ficam em PASTA_DADOS/exportacoes/farol e são apagados depois de DIAS_GUARDADOS dias.
+- Os pacotes ficam em PASTA_DADOS/exportacoes/farol e são apagados depois de DIAS_GUARDADOS dias (o agendador confere a
+  cada hora), assim como o que sobrar de uma geração interrompida.
 """
+import csv as csv_py
 import datetime as dt
 import os
 import re
@@ -15,36 +18,30 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 import zipfile
 from pathlib import Path
 
 from django.conf import settings
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
-from .exportar_colunas import COLUNAS
+from . import exportar_colunas as colunas_livres
 
 DIAS_GUARDADOS = 7
 PARADA_MIN = 30  # sem sinal de vida por tanto tempo: o processo morreu
 ESPERA_MOTOR_S = 2 * 3600
 FOLGA_DISCO = 8 * 1024 ** 3
-
-# nomes que nunca entram na versão sem dados pessoais, mesmo se parecerem número, valor ou data
-PESSOAL = re.compile(r"nome|autor(?!iza)|advers|benefici|cpf|cnpj|\bdoc|documento|carteir|telefon|mail|medic|crm|oab|advog|"
-                     r"respons|usuari|analista|auditor|paciente|cliente|part|reu\b|senha|agencia|conta|banco|segurado|"
-                     r"salario|idade|nasc|matric|associado|nota|obs|coment|texto|hist|descri|resum|diagn|proced|"
-                     r"contrato|apolice|boleto|titulo|sap|alvara|protocolo")
-NUMERICA = re.compile(r"^(valor|vlr|data|dt|prazo|qtd|qtde|quantidade|total|percentual|dias|horas|ano|mes|parcela)([-_]|$)|"
-                      r"^(data|valor|id)[a-z]*$|^ultima[-_]modificacao$|^id([-_][a-z]+)*$")
-CHAVES = {"pasta", "pastas_projuris", "pasta_ligada", "pasta_universo", "pasta_anterior", "pasta-anterior-custom", "pasta_2", "pastaprojuris",
-          "chave_processo", "processo_ligado", "numero_lido", "digitos", "numero_processo", "numeroprocessoprincipal",
-          "numero-sem-mascara", "numero_atual_sem_mascara", "numeroliminar", "numerobloqueio", "numero_requisicao",
-          "serial_import", "serial-import", "serial-id"}
-SO_NUMERO = r"[0-9 .,:/;TZ+\-]*"
-# guarda também nas colunas da lista: valor comprido ou com número de documento dentro (texto digitado no lugar da
-# categoria) sai em branco
-MAIOR_CATEGORIA = 120
-COM_DOCUMENTO = r"\d{9,}|\d{3}\.\d{3}\.\d{3}"
+FILA_PARADA_MIN = 5  # o processo nem começou
+MIN_REPETE = 10  # valor de categoria que aparece menos que isto na tabela pode ser texto digitado
+MAX_VALORES = 3000  # categoria com mais valores diferentes que isto não é categoria: a coluna fica de fora
+RETIRADO = "(retirado)"
+# condição de saúde ou tratamento (sem acento, minúsculo): no valor de uma categoria ou no nome de uma tabela
+SAUDE = re.compile(r"terap|\btea\b|_tea\b|autis|cirurg|opme|onco|home ?care|medicament|medicac|quimio|radio(?!dif)|internac|internad|"
+                   r"\bleito|\buti\b|matern|\bpartos?\b|gestac|gestante|gravid|buco|maxilo|neuro|multidisc|enferm|diagnos|prognos|tratamento|"
+                   r"medprev|\bobito|\bexames?\b|protese|ortese|farmac|laborat|fono|fisio|psico|psiq|transplant|dialis|"
+                   r"contraindic|domicil|nutri|dieta|doenc|patolog|deficien|cancer|tumor|reabilit|insulin|bariatr|"
+                   r"procedimento (medic|cirur)|consulta(s)? (medic|com)|saude mental|alta complexidade")
 
 
 class JaExportando(Exception):
@@ -55,27 +52,43 @@ def pasta_saida():
     return Path(settings.PASTA_DADOS) / "exportacoes" / "farol"
 
 
-def escolher(colunas, com_pessoais, lista=None):
-    """[(coluna, "tudo" | "categoria" | "numero")] que entram e [coluna] que ficam de fora. colunas: [(nome, tipo do DuckDB)]."""
+def simples(nome):
+    """'Nº do processo' -> 'n_do_processo' (os cabeçalhos do Pulso)."""
+    return re.sub(r"[^a-z0-9]+", "_", sem_acento(nome)).strip("_")
+
+
+def sem_acento(v):
+    # 'º' e 'ª' saem, como os acentos
+    return unicodedata.normalize("NFD", str(v).lower()).encode("ascii", "ignore").decode()
+
+
+def escolher(colunas, com_pessoais):
+    """[(coluna, modo)] que entram e [coluna] que ficam de fora. colunas: [(nome, tipo do DuckDB)]. Modo "tudo": como
+    está; os outros: ver _expressao."""
     if com_pessoais:
         return [(c, "tudo") for c, _ in colunas], []
-    lista = COLUNAS if lista is None else lista
+    listas = {"chave": colunas_livres.CHAVES, "codigo": colunas_livres.CODIGOS, "id": colunas_livres.IDS,
+              "data": colunas_livres.DATAS, "numero": colunas_livres.NUMEROS, "categoria": colunas_livres.CATEGORIAS}
     entram, fora = [], []
-    for c, tipo in colunas:
-        texto = tipo.upper().startswith(("VARCHAR", "TEXT", "STRING", "BLOB", "JSON", "STRUCT", "MAP")) or "[" in tipo
-        if c in lista:
-            entram.append((c, "categoria" if texto else "tudo"))
-        elif c in CHAVES:
-            entram.append((c, "numero"))
-        elif len(c) > 45 or PESSOAL.search(c.lower()):
-            fora.append(c)
-        elif NUMERICA.search(c.lower()):
-            entram.append((c, "numero" if texto else "tudo"))
-        elif tipo.upper() in ("BOOLEAN", "DATE") or tipo.upper().startswith("TIMESTAMP"):
-            entram.append((c, "tudo"))
+    for c, _ in colunas:
+        modo = next((m for m, lista in listas.items() if c in lista or simples(c) in lista), None)
+        if modo:
+            entram.append((c, modo))
         else:
             fora.append(c)
     return entram, fora
+
+
+def valores_liberados(contagem):
+    """Dos valores de uma categoria ({valor: quantas vezes}), os que podem sair sem dados pessoais."""
+    livres = []
+    for v, n in contagem.items():
+        t = str(v).strip()
+        pode = not t or (n >= MIN_REPETE and len(t) <= 120 and "@" not in t
+                         and not re.search(r"\d{8,}", re.sub(r"[\s().\-/]", "", t)) and not SAUDE.search(sem_acento(t)))
+        if pode:
+            livres.append(v)
+    return livres
 
 
 def _ultimo(pasta):
@@ -94,17 +107,16 @@ TABELAS_FAROL = {"dados_dinheiro": "lançamentos de dinheiro do FarolJud, com a 
                  "dados_universo": "universo de processos e como cada um foi achado"}
 
 
-def bases(tipo):
-    """[{nome, descricao, data, caminho | tabela}] do pacote, com os arquivos que existem agora."""
+def bases(tipo, com_pessoais=True):
+    """([{nome, descricao, data, caminho | tabela}] do pacote, com os arquivos que existem agora, [nomes que não entram])."""
     from . import execucao as ex
     from . import ia_tabelas
     from . import projuris_api as api
-    saida = []
+    saida, retidas = [], []
     for s, d in API.items():
         a = api.arq_base(s)
         if a.is_file():
-            quando = dt.datetime.fromtimestamp(a.stat().st_mtime).strftime("%d/%m/%Y %H:%M")
-            saida.append({"nome": f"projuris_api/{s}.csv", "descricao": f"{d}, pela API do ProJuris", "data": quando, "caminho": a})
+            saida.append({"nome": f"projuris_api/{s}.csv", "descricao": f"{d}, pela API do ProJuris", "data": None, "caminho": a})
     prontas = ex.pasta_prontas()
     for sistema, rotulo in PASTAS.items():
         if tipo == "projuris" and sistema != "projuris":
@@ -112,23 +124,35 @@ def bases(tipo):
         raiz = prontas / sistema
         for p in sorted(x for x in raiz.iterdir() if x.is_dir()) if raiz.is_dir() else []:
             a = _ultimo(p)
-            if a:
-                d = "/".join(reversed(a.name[:10].split("-")))
-                pasta = "projuris_relatorios" if sistema == "projuris" else sistema
-                saida.append({"nome": f"{pasta}/{p.name}.csv", "descricao": f"{rotulo}: {p.name.replace('_', ' ')}",
-                              "data": d, "caminho": a})
+            if not a:
+                continue
+            nome = f"{'projuris_relatorios' if sistema == 'projuris' else sistema}/{p.name}.csv"
+            if not com_pessoais and SAUDE.search(p.name.replace("_", " ")):
+                retidas.append(nome)
+                continue
+            saida.append({"nome": nome, "descricao": f"{rotulo}: {p.name.replace('_', ' ')}",
+                          "data": "/".join(reversed(a.name[:10].split("-"))), "caminho": a})
     if tipo == "projuris":
-        return saida
+        return saida, retidas
     pulso, s = ia_tabelas.pasta_pulso(), ia_tabelas.situacao_pulso()
-    for chave in ("casos", "obrigacoes"):
-        if s.get(chave):
-            a = pulso / s[chave]["arquivo"]
-            saida.append({"nome": f"pulso/{chave}.csv", "descricao": f"Pulso: {chave}", "data": s.get("data") or "", "caminho": a})
+    if s.get("casos"):
+        saida.append({"nome": "pulso/casos.csv", "descricao": "Pulso: casos", "data": None, "caminho": pulso / s["casos"]["arquivo"]})
+    if s.get("obrigacoes"):
+        saida.append({"nome": "pulso/obrigacoes.csv", "descricao": "Pulso: obrigações",
+                      "data": "/".join(reversed(s["data"].split("-"))) if s.get("data") else None,
+                      "caminho": pulso / s["obrigacoes"]["arquivo"]})
     existentes = set(connection.introspection.table_names())
+    quando = "última rodada"
+    if "dados_rodada" in existentes:
+        with connection.cursor() as c:
+            c.execute("SELECT rodada FROM dados_rodada")
+            r = c.fetchone()
+            if r and r[0]:
+                quando = f"rodada {str(r[0])[:17]}"
     for t, d in TABELAS_FAROL.items():
         if t in existentes:
-            saida.append({"nome": f"faroljud/{t}.csv", "descricao": d, "data": "última rodada", "tabela": t})
-    return saida
+            saida.append({"nome": f"faroljud/{t}.csv", "descricao": d, "data": quando, "tabela": t})
+    return saida, retidas
 
 
 def _i(nome):
@@ -139,68 +163,134 @@ def _t(v):
     return "'" + str(v).replace("'", "''") + "'"
 
 
-def _expressao(coluna, modo):
+DATA = r"^\s*(\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?|\d{2}/\d{2}/\d{4}( \d{2}:\d{2}(:\d{2})?)?)"
+CPF = r"\d{3}\.\d{3}\.\d{3}[-/ ]?\d{2}"
+
+
+def _expressao(coluna, modo, livres=None):
+    """O que sai de uma coluna (SQL do DuckDB), sem nome. Conteúdo que não é o esperado sai vazio (nas categorias, RETIRADO)."""
+    t = f"CAST({_i(coluna)} AS VARCHAR)"
     if modo == "tudo":
         return _i(coluna)
-    texto = f"CAST({_i(coluna)} AS VARCHAR)"
+    if modo == "data":
+        return f"nullif(regexp_extract({t}, {_t(DATA)}, 1), '')"
+    if modo == "numero":
+        n = f"trim(regexp_replace({t}, '^\\s*R\\$', ''))"
+        return f"CASE WHEN regexp_full_match({n}, '-?[0-9][0-9.,]{{0,24}}(e[-+]?[0-9]+)?') AND NOT regexp_matches({n}, {_t(CPF)}) THEN {n} END"
+    if modo == "id":
+        return f"CASE WHEN regexp_full_match({t}, '[0-9]{{1,18}}(\\.0)?') THEN {t} END"
+    if modo == "codigo":
+        return f"CASE WHEN regexp_full_match({t}, '[A-Z]{{1,6}}(-[0-9]{{1,10}}){{1,3}}') THEN {t} END"
+    if modo == "chave":
+        # número de processo ou pasta; pasta com 11 algarismos seguidos pode ser CPF digitado no lugar
+        cpf = CPF + (r"|(^|[^0-9])\d{11}($|[^0-9])" if simples(coluna).startswith("pasta") else "")
+        return f"CASE WHEN regexp_full_match({t}, '[0-9 .,;/\\-]*') AND NOT regexp_matches({t}, {_t(cpf)}) THEN {t} END"
     if modo == "categoria":
-        return (f"CASE WHEN length({texto}) <= {MAIOR_CATEGORIA} AND NOT regexp_matches({texto}, {_t(COM_DOCUMENTO)}) "
-                f"THEN {texto} END AS {_i(coluna)}")
-    return f"CASE WHEN regexp_full_match({texto}, {_t(SO_NUMERO)}) THEN {texto} END AS {_i(coluna)}"
+        lista = ", ".join(_t(v) for v in livres) or "NULL"
+        return f"CASE WHEN {t} IS NULL THEN NULL WHEN {t} IN ({lista}) THEN {t} ELSE {_t(RETIRADO)} END"
+    raise ValueError(modo)
 
 
-def _tabela_para_parquet(tabela, destino, por_vez=50000):
-    """Tabela do banco do FarolJud para um parquet de trabalho, aos pedaços (sem trazer tudo para a memória)."""
-    import pandas as pd
+def _sem_formula(expr, tipo):
+    """Texto que o Excel leria como fórmula leva um apóstrofo na frente (dito no LEIA-ME)."""
+    return f"CASE WHEN starts_with({expr}, '=') OR starts_with({expr}, '@') THEN chr(39) || {expr} ELSE {expr} END" \
+        if tipo.upper() == "VARCHAR" else expr
+
+
+def _tabela_para_parquet(tabela, destino, por_vez=20000):
+    """Tabela do banco do FarolJud para um parquet de trabalho, aos pedaços (cursor do lado do servidor no PostgreSQL)."""
     import pyarrow as pa
     import pyarrow.parquet as pq
     if tabela not in TABELAS_FAROL:
         raise ValueError(tabela)
-    escritor = None
-    with transaction.atomic(), connection.cursor() as c:
-        c.execute(f"SELECT * FROM {connection.ops.quote_name(tabela)} LIMIT 0")
-        cols = [d[0] for d in c.description]
+    with transaction.atomic():
+        with connection.cursor() as c:
+            c.execute(f"SELECT * FROM {connection.ops.quote_name(tabela)} LIMIT 0")
+            cols = [d[0] for d in c.description]
         esquema = pa.schema([(x, pa.string()) for x in cols])
-        c.execute(f"SELECT * FROM {connection.ops.quote_name(tabela)}")
-        try:
-            escritor = pq.ParquetWriter(destino, esquema)
-            while True:
-                linhas = c.fetchmany(por_vez)
-                if not linhas:
-                    break
-                df = pd.DataFrame(linhas, columns=cols, dtype=object)
-                escritor.write_table(pa.table({x: pa.array([None if v is None or v != v else str(v) for v in df[x]], pa.string())
-                                               for x in cols}, schema=esquema))
-        finally:
-            if escritor:
-                escritor.close()
+        with connection.chunked_cursor() as c, pq.ParquetWriter(destino, esquema) as escritor:
+            c.execute(f"SELECT * FROM {connection.ops.quote_name(tabela)}")
+            while linhas := c.fetchmany(por_vez):
+                escritor.write_table(pa.table([pa.array([None if v is None or v != v else str(v) for v in col], pa.string())
+                                               for col in zip(*linhas)], schema=esquema))
 
 
-def _uma(base, com_pessoais, lista, tmp, pacote):
-    """Uma base para dentro do zip. Devolve (linhas, colunas que ficaram de fora)."""
+def _copiar(origem, destino):
+    """Cópia de trabalho (o arquivo em uso não fica aberto enquanto a conversão roda) e a data do que foi copiado."""
+    for _ in range(5):
+        antes = origem.stat()
+        shutil.copyfile(origem, destino)
+        depois = origem.stat()
+        if (antes.st_mtime_ns, antes.st_size) == (depois.st_mtime_ns, depois.st_size) and destino.stat().st_size == depois.st_size:
+            return dt.datetime.fromtimestamp(depois.st_mtime).strftime("%d/%m/%Y %H:%M")
+    raise RuntimeError("uma base não parou de mudar durante a cópia")
+
+
+def _colunas_do_csv(arq):
+    """(separador, quantidade de colunas) do cabeçalho."""
+    with open(arq, encoding="utf-8-sig", newline="") as f:
+        linha = f.readline()
+    sep = max(";,\t", key=linha.count)
+    return sep, len(next(csv_py.reader([linha], delimiter=sep)))
+
+
+def _uma(base, com_pessoais, tmp, pacote):
+    """Uma base para dentro do zip. Devolve {linhas, data, fora: [colunas], retirados: {coluna: quantidade}}."""
     import duckdb
     origem = tmp / ("origem" + (Path(base["caminho"]).suffix if base.get("caminho") else ".parquet"))
     csv = tmp / "saida.csv"
     for a in (origem, csv):
         a.unlink(missing_ok=True)
+    quando = None
     if base.get("tabela"):
         _tabela_para_parquet(base["tabela"], origem)
-    else:  # cópia de trabalho: o arquivo em uso não fica aberto enquanto a conversão roda
-        shutil.copyfile(base["caminho"], origem)
+    else:
+        quando = _copiar(Path(base["caminho"]), origem)
+    r = {"linhas": None, "data": base["data"] or quando or "", "fora": [], "retirados": {}}
     c = duckdb.connect()
     try:
-        c.execute("SET memory_limit = '1200MB'")
+        c.execute("SET memory_limit = '800MB'")
         c.execute("SET threads = 2")
         c.execute("SET preserve_insertion_order = true")
         c.execute(f"SET temp_directory = {_t((tmp / 'duck').as_posix())}")
-        fonte = f"read_parquet({_t(origem.as_posix())})" if origem.suffix == ".parquet" else \
-            f"read_csv({_t(origem.as_posix())}, all_varchar = true, header = true, sample_size = -1)"
-        colunas = [(r[0], r[1]) for r in c.execute(f"DESCRIBE SELECT * FROM {fonte}").fetchall()]
-        entram, fora = escolher(colunas, com_pessoais, lista)
+        if origem.suffix == ".parquet":
+            fonte = f"read_parquet({_t(origem.as_posix())})"
+        else:
+            sep, n_cols = _colunas_do_csv(origem)
+            fonte = (f"read_csv({_t(origem.as_posix())}, all_varchar = true, header = true, delim = {_t(sep)}, quote = '\"', "
+                     "escape = '\"', sample_size = -1)")
+        colunas = [(x[0], x[1]) for x in c.execute(f"DESCRIBE SELECT * FROM {fonte}").fetchall()]
+        if origem.suffix != ".parquet" and len(colunas) != n_cols:
+            raise RuntimeError(f"{base['nome']}: o arquivo de origem não pôde ser lido por inteiro")
+        entram, r["fora"] = escolher(colunas, com_pessoais)
+        livres = {}
+        for x, modo in list(entram):
+            if modo != "categoria":
+                continue
+            dist = c.execute(f"SELECT CAST({_i(x)} AS VARCHAR), count(*) FROM {fonte} WHERE {_i(x)} IS NOT NULL "
+                             f"GROUP BY 1 LIMIT {MAX_VALORES + 1}").fetchall()
+            if len(dist) > MAX_VALORES:
+                entram.remove((x, modo))
+                r["fora"].append(x)
+                continue
+            livres[x] = valores_liberados(dict(dist))
+            n = sum(q for v, q in dist) - sum(q for v, q in dist if v in set(livres[x]))
+            if n:
+                r["retirados"][x] = n
         if not entram:
-            return None, fora
-        sel = ", ".join(_expressao(x, m) for x, m in entram)
-        n = c.execute(f"COPY (SELECT {sel} FROM {fonte}) TO {_t(csv.as_posix())} (FORMAT CSV, HEADER, DELIMITER ';')").fetchone()[0]
+            return r
+        exprs = {x: _expressao(x, m, livres.get(x)) for x, m in entram}
+        conferir = [(x, m) for x, m in entram if m not in ("tudo", "categoria")]
+        if conferir:
+            soma = ", ".join(f"count(*) FILTER (WHERE trim(CAST({_i(x)} AS VARCHAR)) <> '' AND ({exprs[x]}) IS NULL)"
+                             for x, _ in conferir)
+            for (x, _), n in zip(conferir, c.execute(f"SELECT {soma} FROM {fonte}").fetchone()):
+                if n:
+                    r["retirados"][x] = n
+        tipos = dict(colunas)
+        sel = ", ".join(f"{_sem_formula(exprs[x], tipos[x]) if m == 'tudo' else exprs[x]} AS {_i(x)}" for x, m in entram)
+        r["linhas"] = int(c.execute(f"COPY (SELECT {sel} FROM {fonte}) TO {_t(csv.as_posix())} "
+                                    "(FORMAT CSV, HEADER, DELIMITER ';')").fetchone()[0])
     finally:
         c.close()
         origem.unlink(missing_ok=True)
@@ -208,31 +298,76 @@ def _uma(base, com_pessoais, lista, tmp, pacote):
         z.write(b"\xef\xbb\xbf")  # o Excel reconhece os acentos
         shutil.copyfileobj(f, z, 1 << 20)
     csv.unlink(missing_ok=True)
-    return int(n), fora
+    return r
 
 
-def leia_me(exp, feitas, quando):
+def _milhar(n):
+    return f"{n:,}".replace(",", ".")
+
+
+def leia_me(exp, feitas, retidas, quando):
     com = exp.com_pessoais
     t = ["Bases do FarolJud: " + ("só ProJuris" if exp.tipo == "projuris" else "tudo"),
          f"Gerado em {quando:%d/%m/%Y %H:%M} por {exp.usuario_nome}. Uso interno. "
          + ("CONTÉM DADOS PESSOAIS E DE SAÚDE: repasse só a quem precisa deles para o trabalho e apague quando terminar."
-            if com else "Sem nomes, documentos, dados de saúde nem textos livres."), "",
+            if com else "Sem nomes, documentos, informação de saúde nem textos livres."), "",
          "Arquivos CSV em UTF-8, separados por ponto e vírgula. Acima de 1 milhão de linhas o Excel corta: use o Power Query "
          "ou o Power BI.",
-         "As bases se ligam pela pasta do ProJuris e pelo número do processo (só os dígitos).",
-         "O número do processo identifica o caso na consulta pública do tribunal, mesmo sem o nome." if not com else "", "",
-         "projuris_api: o que a API do ProJuris trouxe, com a hora da última mudança do arquivo. O 'evento' só tem os andamentos recentes."]
-    if exp.tipo == "projuris" or any(f["nome"].startswith("projuris_relatorios/") for f in feitas):
+         "As bases se ligam pela pasta do ProJuris e pelo número do processo (só os algarismos)."]
+    if com:
+        t.append("Texto que começa com = ou @ leva um apóstrofo na frente, para o Excel não tratar como fórmula.")
+    else:
+        t.append("O número do processo identifica o caso na consulta pública do tribunal, mesmo sem o nome.")
+        t.append(f"{RETIRADO}: valor que falava de saúde, podia identificar alguém ou aparecia poucas vezes.")
+    if any(f["nome"].startswith("projuris_api/") for f in feitas):
+        t += ["", "projuris_api: o que a API do ProJuris trouxe, com a hora da última mudança do arquivo. 'evento' só tem os "
+              "andamentos recentes."]
+    if any(f["nome"].startswith("projuris_relatorios/") for f in feitas):
         t.append("projuris_relatorios: o último relatório extraído de cada tabela, na data indicada.")
     t += ["", "Arquivo | conteúdo | data da base | linhas"]
-    t += [f"{f['nome']} | {f['descricao']} | {f['data']} | {f['linhas']:,}".replace(",", ".") for f in feitas if f["linhas"] is not None]
-    vazias = [f for f in feitas if f["linhas"] is None]
-    if vazias:
-        t += ["", "Fora deste pacote (nenhuma coluna liberada): " + ", ".join(f["nome"] for f in vazias)]
+    t += [f"{f['nome']} | {f['descricao']} | {f['data']} | {_milhar(f['linhas'])}" for f in feitas if f["linhas"] is not None]
+    vazias = [f["nome"] for f in feitas if f["linhas"] is None]
     if not com:
-        t += ["", "Colunas deixadas de fora nesta versão (quantidade por arquivo):"]
-        t += [f"{f['nome']}: {len(f['fora'])}" for f in feitas if f["fora"]]
+        if retidas:
+            t += ["", "Planilhas que não entram nesta versão, porque o nome delas já diz o tratamento: " + ", ".join(retidas)]
+        if vazias:
+            t += ["", "Sem nenhuma coluna liberada nesta versão: " + ", ".join(vazias)]
+        # só a quantidade: alguns cabeçalhos da planilha trazem texto com dados do caso
+        t += ["", "Colunas que não entram nesta versão, por arquivo: "
+              + "; ".join(f"{f['nome']} {len(f['fora'])}" for f in feitas if f["fora"])]
+        t += ["", "Valores retirados das colunas que entram (não confundir com dado que falta na base):"]
+        t += [f"{f['nome']}: " + ", ".join(f"{c} {_milhar(n)}" for c, n in f["retirados"].items())
+              for f in feitas if f["retirados"] and f["linhas"] is not None]
     return "\r\n".join(t) + "\r\n"
+
+
+def varrer_restos():
+    """Apaga o que sobrou de gerações interrompidas (queda de energia, processo encerrado): as pastas de trabalho e os
+    pacotes com o nome desta tela que nenhum pedido em andamento ou pronto reconhece. Nada além disso."""
+    from .models import Exportacao
+    if not pasta_saida().is_dir():
+        return
+    vivos = {e.pk: e for e in Exportacao.objects.filter(situacao__in=("fila", "gerando", "pronta"))}
+    for a in pasta_saida().iterdir():
+        trabalho, pacote = re.fullmatch(r"trabalho_(\d+)", a.name), NOME_PACOTE.fullmatch(a.name)
+        e = vivos.get(int((trabalho or pacote).group(1))) if trabalho or pacote else None
+        if trabalho and a.is_dir() and (e is None or e.situacao == "pronta"):
+            shutil.rmtree(a, ignore_errors=True)
+        elif pacote and a.is_file() and (e is None or (e.situacao == "pronta" and e.arquivo != a.name)):
+            try:
+                a.unlink()
+            except OSError:
+                pass  # aberto agora: na próxima vez
+
+
+NOME_PACOTE = re.compile(r"FarolJud_(?:ProJuris|tudo)_\d{4}-\d{2}-\d{2}_\d{6}_(\d+)_(?:com|sem)-dados-pessoais\.zip")
+
+
+def arrumar():
+    """Uma vez por hora (agendador) e a cada visita à tela: encerra as paradas, apaga as vencidas e os restos."""
+    marcar_paradas()
+    limpar_vencidos()
+    varrer_restos()
 
 
 def limpar_vencidos(agora=None):
@@ -253,8 +388,13 @@ def limpar_vencidos(agora=None):
 def marcar_paradas(agora=None):
     from .models import Exportacao
     agora = agora or timezone.now()
-    Exportacao.objects.filter(situacao__in=("fila", "gerando"), sinal_em__lt=agora - dt.timedelta(minutes=PARADA_MIN)) \
-        .update(situacao="erro", erro="a geração parou no meio (o processo foi encerrado)")
+    for situacao, minutos in (("fila", FILA_PARADA_MIN), ("gerando", PARADA_MIN)):
+        Exportacao.objects.filter(situacao=situacao, sinal_em__lt=agora - dt.timedelta(minutes=minutos)) \
+            .update(situacao="erro", erro="a geração parou no meio (o processo foi encerrado)")
+
+
+def vencida(exp):
+    return exp.concluida_em is None or exp.concluida_em < timezone.now() - dt.timedelta(days=DIAS_GUARDADOS)
 
 
 def caminho(exp):
@@ -265,14 +405,13 @@ def caminho(exp):
     return a if a.is_file() else None
 
 
-def pedir(tipo, com_pessoais, usuario):
-    """Cria o pedido e inicia a geração em segundo plano. JaExportando se houver outra em andamento."""
+def pedir(tipo, com_pessoais, usuario, antes=lambda exp: None):
+    """Cria o pedido e inicia a geração em segundo plano. JaExportando se houver outra em andamento. antes(exp): o
+    registro de auditoria, feito antes de a geração começar (sem ele, não há exportação)."""
     from .models import Exportacao
-    marcar_paradas()
-    limpar_vencidos()
-    if tipo not in ("projuris", "tudo"):
+    if tipo not in Exportacao.Tipo.values:
         raise ValueError(tipo)
-    from django.db import IntegrityError
+    arrumar()
     try:
         with transaction.atomic():
             exp = Exportacao.objects.create(tipo=tipo, com_pessoais=com_pessoais, usuario=usuario,
@@ -280,6 +419,7 @@ def pedir(tipo, com_pessoais, usuario):
     except IntegrityError:  # a trava é do banco (uma só em andamento): dois cliques juntos não geram duas
         raise JaExportando("Já há uma exportação em andamento. Espere terminar.") from None
     try:
+        antes(exp)
         _iniciar(exp)
     except Exception as e:
         exp.situacao, exp.erro = "erro", f"não consegui iniciar: {type(e).__name__}"
@@ -309,13 +449,18 @@ def _sinal(exp, **k):
 
 
 def esperar_motor(exp, dormir=time.sleep):
-    from . import atualizacao
+    """Espera a rodada do motor (memória) e a publicação de bases novas (conjunto pela metade) terminarem."""
+    from . import atualizacao, fontes
     fim = time.monotonic() + ESPERA_MOTOR_S
-    while atualizacao.ler_trava():
+    antes = exp.andamento
+    while atualizacao.ler_trava() or fontes.arq_publicando().exists():
         if time.monotonic() > fim:
             raise RuntimeError("uma atualização do motor não terminou em 2 horas")
-        _sinal(exp, andamento="esperando a atualização do motor terminar")
+        if not _sinal(exp, andamento="esperando a atualização do motor terminar"):
+            raise RuntimeError("o pedido foi encerrado")
         dormir(15)
+    if exp.andamento != antes:
+        _sinal(exp, andamento=antes)
 
 
 def gerar(exp):
@@ -334,16 +479,16 @@ def gerar(exp):
         nome = (f"FarolJud_{'ProJuris' if exp.tipo == 'projuris' else 'tudo'}_{agora:%Y-%m-%d_%H%M%S}_{exp.pk}_"
                 f"{'com' if exp.com_pessoais else 'sem'}-dados-pessoais.zip")
         parcial = tmp / nome
-        lista, feitas, todas = COLUNAS, [], bases(exp.tipo)
+        feitas, (todas, retidas) = [], bases(exp.tipo, exp.com_pessoais)
         if not todas:
             raise RuntimeError("nenhuma base encontrada")
         with zipfile.ZipFile(parcial, "w", zipfile.ZIP_DEFLATED, compresslevel=3, allowZip64=True) as z:
             for i, b in enumerate(todas, 1):
                 if not _sinal(exp, situacao="gerando", andamento=f"{i} de {len(todas)}: {b['nome']}"):
                     raise RuntimeError("o pedido foi encerrado")
-                n, fora = _uma(b, exp.com_pessoais, lista, tmp, z)
-                feitas.append({"nome": b["nome"], "descricao": b["descricao"], "data": b["data"], "linhas": n, "fora": fora})
-            z.writestr("LEIA-ME.txt", "\ufeff" + leia_me(exp, feitas, agora))
+                esperar_motor(exp)  # uma rodada que começou no meio
+                feitas.append({"nome": b["nome"], "descricao": b["descricao"], **_uma(b, exp.com_pessoais, tmp, z)})
+            z.writestr("LEIA-ME.txt", "\ufeff" + leia_me(exp, feitas, retidas, agora))
         tamanho = parcial.stat().st_size
         os.replace(parcial, saida / nome)
         _sinal(exp, situacao="pronta", arquivo=nome, tamanho=tamanho, concluida_em=timezone.now(), andamento="",
