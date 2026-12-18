@@ -63,6 +63,16 @@ class _Servidor:
         pass
 
 
+def _so_por_id():
+    """Estes testes são da leitura por ID: releitura inteira todo dia e sem a passada pela ordem de modificação
+    (essa tem os testes dela em tests_projuris_api_modificados)."""
+    ps = [mock.patch.object(api, "DIAS_RELEITURA_INTEIRA", tuple(range(7))),
+          mock.patch.object(api, "_modificados", lambda *a, **k: True)]
+    for p in ps:
+        p.start()
+    return ps
+
+
 class ProjurisApiTest(SimpleTestCase):
     def setUp(self):
         base = Path(settings.PASTA_DADOS) / "tmp"
@@ -74,8 +84,11 @@ class ProjurisApiTest(SimpleTestCase):
         self.ext.mkdir(parents=True)
         self.livre = mock.patch.object(api, "extracao_rodando", return_value=None)
         self.livre.start()
+        self.so_por_id = _so_por_id()
 
     def tearDown(self):
+        for p in self.so_por_id:
+            p.stop()
         self.livre.stop()
         self.ov.disable()
         shutil.rmtree(self.raiz, ignore_errors=True)
@@ -374,8 +387,11 @@ class ProjurisNoAtualizarTest(TestCase):
         self.ov.enable()
         self.livre = mock.patch.object(api, "extracao_rodando", return_value=None)
         self.livre.start()
+        self.so_por_id = _so_por_id()
 
     def tearDown(self):
+        for p in self.so_por_id:
+            p.stop()
         self.livre.stop()
         self.ov.disable()
         shutil.rmtree(self.raiz, ignore_errors=True)
@@ -587,8 +603,11 @@ class ReleituraTest(TestCase):
         self.ov.enable()
         self.livre = mock.patch.object(api, "extracao_rodando", return_value=None)
         self.livre.start()
+        self.so_por_id = _so_por_id()
 
     def tearDown(self):
+        for p in self.so_por_id:
+            p.stop()
         self.livre.stop()
         self.ov.disable()
         shutil.rmtree(self.raiz, ignore_errors=True)

@@ -5,6 +5,7 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import pandas as pd
 from django.conf import settings
@@ -293,9 +294,17 @@ class NoMotorTest(Base):
             x = Conferencia.objects.create(fonte_nome=api.NOME_RELEITURA, resultado="incompleto",
                                            detalhe={"servicos": {"liberacao-garantia": v}})
             Conferencia.objects.filter(pk=x.pk).update(quando=dt.datetime(2026, 12, dia, 12, tzinfo=dt.timezone.utc))
-        data, partes = pm.data_da_base()
-        self.assertEqual(data, "2026-12-13")  # liberação lida em várias madrugadas: vale a que começou do zero
+        # liberação lida em várias madrugadas: as mudanças valem desde a que começou do zero...
+        self.assertEqual(pm.releitura_feita("liberacao-garantia"), "2026-12-13")
+        # ...mas o que foi apagado lá só sai numa leitura do início ao fim numa vez só: sem ela, o motor não usa a API
+        self.assertIsNone(pm.inteira_completa("liberacao-garantia"))
+        self.assertEqual(pm.inteira_completa("garantia"), "2026-12-16")
+        with mock.patch.object(pm, "inteira_completa", return_value=dt.date.today().isoformat()):
+            data, partes = pm.data_da_base()
+        self.assertEqual(data, "2026-12-13")
         self.assertEqual(partes["releitura garantia"], "2026-12-16")
+        with self.assertRaisesRegex(pm.SemDados, "numa vez só"):
+            pm.data_da_base()
         self.assertEqual(partes["releitura garantia"], "2026-12-16")
 
     def test_registros_diferentes_que_ficariam_iguais_reprovam(self):

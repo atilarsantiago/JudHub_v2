@@ -22,13 +22,17 @@ class Command(BaseCommand):
         parser.add_argument("acao", choices=["importar", "incremental", "conferir", "reler"])
         parser.add_argument("servicos", nargs="*", help="serviços (padrão: todos)")
         parser.add_argument("--max-paginas", type=int, default=200)
+        parser.add_argument("--inteira", action="store_true",
+                            help="reler: a releitura inteira (a que tira os apagados) mesmo em dia de semana")
+        parser.add_argument("--so-modificados", action="store_true",
+                            help="reler: só as passadas pela ordem de modificação das tabelas pedidas (sem a inteira)")
 
-    def handle(self, acao, servicos, max_paginas, **op):
+    def handle(self, acao, servicos, max_paginas, inteira=False, so_modificados=False, **op):
         for s in servicos:
             if s not in api.SERVICOS:
                 raise CommandError(f"serviço desconhecido: {s} (use: {', '.join(api.SERVICOS)})")
         if not servicos:  # padrão: os de sempre; processo só depois da carga inicial pedida pelo nome
-            servicos = [s for s in api.SERVICOS if s not in api.OPCIONAIS] if acao == "importar" else api._com_base()
+            servicos = [s for s in api.SERVICOS if s not in api.OPCIONAIS] if acao == "importar" else None
         if acao == "importar":
             try:
                 r = {s: api.importar_extracao(s) for s in servicos}
@@ -37,7 +41,12 @@ class Command(BaseCommand):
                           resultado="nao_importou", erro=str(e)[:300])
                 raise CommandError(str(e))
         elif acao == "reler":
-            conf = api.reler_e_registrar(servicos=servicos)  # registra na tela (Conferencia) mesmo se o ProJuris estiver ocupado
+            if inteira and so_modificados:
+                raise CommandError("--inteira e --so-modificados não vão juntos")
+            if so_modificados and (not servicos or "processo" in servicos):
+                raise CommandError("--so-modificados pede as tabelas financeiras pelo nome (sem processo)")
+            conf = api.reler_e_registrar(servicos=servicos,
+                                         inteira=True if inteira else (False if so_modificados else None))  # registra na tela (Conferencia) mesmo se o ProJuris estiver ocupado
             r = conf.detalhe.get("servicos") or conf.detalhe
             registrar(None, RegistroAuditoria.Evento.CARGA, usuario_nome="(ProJuris API)", fonte=api.NOME_RELEITURA,
                       resultado=conf.resultado, resumo=r)

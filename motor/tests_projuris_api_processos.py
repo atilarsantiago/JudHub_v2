@@ -16,7 +16,7 @@ from django.test import TestCase, override_settings
 from motor import projuris_api as api
 from motor import projuris_api_motor as pm
 from motor.models import Conferencia
-from motor.tests_projuris_api import SEN, USU, _Servidor
+from motor.tests_projuris_api import _so_por_id, SEN, USU, _Servidor
 from motor.tests_projuris_api_motor import Base, _numero
 
 
@@ -173,8 +173,11 @@ class CargaEReleituraTest(TestCase):
         self.ov.enable()
         self.livre = mock.patch.object(api, "extracao_rodando", return_value=None)
         self.livre.start()
+        self.so_por_id = _so_por_id()
 
     def tearDown(self):
+        for p in self.so_por_id:
+            p.stop()
         self.livre.stop()
         self.ov.disable()
         shutil.rmtree(self.raiz, ignore_errors=True)

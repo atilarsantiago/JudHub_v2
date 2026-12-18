@@ -86,7 +86,8 @@ class PausaTest(TestCase):
             if len(dormiu) == 2:
                 api.pausar(True, "alguem")
         cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=dormir)
-        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}):
+        with mock.patch.object(api, "SERVICOS", {"garantia": api.SERVICOS["garantia"]}), \
+                mock.patch.object(api, "DIAS_RELEITURA_INTEIRA", tuple(range(7))):  # a leitura inteira, todo dia
             with self.assertRaises(api.ApiIndisponivel):
                 api.releitura(cliente=cli)
         self.assertLessEqual(sum(dormiu), 2 * api.FATIA_ESPERA_S)
