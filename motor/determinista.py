@@ -56,6 +56,18 @@ if __name__ == "__main__":
             except OSError:
                 pass
             sys.stderr.write(f"determinista.py: não gravei a tabela _H ({type(e).__name__}); o painel sai sem as tabelas para IA.\n")
+    if os.environ.get("JUDHUB_DUMP_DINHEIRO"):  # banco do dinheiro (motor/banco_dinheiro.py): os lançamentos como o motor os classificou
+        parcial = os.environ["JUDHUB_DUMP_DINHEIRO"] + ".parcial"
+        try:
+            with open(parcial, "wb") as f:
+                pickle.dump({k: g[k] for k in ("_MV", "_LQ0", "gb_df", "_bxm", "_pg", "CORTE", "F", "_PRC", "_MF", "_B") if k in g}, f)
+            os.replace(parcial, os.environ["JUDHUB_DUMP_DINHEIRO"])
+        except Exception as e:
+            try:
+                os.remove(parcial)
+            except OSError:
+                pass
+            sys.stderr.write(f"determinista.py: não gravei os lançamentos de dinheiro ({type(e).__name__}); a rodada segue sem o banco do dinheiro.\n")
     if not _trocas:  # o motor não fez o SET esperado: a rodada não provou ser de 1 núcleo
         sys.stderr.write("determinista.py: o motor não pediu 'SET threads'; a rodada não foi determinística.\n")
         sys.exit(3)

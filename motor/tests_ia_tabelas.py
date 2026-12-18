@@ -115,9 +115,11 @@ class DumpDaRodadaTest(TestCase):
         visto, tmp = self._amb(dump_processos="ia")
         self.assertEqual(visto["DUMP_PROC"], str(tmp / "ia" / "pp.pkl"))
         self.assertEqual(visto["JUDHUB_DUMP_H"], str(tmp / "ia" / "h.pkl"))
+        self.assertEqual(visto["JUDHUB_DUMP_DINHEIRO"], str(tmp / "ia" / "dinheiro.pkl"))
         visto, _ = self._amb(dump_processos="ia", externo=True)  # versão externa: nunca
         self.assertNotIn("DUMP_PROC", visto)
         self.assertNotIn("JUDHUB_DUMP_H", visto)
+        self.assertNotIn("JUDHUB_DUMP_DINHEIRO", visto)
         visto, _ = self._amb()  # sem pedir: nada, nem o que vier do ambiente
         self.assertNotIn("DUMP_PROC", visto)
         self.assertNotIn("JUDHUB_DUMP_H", visto)

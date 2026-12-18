@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import acompanhamento, atualizacao, consulta, fontes, ia_tabelas, painel, pbl_no_motor, projuris_api_motor
+from motor import acompanhamento, atualizacao, banco_dinheiro, consulta, fontes, ia_tabelas, painel, pbl_no_motor, projuris_api_motor
 from motor.models import AcompanhamentoRodada
 
 
@@ -109,6 +109,17 @@ class Command(BaseCommand):
                 detalhe["acompanhamento"] = {"conferencia_ok": acomp["conferencia"]["ok"], "anterior": acomp["anterior"]}
             except Exception as e:
                 detalhe["acompanhamento_erro"] = ex.descrever_falha(e)
+            # banco do dinheiro, das liminares e dos processos (PostgreSQL): montado agora, carregado só com a rodada completa.
+            # Se falhar ou não bater com o painel, a rodada vale e o banco fica com a rodada anterior
+            banco = None
+            if ia is not None:
+                try:
+                    banco = banco_dinheiro.montar(tmp / "ia", saida, prontas, tmp)
+                    detalhe["banco_dinheiro"] = {"conferencia_ok": banco[1].get("conferencia_ok"), "linhas": banco[1].get("linhas")}
+                except Exception as e:
+                    detalhe["banco_dinheiro_erro"] = ex.descrever_falha(e)
+            else:
+                detalhe["banco_dinheiro_erro"] = "sem as tabelas para IA nesta rodada: o banco segue com a rodada anterior"
             if ex.retrato_das_bases(hist, prontas) != bases_antes:
                 raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             detalhe.update(resultado="ok", duracao_s=segundos, bases=resumo.get("bases", {}), saida=str(saida), totais=tot)
@@ -121,6 +132,22 @@ class Command(BaseCommand):
                                            "tabelas_ia": detalhe.get("tabelas_ia") or {"erro": detalhe.get("tabelas_ia_erro", "")},
                                            "duracao_s": segundos}, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(parcial, pasta / "resumo.json")
+            if banco is not None:  # resultado da carga em banco_dinheiro.json na pasta da rodada (o registro da rodada já foi feito)
+                try:
+                    res_banco = {"carregado": True, **banco_dinheiro.carregar(*banco, rodada=pasta.name)}
+                except Exception as e:
+                    res_banco = {"carregado": False, "erro": ex.descrever_falha(e)}
+                    self.stderr.write(f"aviso: o banco do dinheiro não foi carregado: {res_banco['erro']}")
+                res_banco["conferencia"] = banco[1].get("conferencia")
+            elif "banco_dinheiro_erro" in detalhe:
+                res_banco = {"carregado": False, "erro": detalhe["banco_dinheiro_erro"]}
+            else:
+                res_banco = None
+            if res_banco is not None:
+                try:
+                    (pasta / "banco_dinheiro.json").write_text(json.dumps(res_banco, ensure_ascii=False, indent=1), encoding="utf-8")
+                except Exception as e:  # a rodada já está completa e registrada: só avisa
+                    self.stderr.write(f"aviso: não gravei banco_dinheiro.json: {e}")
             if acomp is not None:
                 try:
                     AcompanhamentoRodada.objects.update_or_create(rodada=pasta.name, defaults={
