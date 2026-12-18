@@ -1,6 +1,7 @@
 """ProJuris pela API (fase 1, base à parte; o motor ainda usa as prontas).
 
   manage.py projuris_api importar      carga inicial a partir da extração completa (só as tabelas que ela terminou)
+  manage.py projuris_api importar processo   carga inicial dos processos (a extração em dois trechos, juntos)
   manage.py projuris_api incremental   busca no ProJuris o que é novo (recusa se a extração da outra frente estiver rodando)
   manage.py projuris_api conferir      contagens da base da API x bases prontas do ProJuris
   manage.py projuris_api reler         releitura completa das tabelas (o agendador roda de madrugada, uma vez por dia)
@@ -26,7 +27,8 @@ class Command(BaseCommand):
         for s in servicos:
             if s not in api.SERVICOS:
                 raise CommandError(f"serviço desconhecido: {s} (use: {', '.join(api.SERVICOS)})")
-        servicos = servicos or list(api.SERVICOS)
+        if not servicos:  # padrão: os de sempre; processo só depois da carga inicial pedida pelo nome
+            servicos = [s for s in api.SERVICOS if s not in api.OPCIONAIS] if acao == "importar" else api._com_base()
         if acao == "importar":
             try:
                 r = {s: api.importar_extracao(s) for s in servicos}

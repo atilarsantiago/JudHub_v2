@@ -252,6 +252,7 @@ def comparar(prontas, convertidas, ate=None, ignorar=()):
 # Uso no motor (desligado até o OK do Átila: a chave fica em projuris_api/usar_no_motor.json, ligada pela tela)
 # ---------------------------------------------------------------------------------------------------------------------
 NOME_NO_MOTOR = "ProJuris (API) no motor"
+NOME_PROCESSOS_NO_MOTOR = "ProJuris (API): processos no motor"
 COLUNAS_DO_MOTOR = {
     "garantias": ("pasta", "chave_processo", "status", "tipo_de_acao", "uf_foro", "bloqueio_classificacao", "conta_razao",
                   "data_de_cadastro", "data_de_inclusao_inicio_da_vigencia", "data_liberacao", "garantia", "liberada",
@@ -275,20 +276,33 @@ def arq_chave():
     return api.pasta() / "usar_no_motor.json"
 
 
-def ligado():
+def _chaves():
     try:
-        return bool(json.loads(arq_chave().read_text(encoding="utf-8")).get("ligado"))
-    except (OSError, ValueError, AttributeError):
-        return False
+        d = json.loads(arq_chave().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
-def ligar(ligado_, quem):
+def ligado(parte="financeiro"):
+    """parte "financeiro": garantias e liberações; "processos": a base de processos (chave própria, desligada até
+    alguém ligar)."""
+    d = _chaves()
+    d = d if parte == "financeiro" else d.get(parte)
+    return bool(isinstance(d, dict) and d.get("ligado"))
+
+
+def ligar(ligado_, quem, parte="financeiro"):
     import datetime as dt
+    d = _chaves()
+    v = {"ligado": bool(ligado_), "por": quem, "quando": dt.datetime.now().isoformat(timespec="seconds")}
+    if parte == "financeiro":
+        d.update(v)
+    else:
+        d[parte] = v
     api.pasta().mkdir(parents=True, exist_ok=True)
     tmp = arq_chave().with_name("usar_no_motor.json.parcial")
-    tmp.write_text(json.dumps({"ligado": bool(ligado_), "por": quem,
-                               "quando": dt.datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False),
-                   encoding="utf-8")
+    tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, arq_chave())
 
 
@@ -374,24 +388,7 @@ def data_da_base():
         raise SemDados("a base da API ainda não foi atualizada com sucesso")
     partes["novidades"] = ok.quando.astimezone().date().isoformat()
     for s in TABELAS.values():
-        feita, achou_fim = None, False
-        for c in Conferencia.objects.filter(fonte_nome=api.NOME_RELEITURA,
-                                            resultado__in=("atualizada", "incompleto", "erro", "ocupado")) \
-                .order_by("-quando")[:60]:
-            v = ((c.detalhe or {}).get("servicos") or {}).get(s) or {}
-            if not achou_fim:
-                if not (v.get("completo") or v.get("fim_da_tabela")):
-                    continue
-                achou_fim = True
-            elif not v.get("paginas"):
-                continue  # madrugada sem página lida desta tabela: a leitura continuou depois
-            # a leitura que chegou ao fim (ou um pedaço dela): vale o dia da madrugada em que ela começou do zero
-            if not v.get("retomada"):
-                feita = c.quando.astimezone().date().isoformat()
-                break
-        if feita is None:
-            raise SemDados(f"ainda não houve releitura completa de '{s}' (as mudanças em registros antigos só vêm por ela)")
-        partes[f"releitura {s}"] = feita
+        partes[f"releitura {s}"] = releitura_feita(s)
     arqs = arquivos_processos()
     if not arqs:
         raise SemDados("a lista de processos da extração do ProJuris não foi encontrada")
@@ -399,7 +396,115 @@ def data_da_base():
     return min(partes.values()), partes
 
 
+def releitura_feita(s):
+    """Dia da madrugada em que começou (do zero) a última releitura de 's' que chegou ao fim da tabela; senão SemDados."""
+    from .models import Conferencia
+    achou_fim = False
+    for c in Conferencia.objects.filter(fonte_nome=api.NOME_RELEITURA,
+                                        resultado__in=("atualizada", "incompleto", "erro", "ocupado")) \
+            .order_by("-quando")[:60]:
+        v = ((c.detalhe or {}).get("servicos") or {}).get(s) or {}
+        if not achou_fim:
+            if not (v.get("completo") or v.get("fim_da_tabela")):
+                continue
+            achou_fim = True
+        elif not v.get("paginas"):
+            continue  # madrugada sem página lida desta tabela: a leitura continuou depois
+        # a leitura que chegou ao fim (ou um pedaço dela): vale o dia da madrugada em que ela começou do zero
+        if not v.get("retomada"):
+            return c.quando.astimezone().date().isoformat()
+    raise SemDados(f"ainda não houve releitura completa de '{s}' (as mudanças em registros antigos só vêm por ela)")
+
+
 def preparar_para_rodada(prontas, tmp, hoje=None):
+    """Bases para uma rodada do motor: garantias e liberações da API (preparar_financeiro) e, à parte, os processos
+    da API (preparar_processos). Cada parte que falhar fica com as prontas, com o motivo; a outra vale."""
+    pasta, info = preparar_financeiro(prontas, tmp, hoje)
+    if not ligado("processos"):
+        return pasta, info
+    pasta, info["processos"] = preparar_processos(prontas, pasta, tmp, hoje)
+    return pasta, info
+
+
+def preparar_processos(prontas, pasta, tmp, hoje=None):
+    """Processos da API no lugar do relatório 'processos', se a base estiver em dia (busca de novidades e releitura
+    inteira) e a conversão bater com o relatório coluna a coluna. Devolve (pasta das bases, info)."""
+    import datetime as dt
+
+    from .models import Conferencia
+    info = {"usada": False}
+    if not api.arq_base("processo").is_file():  # antes da carga inicial: nem tenta (e não enche a tela de avisos)
+        return pasta, {"usada": False, "motivo": "a base de processos da API ainda não foi carregada"}
+    try:
+        ok = None  # a última busca de novidades em que os processos vieram até o fim, sem erro
+        for c in Conferencia.objects.filter(fonte_nome=api.NOME_FONTE).order_by("-quando")[:200]:
+            v = ((c.detalhe or {}).get("servicos") or {}).get("processo") or {}
+            if v.get("completo") and not v.get("erro"):
+                ok = c
+                break
+        if ok is None:
+            raise SemDados("a busca de novidades ainda não trouxe os processos até o fim")
+        data_api = min(ok.quando.astimezone().date().isoformat(), releitura_feita("processo"))
+        hoje_ = hoje or dt.date.today()
+        if (hoje_ - dt.date.fromisoformat(data_api)).days > MAX_DIAS_PROCESSOS:
+            raise SemDados(f"a base de processos da API está em dia só até {data_api}")
+        ref = _ult(prontas, "processos")
+        if ref is None or ref.name[:10] >= data_api:
+            raise SemDados(f"o relatório de processos ({ref.name[:10] if ref else '-'}) não é mais velho que a API ({data_api})")
+        Path(tmp).mkdir(parents=True, exist_ok=True)
+        conv_arq, rel_arq = Path(tmp) / "processos_api.parquet", Path(tmp) / "processos_api.json"
+        problemas, rel, registros = converter_em_processo(prontas, conv_arq, rel_arq)
+        info["conferencia"] = rel
+        if problemas:
+            raise SemDados("; ".join(problemas)[:600])
+        destino = Path(tmp) / "prontas_api"
+        if Path(pasta) != destino:
+            _ligar_arvore(prontas, destino)
+        alvo = destino / "projuris" / "processos"
+        for a in alvo.glob("????-??-??.parquet"):
+            if a.name[:10] >= data_api:
+                a.unlink()  # na cópia (link)
+        os.replace(conv_arq, alvo / f"{data_api}.parquet")
+        info.update(usada=True, registros=registros, data=data_api)
+        Conferencia.objects.create(fonte_nome=NOME_PROCESSOS_NO_MOTOR, resultado="atualizada", detalhe=info)
+        return destino, info
+    except Exception as e:
+        info.update(usada=False, motivo=str(e)[:700] if isinstance(e, SemDados) else f"{type(e).__name__}: {e}"[:700])
+        if Path(pasta) == Path(tmp) / "prontas_api":
+            for a in (Path(tmp) / "prontas_api" / "projuris" / "processos").glob("????-??-??.parquet"):
+                if not (Path(prontas) / "projuris" / "processos" / a.name).is_file():
+                    a.unlink()  # sobrou a conversão pela metade: o relatório (link) segue valendo
+        elif (Path(tmp) / "prontas_api").exists():
+            shutil.rmtree(Path(tmp) / "prontas_api", ignore_errors=True)
+        try:
+            Conferencia.objects.create(fonte_nome=NOME_PROCESSOS_NO_MOTOR, resultado="erro", detalhe=info)
+        except Exception:
+            pass
+        return pasta, info
+
+
+def converter_em_processo(prontas, saida, relatorio, prazo_s=1800):
+    """converter_processos + conferir_processos num processo à parte (a memória da conversão volta ao sistema
+    quando ele termina). Devolve (problemas, conferência, registros); o parquet fica em 'saida' se passou."""
+    import subprocess
+    import sys
+
+    from django.conf import settings
+    for a in (saida, relatorio):
+        Path(a).unlink(missing_ok=True)
+    cmd = [sys.executable, "-B", str(Path(settings.BASE_DIR) / "manage.py"), "projuris_api_converter_processos",
+           str(prontas), str(saida), str(relatorio), "--pasta-dados", str(settings.PASTA_DADOS)]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=prazo_s,
+                       env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    if r.returncode != 0 or not Path(relatorio).is_file():
+        raise SemDados(f"a conversão dos processos falhou (código {r.returncode}): {(r.stderr or '')[-300:]}")
+    d = json.loads(Path(relatorio).read_text(encoding="utf-8"))
+    if not d.get("problemas") and not Path(saida).is_file():
+        raise SemDados("a conversão dos processos não gravou o arquivo")
+    return d.get("problemas") or [], d.get("conferencia") or {}, d.get("registros") or 0
+
+
+def preparar_financeiro(prontas, tmp, hoje=None):
     """Bases para uma rodada do motor. Com a chave ligada: as prontas com garantias e liberações da API (convertidas
     e conferidas); se algo falhar, as prontas como estão, com o motivo. Devolve (pasta, info) e registra o resultado."""
     import datetime as dt
@@ -451,4 +556,166 @@ def situacao_no_motor():
     except (OSError, ValueError):
         chave = {}
     return {"ligado": ligado(), "chave": chave,
-            "ultima": Conferencia.objects.filter(fonte_nome=NOME_NO_MOTOR).order_by("-quando").first()}
+            "ultima": Conferencia.objects.filter(fonte_nome=NOME_NO_MOTOR).order_by("-quando").first(),
+            "processos": {"ligado": ligado("processos"), "chave": chave.get("processos") or {},
+                          "carregada": api.arq_base("processo").is_file(),
+                          "ultima": Conferencia.objects.filter(fonte_nome=NOME_PROCESSOS_NO_MOTOR)
+                          .order_by("-quando").first()}}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Processos pela API (ProcessoWS): no formato da base pronta "processos", conferidos com ela antes de substituí-la
+# ---------------------------------------------------------------------------------------------------------------------
+# de/para conferido em 18/12/2026 (19.366 processos da extração x relatório de 10/12: 98% ou mais iguais em cada coluna,
+# depois de consertar o acento; o resto é mudança feita no ProJuris depois do relatório)
+DE_PARA_PROCESSO = {
+    "pasta": "pasta", "pasta_anterior": "pasta-anterior-custom", "serial_import": "serial-import",
+    "numero_atual_sem_mascara": "numero-sem-mascara", "numero_atual_do_processo": "numero-processo-atual-num-ori",
+    "tipo_de_acao": "id-tipo-acao-tipo-acao", "natureza": "id-natureza-natureza", "codigo_do_associado": "cod-associado-custom",
+    "data_de_cadastro": "data-cadastro", "ultima_modificacao": "ultima-modificacao",
+    "data_encerramento_no_projuris": "data-encerramento", "data_recebimento_liminar": "data-receb-liminar-custom",
+    "empresa": "id-empresa-custom-nome", "escritorio": "id-gestao-escritorio-nome",
+    "grupo_contabilidade": "id-unidade-organizacional-cent", "periodicidade_da_multa": "id-periodicidade-custom-nome",
+    "status_da_liminar": "id-status-liminar-custom-nome", "tipo_classificacao_civel": "id-tipo-civel-custom-nome",
+    "tipo_de_liminar": "id-tipo-liminar-custom-nome", "valor_da_multa": "valor-multa-custom",
+    "valor_maximo_da_multa": "valor-maximo-multa-custom", "valor_perda_remota_atualizado": "valor-perda-remota-atual",
+    "valor_possivel_atualizado": "valor-possivel-atual", "valor_provavel_atualizado": "valor-provavel-atual",
+    "valor_risco_atualizado": "valor-pedido-atual", "valor_da_causa": "valor-referencia", "vertical": "id-vertical-custom-nome",
+    "causa_de_pedir_n1": "id-causa-raiz-nome", "motivo_n2": "id-causa-raiz-dois-nome", "tipo_de_demanda_n3": "id-causa-raiz-tres-nome",
+    "setor": "id-setor-nome", "area": "id-area-escritorio-nome", "assunto": "id-assunto-custom-nome",
+    "diagnostico": "diagnostico-custom", "medicamento_procedimento": "medicamento-procediment-custom",
+    "motivo_encerramento": "id-encerramento-encerramento", "procedimento": "id-procedimento-procedimento",
+    "resultado": "id-economia-custom-nome", "distribuicao": "id-distribuicao-integracao", "autor": "nome-autor-principal",
+    "adverso_principal": "adverso-principal-esocial", "reu": "cliente-principal-esocial",
+    "documento_principal_adverso": "doc-adverso-principal",
+}
+SIM_NAO = {"T": "Sim", "F": "Não"}
+POLO = {"POLOP": "Passivo", "POLON": "Neutro", "POLOA": "Ativa"}
+# o que a API de processo não traz (fase, juízo, foro, UF e eventos vêm do desdobramento e dos andamentos; quem
+# cadastrou e os documentos das partes, de outras tabelas): fica o do relatório, pela pasta (processo novo: vazio)
+DO_RELATORIO = ("uf_foro", "fase_atual", "juizo_atual", "municipio_foro", "cadastrado_por", "documento_autor",
+                "documento_reu", "documento_adverso_principal", "proximo_evento", "ultimo_evento", "situacao")
+COLUNAS_DO_MOTOR["processos"] = (
+    "pasta", "chave_processo", "numero_atual_sem_mascara", "status", "natureza", "status_da_liminar", "causa_de_pedir_n1",
+    "motivo_n2", "tipo_de_demanda_n3", "grupo_contabilidade", "periodicidade_da_multa", "valor_da_multa",
+    "valor_maximo_da_multa", "tem_aplicacao_de_multa", "valor_risco_atualizado", "valor_provavel_atualizado",
+    "valor_possivel_atualizado", "valor_perda_remota_atualizado", "tipo_classificacao_civel", "empresa", "setor",
+    "data_de_cadastro", "data_encerramento_no_projuris", "codigo_do_associado", "numero_atual_do_processo")
+# a releitura dos processos (300 mil) leva mais de uma madrugada: vale a data da noite em que ela começou; os
+# processos novos chegam de hora em hora pela busca de novidades. Mais velha que isto, fica o relatório.
+MAX_DIAS_PROCESSOS = 7
+MAX_DIF_PROCESSOS = 0.005  # processos cadastrados até a data do relatório: diferença máxima de contagem (fração)
+# processos cadastrados depois do relatório entram sem UF (a API de processo não traz): acima disto, fica o relatório
+MAX_NOVOS_SEM_UF = 300
+
+
+_SEM_GRAFIA = ("pasta", "chave_processo", "numero_atual_sem_mascara", "numero_atual_do_processo", "autor", "reu",
+               "adverso_principal", "documento_principal_adverso", "diagnostico", "medicamento_procedimento", "nota")
+
+
+def converter_processos(prontas, ignorar=()):
+    """A base de processos da API no formato da última base pronta 'processos' (mesmas colunas, ordem e tipos).
+    O relatório é lido coluna a coluna (inteiro ele ocupa mais de 1 GB na memória)."""
+    import gc
+
+    import pyarrow.parquet as pq
+    ref_arq = _ult(prontas, "processos", ignorar)
+    if ref_arq is None:
+        raise SemDados("falta a base pronta de processos para servir de modelo")
+    if not api.arq_base("processo").is_file():
+        raise SemDados("a base da API 'processo' ainda não foi carregada")
+    p = api.carregar("processo")
+    p = p[p["pasta"].fillna("").str.strip() != ""].drop_duplicates("pasta", keep="last")  # uma linha por pasta
+    # texto vazio vira nulo (no relatório não há texto vazio); acento trocado da carga inicial, consertado
+    vazio = lambda s: s.where(s.fillna("").str.strip() != "")  # noqa: E731
+    cols = {c: vazio(p[a]).map(api._conserta, na_action="ignore") for c, a in DE_PARA_PROCESSO.items()}
+    cols["pasta"] = p["pasta"].str.strip()
+    # como a consolidação faz no relatório: só os dígitos do número atual do processo (pode passar de 20)
+    cols["chave_processo"] = cols["numero_atual_do_processo"].str.replace(r"[^0-9]", "", regex=True).replace("", None)
+    cols["status"] = p["status"].map(STATUS)
+    cols["tem_aplicacao_de_multa"] = p["tem-aplicacao-multa-custom"].map(SIM_NAO)
+    cols["bloqueado"] = p["bloquear"].map(SIM_NAO)
+    cols["polo_da_acao"] = p["polo-acao-custom"].map(POLO)
+    del p
+    # linhas na ordem do relatório (os processos novos no fim, por ID): o motor numera categorias e registros pela
+    # ordem em que aparecem, e outra ordem mudaria esses números no painel sem mudar nada de fato
+    rp = pd.read_parquet(ref_arq, columns=["pasta"])["pasta"].astype("string").str.strip()
+    pos = pd.Series(range(len(rp)), index=rp.values)
+    pos = pos[~pos.index.duplicated()]
+    na_ref = cols["pasta"].map(pos)  # posição de cada processo da API no relatório (vazio: processo novo)
+    ordem = pd.Series(na_ref.fillna(len(rp)).to_numpy()).sort_values(kind="stable").index
+    cols = {c: v.iloc[ordem].reset_index(drop=True) for c, v in cols.items()}
+    na_ref = na_ref.iloc[ordem].reset_index(drop=True)
+    tem = na_ref.notna()
+    linha_ref = na_ref[tem].astype("int64").to_numpy()
+    del rp, pos
+    out = {}
+    for campo in pq.read_schema(ref_arq):
+        c = campo.name
+        rc = pd.read_parquet(ref_arq, columns=[c])[c]
+        tipo = rc.dtype
+        if c in cols and c not in DO_RELATORIO:
+            v = cols[c]
+            texto = str(tipo).startswith(("string", "object", "str"))
+            if texto and not (rc == "N/A").any():  # "N/A" da API: no relatório sai vazio
+                v = v.where(v != "N/A")
+            if texto and c not in _SEM_GRAFIA and rc.nunique() < 5000:
+                v = _grafia(v, rc)  # a grafia de cada categoria como no relatório (acento, maiúsculas)
+        else:  # o que a API de processo não traz: o do relatório, pela pasta (processo novo: vazio)
+            v = pd.Series(pd.NA, index=na_ref.index, dtype=object)
+            v[tem.to_numpy()] = rc.iloc[linha_ref].astype(object).to_numpy()
+        if str(tipo).startswith("datetime"):
+            v = pd.to_datetime(v, errors="coerce", format="mixed")
+            if getattr(v.dt, "tz", None) is not None:
+                v = v.dt.tz_localize(None)
+            r_ = rc.dropna()
+            if len(r_) and (r_ == r_.dt.normalize()).all():
+                v = v.dt.normalize()
+            out[c] = v.astype(tipo)
+        elif str(tipo).startswith(("float", "int")):
+            out[c] = pd.to_numeric(v, errors="coerce").astype("float64")
+        else:
+            out[c] = v.astype(object).where(pd.notna(v), None).astype(tipo)
+        del rc, v
+    del cols
+    gc.collect()
+    return pd.DataFrame(out), ref_arq.name
+
+
+def conferir_processos(prontas, conv, ignorar=()):
+    """Problemas (vazio = pode usar) e o relatório: processos casados pela pasta com o relatório, só os cadastrados até
+    a data dele; cada coluna usada pelo motor tem de estar igual em MIN_IGUAIS deles."""
+    ref_arq = _ult(prontas, "processos", ignorar)
+    ate = pd.Timestamp(ref_arq.name[:10]) + pd.Timedelta(days=1)
+    ref = pd.read_parquet(ref_arq, columns=list(COLUNAS_DO_MOTOR["processos"]))
+    ref["pasta"] = ref["pasta"].astype("string").str.strip()
+    nosso = conv[conv["data_de_cadastro"] < ate]
+    m = ref.merge(nosso[list(COLUNAS_DO_MOTOR["processos"])], on="pasta", suffixes=("", "__api"))
+    problemas, cols = [], {}
+    if len(m) < 0.97 * len(ref):
+        problemas.append(f"processos: só {len(m)} de {len(ref)} processos do relatório casaram pela pasta")
+    if abs(len(nosso) - len(ref)) > max(50, MAX_DIF_PROCESSOS * len(ref)):
+        problemas.append(f"processos: {len(nosso)} cadastrados até {ref_arq.name[:10]} na API x {len(ref)} no relatório")
+    for c in COLUNAS_DO_MOTOR["processos"]:
+        if c == "pasta":
+            continue
+        x, y = m[c], m[c + "__api"]
+        if conv[c].isna().all() and ref[c].notna().any():
+            problemas.append(f"processos.{c}: veio vazia na conversão (no relatório tem valores)")
+            continue
+        if str(x.dtype).startswith("float"):
+            igual = ((x.fillna(0) - y.fillna(0)).abs() < 0.005)
+        else:
+            igual = (x.astype(str) == y.astype(str)) | (x.isna() & y.isna())
+        cols[c] = round(float(igual.mean()), 5) if len(m) else 0.0
+        if cols[c] < MIN_IGUAIS:
+            problemas.append(f"processos.{c}: só {cols[c]:.1%} igual ao relatório")
+    # processos cadastrados depois do relatório: entram com o que a API traz; UF, fase e foro (do desdobramento, que
+    # a API de processo não traz) ficam vazios até o próximo relatório (no painel, UF "?")
+    novos = conv[conv["data_de_cadastro"] >= ate]
+    sem_uf = int(novos["uf_foro"].isna().sum()) if "uf_foro" in novos.columns else 0
+    if sem_uf > MAX_NOVOS_SEM_UF:  # o painel por UF ficaria torto: espera um relatório mais novo
+        problemas.append(f"{sem_uf} processos novos sem UF (o relatório de {ref_arq.name[:10]} está velho)")
+    return problemas, {"api": len(conv), "relatorio": len(ref), "casados": len(m), "colunas": cols,
+                       "relatorio_data": ref_arq.name[:10], "novos": len(novos),
+                       "novos_sem_uf": sem_uf}
