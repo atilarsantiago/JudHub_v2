@@ -7,7 +7,7 @@ GESTAO = "Gestão"
 PERMISSOES_POR_PERFIL = {
     ADMINISTRADOR: ["ver_paineis", "buscar_processos", "ver_dados_pessoais", "exportar", "exportar_com_nomes",
                     "carregar_bases", "ver_auditoria", "administrar_usuarios",
-                    "administrar_fontes", "ver_equipe"],
+                    "administrar_fontes", "ver_equipe", "exportar_bases"],
     ANALISTA: ["ver_paineis", "buscar_processos", "ver_dados_pessoais", "exportar", "exportar_com_nomes",
                "carregar_bases", "ver_equipe"],
     GESTAO: ["ver_paineis", "exportar"],
