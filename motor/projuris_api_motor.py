@@ -677,7 +677,7 @@ COLUNAS_DO_MOTOR["processos"] = (
 # processos novos, de hora em hora pela busca de novidades. Mais velha que isto, fica o relatório.
 MAX_DIAS_PROCESSOS = 4  # pelas modificações, de madrugada nos dias de semana: na segunda vale a passada de sexta
 MAX_DIF_PROCESSOS = 0.005  # processos cadastrados até a data do relatório: diferença máxima de contagem (fração)
-# processos cadastrados depois do relatório sem número único ficam sem UF (a API de processo não traz): acima disto, fica o relatório
+# processos cadastrados depois do relatório sem número único e sem desdobramento lido ficam sem UF: acima disto, fica o relatório
 MAX_NOVOS_SEM_UF = 300
 
 
@@ -717,6 +717,8 @@ def converter_processos(prontas, ignorar=()):
     import gc
 
     import pyarrow.parquet as pq
+
+    from . import projuris_api_desdobramentos as dd
     ref_arq = _ult(prontas, "processos", ignorar)
     if ref_arq is None:
         raise SemDados("falta a base pronta de processos para servir de modelo")
@@ -764,7 +766,10 @@ def converter_processos(prontas, ignorar=()):
             v[tem.to_numpy()] = rc.iloc[linha_ref].astype(object).to_numpy()
             if c == "uf_foro" and not tem.all():  # processo novo: a UF pelo número
                 novo = ~tem.to_numpy()
-                v[novo] = uf_pelo_numero(ref_arq, cols["chave_processo"][novo]).astype(object).to_numpy()
+                uf = uf_pelo_numero(ref_arq, cols["chave_processo"][novo])
+                # sem número único (ou foro desconhecido): a UF do desdobramento atual
+                do_desd = cols["pasta"][novo].reset_index(drop=True).map(dd.uf_por_pasta()).astype("string")
+                v[novo] = uf.reset_index(drop=True).fillna(do_desd).astype(object).to_numpy()
         if str(tipo).startswith("datetime"):
             v = pd.to_datetime(v, errors="coerce", format="mixed")
             if getattr(v.dt, "tz", None) is not None:
@@ -811,8 +816,8 @@ def conferir_processos(prontas, conv, ignorar=()):
         cols[c] = round(float(igual.mean()), 5) if len(m) else 0.0
         if cols[c] < MIN_IGUAIS:
             problemas.append(f"processos.{c}: só {cols[c]:.1%} igual ao relatório")
-    # processos cadastrados depois do relatório: entram com o que a API traz. A UF sai do número do processo; sem número
-    # único, fica vazia (no painel, UF "?"). Fase e foro (do desdobramento, que a API de processo não traz) ficam vazios
+    # processos cadastrados depois do relatório: entram com o que a API traz. A UF sai do número do processo ou, sem número
+    # único, do desdobramento atual; sem os dois, fica vazia (no painel, UF "?"). Fase e foro (do desdobramento, que a API de processo não traz) ficam vazios
     novos = conv[conv["data_de_cadastro"] >= ate]
     sem_uf = int(novos["uf_foro"].isna().sum()) if "uf_foro" in novos.columns else 0
     if sem_uf > MAX_NOVOS_SEM_UF:  # o painel por UF ficaria torto: espera um relatório mais novo

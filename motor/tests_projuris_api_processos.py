@@ -101,6 +101,24 @@ class ProcessosTest(Base):
         self.assertEqual(conv.loc[list(fins), "uf_foro"].tolist(), ["CE", "PE", "PE", "CE"])
         self.assertEqual(conv["uf_foro"].iloc[:self.N].tolist(), r["uf_foro"].tolist())  # os do relatório não mudam
 
+    def test_processo_novo_sem_numero_unico_recebe_a_uf_do_desdobramento_atual(self):
+        from motor import projuris_api_desdobramentos as dd
+        p = [_api_proc(int(k), pasta=k, **{"numero-processo-atual-num-ori": "123/26", "data-cadastro": "2026-12-17 09:00:00.0"})
+             for k in ("9001", "9002", "9003")]
+        api._gravar("processo", pd.concat([api.carregar("processo"), pd.DataFrame(p).astype("string")], ignore_index=True))
+        uf = lambda: pm.converter_processos(self.prontas)[0].set_index("pasta")["uf_foro"]  # noqa: E731
+        self.assertTrue(uf()[["9001", "9002", "9003"]].isna().all())  # sem a base: vazia, como antes
+        d = [("1", "9001", "F", "SP"), ("2", "9001 ", "T", "BA"), ("3", "9002", "F", "MG"), ("4", "1001", "T", "RJ")]
+        dd.carga_inicial([{"id-processo-desdobramento": i, "pasta": x, "atual": t_, "id-uf-uf": u,
+                           "ultima-modificacao": "2026-12-17 10:00:00.0"} for i, x, t_, u in d],
+                         "2026-12-18 00:00:00", "2026-12-11 00:00:00")
+        s = uf()
+        self.assertEqual(s["9001"], "BA")  # o atual, não o antigo
+        self.assertTrue(s[["9002", "9003"]].isna().all())  # sem desdobramento atual: vazia
+        self.assertEqual(s["1001"], "PE")  # a do relatório não muda
+        api.arq_base(dd.S).write_bytes(b"estragada")
+        self.assertTrue(pd.isna(uf()["9001"]))  # base ilegível não derruba a conversão
+
     def test_uf_pelo_numero(self):
         arq = self.prontas / "projuris" / "processos" / "2026-12-15.parquet"
         n = lambda i, fim: str(i).zfill(13) + fim  # noqa: E731
