@@ -75,7 +75,10 @@ class PlanilhaTest(TestCase):
     def test_sem_mudanca_mudanca_e_conteudo_igual(self):
         with _Pastas() as t:
             arq = t.origem / "Base V7.xlsx"
-            _tocar(arq, b"versao 1", time.time() - 3600)
+            # duas datas do mesmo dia, no passado (ontem ao meio-dia): a data da base vem da data do arquivo, e
+            # "agora - 1 h" e "agora" caem em dias diferentes entre 00:00 e 01:00
+            t0 = dt.datetime.combine(dt.date.today() - dt.timedelta(days=1), dt.time(12)).timestamp()
+            _tocar(arq, b"versao 1", t0)
             _tocar(t.origem / "~$Base V7.xlsx", b"trava do excel")  # temporário do Office é ignorado
             f = _fonte(caminho=str(t.origem))
             with mock.patch.object(fontes, "converter_planilha", side_effect=_conversao("esteira_geral", "kanban")) as conv:
@@ -91,7 +94,7 @@ class PlanilhaTest(TestCase):
                 self.assertTrue(Path(copia).is_relative_to(t.dados / "fontes"))
                 self.assertEqual(Path(copia).read_bytes(), b"versao 1")
                 self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "sem_mudanca")  # nada mudou: nem copia
-                os.utime(arq, (time.time(), time.time()))  # só a data mudou: conteúdo igual
+                os.utime(arq, (t0 + 60, t0 + 60))  # só a hora mudou, no mesmo dia: conteúdo igual
                 self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "sem_mudanca")
                 _tocar(arq, b"versao 2 maior")
                 self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "atualizada")

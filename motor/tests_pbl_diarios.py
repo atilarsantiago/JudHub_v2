@@ -210,18 +210,25 @@ class FonteETelaPblDiariosTest(TestCase):
         u.groups.add(Group.objects.get(name=perfil))
         return u
 
-    def test_conferencia_refaz_base_so_quando_muda_e_nao_pede_rodada(self):
+    def test_conferencia_refaz_base_so_quando_muda_e_pede_rodada(self):
         f = Fonte.objects.create(nome="PBL – relatórios diários", tipo=Fonte.Tipo.PBL, formato=Fonte.Formato.DIARIOS,
                                  caminho=str(self.pasta), padrao="", intervalo_min=30)
         (self.pasta / "relatorio de novas liminares.xlsm").write_bytes(_xlsm(CAB_LIM, [_lim(101), _lim(99)]))
+        # acabou de chegar (pode estar sendo gravado): a fonte espera e não pede rodada
+        self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "aguardando")
+        f.refresh_from_db()
+        self.assertFalse(f.aguardando_rodada)
+        velho = lambda a: os.utime(a, (a.stat().st_mtime - 600,) * 2)
+        velho(self.pasta / "relatorio de novas liminares.xlsm")
         c = fontes.conferir(f, esperar_s=0)
         self.assertEqual(c.resultado, "atualizada")
         self.assertEqual(c.detalhe["liminares"], 1)
         f.refresh_from_db()
-        self.assertFalse(f.aguardando_rodada)  # não mexe no motor
+        self.assertTrue(f.aguardando_rodada)  # relatório novo: a rodada soma os registros novos ao painel
         self.assertFalse((self.dados / "consolidacao" / "prontas" / "publicando.json").exists())
         self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "sem_mudanca")
         (self.pasta / "relatorio de novos bloqueios.xlsm").write_bytes(_xlsm(CAB_BLQ, [_blq(51)]))
+        velho(self.pasta / "relatorio de novos bloqueios.xlsm")
         self.assertEqual(fontes.conferir(f, esperar_s=0).detalhe["bloqueios"], 1)
         f.caminho = str(self.raiz / "nao_existe")
         self.assertEqual(fontes.conferir(f, esperar_s=0).resultado, "erro")

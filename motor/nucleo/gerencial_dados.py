@@ -188,7 +188,9 @@ def pbl_foto(lim, blq, dfoto):
                 if m == 'all': e.update({'s' + s_: int((x.s == s_).sum()) for s_ in 'aren'})
                 out.append(e)
     return out
-fl = sorted(glob.glob(os.path.join(PR, 'pbl', 'liminares', '*.parquet')))
+# 17/12: datas montadas com os relatórios diários (pbl_diarios.py) não são foto completa: só somam registros novos, sem as baixas.
+_DJ = os.path.join(PR, 'pbl', 'diarios.json'); PBL_DIARIOS = json.load(open(_DJ)) if os.path.exists(_DJ) else {}
+fl = sorted(p for p in glob.glob(os.path.join(PR, 'pbl', 'liminares', '*.parquet')) if data_de(p) not in PBL_DIARIOS)
 EST = []
 for p in fl:
     d0 = data_de(p); b = os.path.join(PR, 'pbl', 'bloqueios', d0 + '.parquet')
@@ -284,7 +286,7 @@ PF = {}
 for f in fotos:
     pl = os.path.join(PR, 'pbl', 'liminares', f + '.parquet')
     if not os.path.exists(pl):
-        cands = sorted(glob.glob(os.path.join(PR, 'pbl', 'liminares', '*.parquet'))); pl = max([x for x in cands if data_de(x) <= f] or cands[:1])
+        cands = sorted(x for x in glob.glob(os.path.join(PR, 'pbl', 'liminares', '*.parquet')) if data_de(x) not in PBL_DIARIOS); pl = max([x for x in cands if data_de(x) <= f] or cands[:1])   # foto só usa extração completa
     # 16/12: a PBL nova (30/11 e 15/12) traz o prazo como data e hora; a de 11/12, como número de série do Excel
     PF[f] = c.execute(f"""SELECT 'L' || id pid, coalesce(
         CASE WHEN try_cast(CAST(prazofinalparacumprimento AS VARCHAR) AS DOUBLE) > 40000 THEN strftime(DATE '1899-12-30' + CAST(try_cast(CAST(prazofinalparacumprimento AS VARCHAR) AS DOUBLE) AS INT), '%Y-%m-%d') END,
@@ -296,7 +298,7 @@ RC = {}
 for f in fotos:
     pl = os.path.join(PR, 'pbl', 'liminares', f + '.parquet')
     if not os.path.exists(pl):
-        cands = sorted(glob.glob(os.path.join(PR, 'pbl', 'liminares', '*.parquet'))); pl = max([x for x in cands if data_de(x) <= f] or cands[:1])
+        cands = sorted(x for x in glob.glob(os.path.join(PR, 'pbl', 'liminares', '*.parquet')) if data_de(x) not in PBL_DIARIOS); pl = max([x for x in cands if data_de(x) <= f] or cands[:1])   # foto só usa extração completa
     RC[f] = c.execute(f"""SELECT 'L' || id pid, strftime(CAST(datarecebimentoliminar AS DATE), '%Y-%m-%d') rc
       FROM '{pl}' WHERE datarecebimentoliminar IS NOT NULL AND year(CAST(datarecebimentoliminar AS DATE)) >= 2020""").df().set_index('pid').rc
 H['dint'] = [RC[f].get(p, '') if p else '' for f, p in zip(H.foto, H.p_id)]
@@ -609,6 +611,7 @@ _P = c.execute(f"""SELECT (SELECT count(*) FROM '{F['pbl/processos']}') proc,
   (SELECT count(*) FROM '{F['pbl/liminares']}' WHERE regexp_matches(id, '^[0-9]+$') AND coalesce(statusoperacional, '') NOT IN ('Finalizado', 'Arquivado')) la,
   (SELECT count(*) FROM '{F['pbl/bloqueios']}' WHERE regexp_matches(id, '^[0-9]+$') AND coalesce(statusoperacional, '') NOT IN ('Finalizado', 'Arquivado')) ba""").fetchone()
 TOT['pbl'] = dict(zip(['proc', 'l', 'b', 'la', 'ba'], [int(x) for x in _P])); TOT['pbl']['data'] = data_de(F['pbl/liminares'])
+if data_de(F['pbl/liminares']) in PBL_DIARIOS: TOT['pbl']['diarios'] = {k: v for k, v in PBL_DIARIOS[data_de(F['pbl/liminares'])].items() if k in ('base', 'novas_liminares', 'novos_bloqueios', 'valor_novos_bloqueios', 'processos_novos_na_pbl')}; meta['pbl_diarios'] = TOT['pbl']['diarios']   # sem nomes de arquivo no painel
 # risco (13/12): campos de contingência e de multa da pasta no ProJuris, para as liminares sem registro de desfecho na última data
 # (por pasta: a mesma pasta pode ter mais de uma liminar; o valor é da pasta). 'civ' = só Cível; 'all' = todas as naturezas.
 _HA = _H[_H.j_desf.astype(str).str.strip().isin(['Nenhum registro', 'Nenhum', ''] ) | _H.j_desf.isna()][['pasta', 'natureza']].copy()
@@ -700,7 +703,7 @@ if _RF:
 # movimento nas contas judiciais pelo banco (13/12): requisições "Resultados - movimentação financeira" do ProJuris (módulo Requisições),
 # uma por aviso do banco lançado no SAP: título = tipo do movimento, detalhes = número do processo, conta razão = conta judicial.
 # B bloqueio judicial; D aviso de desbloqueio; J depósito judicial (DJO); R resgate (saída do depósito).
-# 15/12 (reuniões com a área financeira, decisão Atila): mês pela Data Efetiva (data em que o lançamento entrou no SAP), não pela data do documento;
+# 15/12 (reuniões com a área financeira, decisão Atila): mês pela Data Efetiva (data do banco, dia em que o dinheiro se moveu; 17/12: conceito confirmado pela gestão de garantias do jurídico), não pela data do documento;
 # título: todas as grafias de bloqueio (BLOQUEIO JUDICIAL, BLOQ JUDICIAL, BLOQ. JUDICIAL, BLOQUEIO DE SALDO...), desbloqueio em todas as grafias (DESBLOQ., DESBL JUDICIAL...) menos "desenrola". Um desbloqueio com depósito judicial de mesmo valor (até 1%)
 # no mesmo processo em até 15 dias é o bloqueio virando depósito (t: o dinheiro segue preso); desbloqueio sem par = d (volta à empresa);
 # depósito sem par = j (depósito feito sem bloqueio antes). Pareamento 1 para 1, o mais próximo em valor e depois em data.
@@ -763,6 +766,23 @@ if _MF:
         _ur[_r.index] = _r.mot; _ul.add(_r.li)
     _MV.loc[_MV.k == 'R', 'kk'] = 'rp'; _MV.loc[[i for i, m in _ur.items() if m in LIB_DEV], 'kk'] = 'rv'
     _MV['m'] = _MV.dm.dt.strftime('%Y-%m')   # e = mês do bloqueio desfeito; o resto, mês do próprio lançamento
+    # 17/12 (capacitação com a gestão de garantias do jurídico, decisão Atila): a ligação entre o banco (SAP) e o ProJuris é pelo NÚMERO DO
+    # DOCUMENTO, não pelo número do processo escrito no texto. Bloqueio e transferência (DJO) criam garantia na pasta com o mesmo documento:
+    # kp = processo principal da pasta dessa garantia (mesmo documento e valor até 1%; documento ligado a um processo só). Desbloqueio e resgate
+    # não criam garantia: herdam o kp do número lido no texto quando esse número leva a um único processo principal pelos documentos; senão
+    # fica o número lido. O pareamento interno do banco (desbloqueio x DJO, excesso, resgate) continua pelo número lido (cnj), que é o mesmo
+    # nos quatro movimentos; kp só muda a qual processo do ProJuris o dinheiro é atribuído (tabelas por processo).
+    _GD = c.execute(f"""SELECT trim(numero_do_documento) doc, valor_da_garantia vg, regexp_replace(coalesce(chave_processo, ''), '[^0-9]', '', 'g') kg
+      FROM '{F['projuris/garantias']}' WHERE coalesce(trim(numero_do_documento), '') <> '' AND garantia IN {TIPOS_BLOQ} AND coalesce(chave_processo, '') <> ''""").df()
+    _x = _MV[_MV.k.isin(['B', 'J'])].reset_index()[['index', 'doc', 'v', 'cnj']].assign(doc=lambda d: d.doc.astype(str).str.strip()).merge(_GD, on='doc')
+    _x = _x[(_x.vg - _x.v).abs() <= .01 * _x.v]
+    _u = _x.groupby('index').kg.agg(lambda s: s.iloc[0] if s.nunique() == 1 else None).dropna()
+    _MV['kp'] = _MV.cnj; _MV['kdoc'] = False
+    _MV.loc[_u.index, 'kp'] = _u.values; _MV.loc[_u.index, 'kdoc'] = True
+    _t2k = _MV[_MV.kdoc & (_MV.cnj != '')].groupby('cnj').kp.agg(lambda s: s.iloc[0] if s.nunique() == 1 else None).dropna()
+    _h = ~_MV.kdoc & _MV.cnj.isin(_t2k.index); _MV.loc[_h, 'kp'] = _MV.loc[_h, 'cnj'].map(_t2k)
+    print(f'ligação banco x ProJuris pelo documento: {int(_MV.kdoc.sum())} de {int(_MV.k.isin(["B", "J"]).sum())} bloqueios/DJO; '
+          f'{int(_h.sum())} lançamentos herdam o processo pelo número lido; {int((_MV.kp != _MV.cnj).sum())} mudam de processo')
     # 14/12: sp = 1 quando a requisição ainda não foi ligada a uma pasta (status aguardando aprovação/execução/informações ou em requisição;
     # é o relatório "bloqueios não identificados" da área). vs = valor ainda sem pasta.
     _SP = set(c.execute(f"""SELECT DISTINCT coalesce(numero_do_documento, numero_requisicao) FROM '{_MF}' WHERE tipo_requisicao ILIKE '%MOVIMENTA%FINANC%'
@@ -778,7 +798,7 @@ if _MF:
     _cm = set(_MV.cnj[_MV.cnj != '']); _dr = _MV[_MV.kk.isin(['d', 'e'])][['cnj', 'd', 'v']].merge(_DA[['cnj', 'di']], on='cnj')
     _dr = _dr[_dr.d >= _DA.set_index('cnj').di.reindex(_dr.cnj).values - pd.Timedelta(days=5)].groupby('cnj').v.sum()
     _DA['ban'] = _DA.cnj.isin(_cm); _DA['vd'] = _DA.cnj.map(_dr).fillna(0); _DA['cob'] = np.minimum(_DA.ab, _DA.vd)
-    TOT['mov'] = {'data': data_de(_MF), 'semp': int((_MV.cnj == '').sum()), 'ileg': [int(len(_ileg)), float(_ileg.v.sum())], 'r': [[mi(r.m + '-01'), r.nat, r.kk, int(r.n), float(r.v), float(r.vs)] for r in _MA.itertuples()],
+    TOT['mov'] = {'data': data_de(_MF), 'semp': int((_MV.cnj == '').sum()), 'kdoc': [int(_MV.kdoc.sum()), int(_MV.k.isin(['B', 'J']).sum()), int(_h.sum()), int((_MV.kp != _MV.cnj).sum())], 'ileg': [int(len(_ileg)), float(_ileg.v.sum())], 'r': [[mi(r.m + '-01'), r.nat, r.kk, int(r.n), float(r.v), float(r.vs)] for r in _MA.itertuples()],
                   'dup': {'n': int(len(_DA)), 'v': float(_DA.ab.sum()), 'nb': int(_DA.ban.sum()), 'vb': float(_DA.ab[_DA.ban].sum()),
                           'ncob': int((_DA.cob >= .99 * _DA.ab).sum()), 'vcob': float(_DA.cob.sum()), 'nsem': int((_DA.ban & (_DA.vd == 0)).sum()), 'vsem': float(_DA.ab[_DA.ban & (_DA.vd == 0)].sum())}}
     meta['bases']['projuris/movimentacao_financeira'] = data_de(_MF)
@@ -921,7 +941,7 @@ if not EXT and os.environ.get('DUMP_PROC'):
     _lq = _LQ0[_LQ0.cond == 0].assign(k=lambda x: x.pasta.map(_p2k)); _lq = _lq[_lq.k.notna()]
     _LQK = pd.DataFrame({'desp': _lq[_lq.g == 'p'].groupby('k').vr.sum(), 'lib_desbloq': _lq[_lq.g == 'd'].groupby('k').vr.sum(), 'lib_resgate': _lq[_lq.g == 'r'].groupby('k').vr.sum()})
     if _MF:
-        _mv = _MV[(_MV.cnj != '') & (_MV.kk != 'x')]
+        _mv = _MV[(_MV.kp != '') & (_MV.kk != 'x')].assign(cnj=lambda d: d.kp)   # 17/12: processo principal pelo número do documento (kp)
         _MVK = pd.DataFrame({'dep_jud': _mv[_mv.kk.isin(['j', 't'])].groupby('cnj').v.sum(), 'desbloq': _mv[_mv.kk == 'd'].groupby('cnj').v.sum(),
                              'resgat': _mv[_mv.kk.isin(['rv', 'rp'])].groupby('cnj').v.sum(), 'blq_banco': _mv[_mv.k == 'B'].groupby('cnj').v.sum().sub(_mv[_mv.kk == 'e'].groupby('cnj').v.sum(), fill_value=0)})   # líquido: sem o bloqueio em excesso desfeito em até 10 dias (e)
     else: _MVK = pd.DataFrame()

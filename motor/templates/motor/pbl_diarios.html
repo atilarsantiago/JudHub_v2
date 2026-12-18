@@ -4,7 +4,7 @@
 <div class="cartao">
   <h2 style="margin-top:0">Novas na PBL desde a extração completa (relatórios diários)</h2>
   <p class="suave">Liminares e bloqueios dos relatórios diários que a PBL manda por e-mail, com ID acima do maior ID da extração completa em uso. Cada registro entra uma vez (vale o relatório mais novo). Quando chega uma extração completa nova, os que ela já tem saem daqui sozinhos.
-  <b>Estes números não entram no painel gerencial</b>: são um aviso do que já chegou e ainda não está nele.</p>
+  <b>Estes registros já estão somados no painel gerencial</b> desde a rodada seguinte à chegada do relatório (.zip da PBL ou o .xlsm "relatorio de novas liminares"/"relatorio de novos bloqueios") (liminares, bloqueios e processos da PBL; o estoque por área e as fotos de prazo continuam pela extração completa, porque o relatório diário traz só os novos, sem as baixas).</p>
   {% if fonte %}<p class="suave">Pasta dos relatórios: <code>{{ fonte.caminho }}</code>{% if not fonte.ativa %} (fonte inativa){% endif %} · conferida a cada {{ fonte.intervalo_min }} min{% if fonte.ultima_conferencia %} · última conferência {{ fonte.ultima_conferencia|date:"d/m/Y H:i" }}{% endif %}{% if fonte.situacao == "erro" %} · <span class="erro">{{ fonte.erro }}</span>{% elif fonte.erro %} · <span class="aviso">{{ fonte.erro }}</span>{% endif %}</p>{% endif %}
   {% if erro %}<p class="erro">Não consegui ler a base dos relatórios diários ({{ erro }}).</p>
   {% elif not r %}<p class="aviso">Ainda não há relatórios diários lidos. Salve os .zip (ou .xlsm) que chegam por e-mail na pasta acima; o FarolJud confere sozinho.</p>

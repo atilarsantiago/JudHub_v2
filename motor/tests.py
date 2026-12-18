@@ -40,12 +40,25 @@ class CopiasTest(TestCase):
     def test_md5_das_copias_bate_com_origem_md(self):
         """regras.py, areas.py e ia_processos.py são cópias exatas; gerencial_dados.py tem o md5 registrado depois do encaixe."""
         texto = ORIGEM.read_text(encoding="utf-8")
-        for nome in ("regras.py", "areas.py", "gerencial_dados.py", "ia_processos.py"):
+        for nome in ("regras.py", "areas.py", "gerencial_dados.py", "ia_processos.py", "pbl_diarios.py"):
             m = re.search(rf"\| `{re.escape(nome)}` \| `([0-9a-f]{{32}})` \| `([0-9a-f]{{32}})` \|", texto)
             self.assertIsNotNone(m, f"{nome} sem linha no ORIGEM.md")
             self.assertEqual(_md5(ex.NUCLEO / nome), m.group(2), f"{nome} mudou sem atualizar o ORIGEM.md")
-            if nome != "gerencial_dados.py":
+            if nome not in ("gerencial_dados.py", "pbl_diarios.py"):
                 self.assertEqual(m.group(1), m.group(2), f"{nome} deveria ser cópia exata")
+
+    def test_originais_da_consolidacao_nao_mudaram_depois_da_copia(self):
+        """Nesta máquina, com a consolidação: o original de cada cópia ainda é o registrado no ORIGEM.md (senão a cópia
+        ficou para trás e precisa ser refeita)."""
+        codigo = Path(settings.PASTA_BASES_CONSOLIDADAS) / "codigo"
+        if not codigo.is_dir():
+            self.skipTest("originais da consolidação não estão nesta máquina")
+        texto = ORIGEM.read_text(encoding="utf-8")
+        for nome in ("regras.py", "areas.py", "gerencial_dados.py", "ia_processos.py", "pbl_diarios.py",
+                     "gerencial_template.html", "gerencial_xlsx.js", "externo_estatico.py"):
+            m = re.search(rf"\| `{re.escape(nome)}` \| `([0-9a-f]{{32}})` \|", texto)
+            if m and (codigo / nome).is_file():
+                self.assertEqual(_md5(codigo / nome), m.group(1), f"o original de {nome} mudou: refazer a cópia")
 
     def test_regras_importam(self):
         import sys
@@ -287,7 +300,7 @@ class PainelCopiasTest(TestCase):
         if not original.is_file():
             self.skipTest("original da consolidação não está nesta máquina")
         b = original.read_bytes()
-        if hashlib.md5(b).hexdigest() != "c8e8d439595e2d81160e0b48f3bcae38":
+        if hashlib.md5(b).hexdigest() != "fbd82943a5132487ac4527139068ca71":
             self.skipTest("o original da consolidação mudou depois da cópia (o CopiasTest acusa se a cópia ficar para trás)")
         trocado = re.sub(rb'placeholder="ex\.: [^"]*"', 'placeholder="um número de processo por linha (com ou sem pontuação)"'.encode(), b)
         self.assertEqual(trocado, painel.MODELO.read_bytes())

@@ -12,8 +12,9 @@ do processo; à noite, pela versão com o "ainda preso" em dois números (veja a
 | --- | --- | --- | --- |
 | `regras.py` | `ac2e6819301a7c77404aa7edb126bc4e` | `ac2e6819301a7c77404aa7edb126bc4e` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
-| `gerencial_dados.py` | `a71e2e1fe4aa22814e16e5915f30dbbd` | `9c56859ed50fb3444d744f3914f86737` | 4 mudanças de encaixe (abaixo) |
-| `gerencial_template.html` | `c8e8d439595e2d81160e0b48f3bcae38` | `db1633cd1b2a6a5eb2d23236f33aa26a` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
+| `gerencial_dados.py` | `c50e5f386590e7a1a0d4c9546a8db398` | `4a06d034288257520b7b195317526c97` | 4 mudanças de encaixe (abaixo) |
+| `pbl_diarios.py` | `7ae261cfa7d1988c437dd3116733e793` | `33faaf40b08d1e01e4d99c7f96660652` | 1 mudança de encaixe: a pasta `prontas/` vem do comando (variável `JUDHUB_MOTOR_PRONTAS`); veja a seção de 17/12/2026 (madrugada) |
+| `gerencial_template.html` | `fbd82943a5132487ac4527139068ca71` | `3a4c2f3d7ce1e3231a0b42ce0af128a8` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
 | `externo_estatico.py` | `c9be1df841a0d76c3d2789fbef938f3f` | `c9be1df841a0d76c3d2789fbef938f3f` | cópia exata, em `motor/` |
 | `ia_processos.py` | `f333ac577953bb70ae0a548677407438` | `f333ac577953bb70ae0a548677407438` | cópia exata (17/12/2026, versão com os prazos) |
@@ -258,3 +259,47 @@ regra do card "Cumprimento lançado até a data fatal", só para decisões desde
   texto de exemplo da caixa de consulta trocado. `gerencial.py` (`59f91f7b…`), `regras.py` e `areas.py` não mudaram;
   `processos_por_base.py` também não.
 
+## Atualização de 17/12/2026 (noite e madrugada): ligação pelo número do documento e relatórios diários da PBL
+
+Duas decisões do responsável pela Judicialização, que já estão no original atual da consolidação: `gerencial_dados.py`
+`c50e5f38…` e `gerencial_template.html` `fbd82943…`. As versões anteriores estão guardadas lá: `codigo/versoes_antes_chave_documento`
+(`a71e2e1f…`, a que estava copiada aqui, já com os prazos) e `codigo/versoes_antes_pbl_diarios` (`57456f3c…`). `regras.py` não mudou.
+
+**1. Ligação banco x ProJuris pelo número do documento** (capacitação com a gestão de garantias do jurídico):
+- Cada bloqueio (B) e cada transferência judicial (DJO, J) da movimentação passa a ser ligado ao processo principal da pasta
+  da garantia do ProJuris que tem o mesmo número de documento e o mesmo valor, com até 1% de diferença. Só vale quando esse
+  documento leva a um processo só. Ficam nas colunas `kp`/`kdoc`, e a contagem em `TOT.mov.kdoc`.
+- Lançamento sem essa ligação (desbloqueio, resgate, ou bloqueio/DJO cujo documento não casou) herda o processo pelo número
+  lido no texto, quando esse número leva a um único processo principal.
+- Os pareamentos continuam pelo número lido, e os totais do painel não mudam. Muda a atribuição do dinheiro a um processo nas
+  tabelas por processo (`DUMP_PROC`): elas passam a incluir também lançamentos sem número lido que o documento ligou a um processo.
+- No template:
+  - rótulo "Transferências judiciais (DJO)";
+  - Data Efetiva = data do banco;
+  - nota "Datas da movimentação judicial".
+
+**2. Relatórios diários da PBL somados ao painel:**
+- **`pbl_diarios.py` (novo, cópia com 1 encaixe):** grava `pbl/{liminares,bloqueios,processos}/DATA.parquet`, com:
+  - a extração completa mais recente;
+  - os IDs acima do maior ID dela, uma linha por ID, valendo o relatório mais recente pela data gravada na planilha;
+  - processo novo com id `D` + 20 dígitos;
+  - nenhum dado pessoal.
+
+  Registra DATA em `pbl/diarios.json`.
+- **`gerencial_dados.py`:** uma data registrada em `diarios.json` não é foto completa (traz os novos, não as baixas). Fica fora
+  do estoque por área e da escolha da foto da PBL nos prazos (PF/RC). `TOT.pbl.diarios` e `meta.pbl_diarios` contam o que
+  foi somado.
+- **Template:** "PBL <data da extração> + relatórios diários até <DATA>" no cabeçalho.
+- **No FarolJud** (`motor/pbl_no_motor.py`): a cada rodada, numa cópia por links das bases da rodada, roda a cópia de
+  `pbl_diarios.py` com a caixa de entrada da fonte "PBL – relatórios diários". DATA é o dia do relatório mais novo dela.
+  - Antes, apaga na cópia o link de DATA, se houver, para o script nunca gravar por cima de um arquivo da área.
+  - Sem relatório mais novo que a extração, ou se algo falhar, a rodada segue com as bases como estão e o motivo vai para o
+    detalhe da rodada.
+  - A fonte "PBL" (bases prontas da consolidação) não copia as datas que a consolidação montou com os relatórios diários
+    (listadas no `diarios.json` dela). O FarolJud monta a sua com a mesma regra e a sua caixa de entrada.
+    Se esse `diarios.json` existe mas não se lê (no meio da gravação), a fonte fica aguardando e nada é copiado.
+  - Entrada do script: só as planilhas de relatório que abrem (aba "Base Completa" e data interna); estragada, arquivo de
+    trava "~$" ou arquivo mexido há menos de 2 minutos ficam para a próxima rodada (`relatorios_fora` no detalhe).
+  - Diferença de propósito em relação à consolidação: o FarolJud também lê o .xlsm de relatório salvo solto na caixa
+    (cada um embrulhado num zip próprio antes de rodar o script), como a tela "Novas na PBL" já mostrava. O original só
+    lê .xlsm dentro de zip.
