@@ -84,6 +84,9 @@ class ApiIndisponivel(Exception):
     """Não é hora de chamar a API (a extração da outra frente está rodando) ou falta configuração."""
 
 
+RENOVAR_S = 40 * 60  # sessão mais velha que isto que recebe PJ002: expirou; entra de novo (ver Cliente.pagina)
+
+
 class FalhaApi(Exception):
     pass
 
@@ -314,6 +317,7 @@ class Cliente:
         self.curto = False  # True (agendador): sem esperas longas; 503/520/524 e rede insistente = desiste já
         self.antes_de_repetir = None  # conferência antes de cada nova tentativa (a extração da outra frente começou?)
         self.ultimo_total = None
+        self.desde, self.renovacoes = time.monotonic(), 0
 
     def _chama(self, ws, corpo, repetir_fora_do_ar=True):
         env = (f'<soapenv:Envelope xmlns:soapenv="{ENV}" xmlns:impl="{NS}"><soapenv:Header/>'
@@ -372,6 +376,7 @@ class Cliente:
                             and e.text), None)
         if not self.sessao:
             raise FalhaApi("o ProJuris não devolveu a sessão")
+        self.desde = time.monotonic()
 
     def sair(self):
         if not self.sessao:
@@ -392,10 +397,22 @@ class Cliente:
         self.ultimo_total = None
         ws, ctx, campo, el = SERVICOS[servico]
         filtro = '{gA:[{c:{ctx:"%s",o:">",f:"%s",v1:"0",vc:"0"}}]}' % (ctx, campo)
-        corpo = (f"<impl:session>{escape(self.sessao)}</impl:session>"
-                 f"<impl:LazyListaRequest><{el}><dir>ASC</dir><sort>{campo}</sort><filtro>{escape(filtro)}</filtro>"
-                 f"<paginate>true</paginate><start>{start}</start><limit>{POR_PAGINA}</limit></{el}></impl:LazyListaRequest>")
-        body = self._chama(ws, corpo)
+        pedido = (f"<impl:LazyListaRequest><{el}><dir>ASC</dir><sort>{campo}</sort>"
+                  f"<filtro>{escape(filtro)}</filtro><paginate>true</paginate><start>{start}</start>"
+                  f"<limit>{POR_PAGINA}</limit></{el}></impl:LazyListaRequest>")
+        try:
+            body = self._chama(ws, f"<impl:session>{escape(self.sessao)}</impl:session>" + pedido)
+        except FalhaApi as e:
+            # PJ002 com a sessão velha: a sessão do ProJuris expira (~1 h; a releitura de 18/12 caiu aos 67 min).
+            # Entra de novo UMA vez e repete a página, só se a sessão tiver mais de RENOVAR_S e a extração da outra
+            # frente não estiver rodando (PJ002 também é a outra sessão do mesmo usuário: aí não entra por cima)
+            if "PJ002" not in str(e).split(":", 1)[0].split(",") or time.monotonic() - self.desde < RENOVAR_S:
+                raise
+            if self.antes_de_repetir:
+                self.antes_de_repetir()
+            self.entrar()
+            self.renovacoes += 1
+            body = self._chama(ws, f"<impl:session>{escape(self.sessao)}</impl:session>" + pedido)
         if body is None or len(body) == 0:
             return []
         resp = list(body)[0]
