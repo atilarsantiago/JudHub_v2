@@ -190,7 +190,8 @@ class MontarTest(TestCase):
         H.update(pd.DataFrame([{"cnj": A, "pasta": "11", "dec1": "2026-03-01", "pfim": "2026-03-03", "p_prazo": "48", "cump1": ""}]))
         with open(self.ia / "h.pkl", "wb") as f:
             pickle.dump({"_H": H}, f)
-        pd.DataFrame({"numero_processo": [A], "digitos": [A]}).to_csv(self.ia / "ia_proc_A.csv.gz", sep=";", index=False)
+        pd.DataFrame({"numero_processo": [A, B], "digitos": [A, B], "bloqueado_2026": ["9.5", ""], "primeiro_bloqueio": ["2026-03-02", ""],
+                      "pastas_projuris": ["011", ""]}).to_csv(self.ia / "ia_proc_A.csv.gz", sep=";", index=False)
         m = lambda s: (pd.Period(s, "M") - pd.Period("2022-01", "M")).n
         self.tot = {"mov": {"r": [[m("2026-03"), "Cível", "B", 1, 100.0, 0.0], [m("2026-03"), "Cível", "e", 1, 30.0, 0.0],
                                   [m("2026-05"), "Cível", "rp", 1, 7.0, 0.0], [m("2026-06"), "Cível", "j", 1, 20.0, 0.0],
@@ -222,6 +223,12 @@ class MontarTest(TestCase):
         L = pd.read_parquet(pasta / "liminares.parquet")
         self.assertEqual(str(L.data_fatal[0]), "2026-03-03")
         self.assertIsNone(L.primeiro_cumprimento_em[0])            # vazia vira nula, não ''
+        A = pd.read_parquet(pasta / "processos.parquet")
+        self.assertEqual(A.bloqueado_2026.tolist()[0], 9.5)       # valor é número (ordena e soma no SQL)
+        self.assertTrue(pd.isna(A.bloqueado_2026.tolist()[1]))
+        self.assertEqual(str(A.primeiro_bloqueio[0]), "2026-03-02")
+        self.assertIsNone(A.primeiro_bloqueio[1])
+        self.assertEqual(A.pastas_projuris[0], "011")              # pasta fica texto (zero à esquerda)
 
     def test_motor_sem_ligacao_pelo_documento(self):
         import pickle

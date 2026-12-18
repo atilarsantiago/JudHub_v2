@@ -111,6 +111,8 @@ class Command(BaseCommand):
                 detalhe["acompanhamento_erro"] = ex.descrever_falha(e)
             # banco do dinheiro, das liminares e dos processos (PostgreSQL): montado agora, carregado só com a rodada completa.
             # Se falhar ou não bater com o painel, a rodada vale e o banco fica com a rodada anterior
+            if ex.retrato_das_bases(hist, prontas) != bases_antes:
+                raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             banco = None
             if ia is not None:
                 try:
@@ -118,10 +120,13 @@ class Command(BaseCommand):
                     detalhe["banco_dinheiro"] = {"conferencia_ok": banco[1].get("conferencia_ok"), "linhas": banco[1].get("linhas")}
                 except Exception as e:
                     detalhe["banco_dinheiro_erro"] = ex.descrever_falha(e)
+                # base nova chegando enquanto o banco era montado: o painel desta rodada vale; o banco espera a próxima
+                if banco is not None and ex.retrato_das_bases(hist, prontas) != bases_antes:
+                    banco = None
+                    detalhe.pop("banco_dinheiro", None)
+                    detalhe["banco_dinheiro_erro"] = "chegou base nova enquanto o banco era montado: fica para a próxima rodada"
             else:
                 detalhe["banco_dinheiro_erro"] = "sem as tabelas para IA nesta rodada: o banco segue com a rodada anterior"
-            if ex.retrato_das_bases(hist, prontas) != bases_antes:
-                raise CommandError("As bases prontas mudaram durante a rodada (chegou base nova). Rode de novo.")
             detalhe.update(resultado="ok", duracao_s=segundos, bases=resumo.get("bases", {}), saida=str(saida), totais=tot)
             # resumo.json por último: é ele que marca a rodada como completa para as telas
             # o registro vem antes: rodada que não ficou registrada não é servida

@@ -74,6 +74,15 @@ def nat_projuris(x):  # a mesma leitura da natureza que o motor usa nas liberaç
             "Regulatória (ANS)" if "ans" in lx else "Criminal" if x == "Criminal" else "Outras")
 
 
+PROC_NUMEROS = {"valor_multa", "liminares_desde_corte", "liminares_sem_desfecho", "prazo_juiz_horas",
+                "dias_uteis_decisao_ate_cumprimento", "dias_corridos_apos_data_fatal", "bloqueado_desde_corte", "bloqueado_2026",
+                "condenacao_bloqueada", "deposito_judicial", "desbloqueado_voltou_direto", "resgatado_voltou_do_deposito",
+                "despesamento_foi_para_o_adverso", "liberacao_desbloqueio", "liberacao_resgate_judicial",
+                "bloqueio_lancado_pelo_banco", "bloqueios_qtd", "escritorio_requisicoes_qtd", "escritorio_requisicoes_abertas",
+                "escritorio_ultima_dias_corridos"}
+PROC_DATAS = {"primeiro_bloqueio", "ultimo_bloqueio"}
+
+
 def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
     saida = Path(saida)
     saida.mkdir(parents=True, exist_ok=True)
@@ -280,6 +289,16 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
     lim.loc[~(lim.prazo_juiz_horas > 0), "data_fatal"] = None  # como na tabela por processo: data fatal só com prazo na PBL
     lim.to_parquet(saida / "liminares.parquet", index=False)
     A = pd.read_csv(ia_a, sep=";", dtype=str, keep_default_na=False)
+    # números e datas com tipo de verdade (somar, ordenar e comparar no SQL); vazio = nulo. Números de processo e pastas
+    # ficam texto (zeros à esquerda)
+    for col in A.columns:
+        if col in PROC_NUMEROS:
+            A[col] = pd.to_numeric(A[col].replace("", None), errors="coerce")
+        elif col in PROC_DATAS or col.endswith("_em") or col in ("primeira_decisao", "ultima_decisao", "data_fatal"):
+            d = pd.to_datetime(A[col].replace("", None), errors="coerce").dt.date
+            A[col] = d.astype(object).where(d.notna(), None)
+        else:
+            A[col] = A[col].astype(object).where(A[col] != "", None)
     A.to_parquet(saida / "processos.parquet", index=False)
     # ---------- conferência com os totais do painel desta rodada (nada pode divergir) ----------
     TOT = json.load(open(dados_json, encoding="utf-8"))["TOT"]

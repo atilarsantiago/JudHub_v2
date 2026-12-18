@@ -91,8 +91,10 @@ Cada lançamento entra na primeira camada que servir:
 
 ## Completo ou só o ligado?
 
-- **"Dados completos"**: use `dinheiro_completo`. Tem todo o dinheiro, inclusive o que não ligou a processo, e bate com
-  os totais do painel. Separe pela coluna `ligacao` quando precisar mostrar quanto é ligado, inferido ou sem ligação.
+- **"Dados completos"**: use `dinheiro_completo`. Tem todo o dinheiro, inclusive o que não ligou a processo. Pela
+  movimentação do banco, bate com os totais do painel. Nas garantias e liberações do ProJuris, os totais de liminar do
+  painel usam só `NOT condenacao` (a condenação aparece à parte), e as garantias contam a partir de 2022: use
+  `AND NOT condenacao AND ano >= 2022` para bater com eles. Separe pela coluna `ligacao` quando precisar mostrar quanto é ligado, inferido ou sem ligação.
 - **"Só o que está relacionado ao processo"**: use `dinheiro_ligado` (camadas 0 e 1: documento ou número igual ao
   processo). É o mais seguro para análise por processo ou pasta. Não bate com os totais do painel, porque deixa de fora
   o que não ligou.
@@ -124,6 +126,13 @@ Resgates cíveis de 2026, por grupo de ligação:
 ```sql
 SELECT ligacao, sum(valor) FROM dinheiro_completo
 WHERE tipo = 'resgatado' AND natureza = 'Cível' AND ano = 2026 GROUP BY ligacao;
+```
+
+Garantias de liminar lançadas no ProJuris em 2026 (como no painel, sem condenação):
+
+```sql
+SELECT natureza, sum(valor) FROM dinheiro_completo
+WHERE tipo = 'garantia ProJuris' AND NOT condenacao AND ano = 2026 GROUP BY natureza;
 ```
 
 Todo o dinheiro de um processo (só o ligado com segurança):
