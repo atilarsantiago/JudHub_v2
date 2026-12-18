@@ -34,7 +34,7 @@ from . import projuris_api as api
 
 ORDEM = "ULTIMA_MODIFICACAO"
 COL = "ultima-modificacao"
-SERVICOS = ("garantia", "liberacao-garantia", "quitacao", "lancamento", "processo")
+SERVICOS = ("garantia", "liberacao-garantia", "quitacao", "lancamento", "processo", "requisicao")
 ARQ_ESTADO = "modificados.json"
 FOLGA = dt.timedelta(hours=1)
 FOLGA_REGS = 5  # registros repetidos entre páginas (apagados no meio da leitura não abrem buraco)
@@ -44,7 +44,7 @@ DIAS_INICIAIS = 10  # 1ª passada: das mudanças dos 10 dias antes da mais nova 
 DIAS_INICIAIS_POR_SERVICO = {"processo": 2}
 # Lidos só entre os modificados desde o dia da marca (filtro do ProJuris): todo processo tem data de modificação, o novo
 # também, então o filtro traz novos e mudados. Medido ao vivo em 18/12: ~4,5 s por página (na tabela inteira, ~28 s).
-FILTRADOS = {"processo"}
+FILTRADOS = {"processo", "requisicao"}
 MAX_PAGINAS = 3000
 MAX_DIAS_SEM_INTEIRA = 9  # o atalho "desde a carga" vale até tantos dias depois dela (como a releitura inteira)
 
@@ -276,7 +276,7 @@ def _marca_inicial(s):
         return None
     dias = DIAS_INICIAIS_POR_SERVICO.get(s, DIAS_INICIAIS)
     marca = pd.Timestamp(v.max()) - pd.Timedelta(days=dias)
-    carga = inicio_da_carga_processos() if s in FILTRADOS else None
+    carga = inicio_da_carga_processos() if s == "processo" else None
     if carga:  # algo mais novo já na base (a busca por ID) não encurta o período que a extração deixou por conferir
         marca = min(marca, pd.Timestamp(carga) - FOLGA)
     return marca.strftime("%Y-%m-%d %H:%M:%S")
@@ -704,7 +704,7 @@ def buscar(cli, s, prazo_fim=None, livre=None, max_paginas=MAX_PAGINAS, com_amos
             geral = {}
             if desde is not None:  # a conferência da posição leria o fim da tabela em ordem de ID (lento): vale o total
                 linhas, confere = None, False
-                if no_prazo:
+                if no_prazo and s not in api.PARCIAIS:
                     geral = _total_geral(cli, s, est, livre)
                 if not est.get("carga_desde") and s == "processo" and inicio_da_carga_processos():
                     geral["carga_desde"] = inicio_da_carga_processos()

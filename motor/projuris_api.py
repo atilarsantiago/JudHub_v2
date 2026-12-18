@@ -55,12 +55,16 @@ SERVICOS = {
     "requisicao-lancamento": ("RequisicaoLancamentoWS", "RQ", "ID_REQUISICAO_LANCAMENTO", "requisicao-lancamento"),
     "processo": ("ProcessoWS", "PR", "ID_PROCESSO", "processo"),
     "evento": ("EventoProcessoWS", "PR", "ID_PROCESSO_EVENTO", "evento-processo"),
+    "requisicao": ("RequisicaoWS", "RQ", "ID_REQUISICAO", "requisicao"),
 }
 # serviços que entram só depois da carga inicial própria (sem ela, ficam de fora da busca e da releitura, sem travar
 # os outros) e que, na releitura, usam só o tempo que sobra dos financeiros (a leitura continua na madrugada seguinte)
-OPCIONAIS = {"processo", "evento"}
+OPCIONAIS = {"processo", "evento", "requisicao"}
 # lidos do mais novo para trás, só a janela recente (projuris_api_eventos): fora dos laços em ordem crescente
 DECRESCENTES = {"evento"}
+# a base só tem as modificadas desde um dia (projuris_api_requisicoes): novas e mudadas vêm pelo filtro de modificação na
+# busca de hora em hora; nunca são lidas inteiras nem comparadas com o total da tabela
+PARCIAIS = {"requisicao"}
 # as tabelas que o motor usa: na releitura de madrugada vêm antes e repartem o tempo todo entre elas (medido em
 # 18/12/2026: ~2,6 s por página de 50; garantia e liberação, 180 mil registros, cabem numa madrugada; as cinco
 # financeiras juntas, não)
@@ -85,7 +89,13 @@ CAMPOS = {"processo": (
     "id-usuario-cumprimento-nome", "data-cumprimento", "nomes-advogados-responsaveis", "id-responsavel-custom-nome",
     "id-resultado-custom-nome", "id-evento-disparado-evento", "data-id-evento", "valid-fund-cust",
     "id-status-fundamento-cus-nom", "id-objeto-fundamento-cus-nom", "dat-analis-fundam", "evento-peticionamento",
-    "id-publicacao-id-publicacao", "evento-classificacao")}
+    "id-publicacao-id-publicacao", "evento-classificacao"),
+    "requisicao": (  # as usadas em projuris_api_requisicoes.TABELAS
+    "id-requisicao", "ultima-modificacao", "numero-requisicao", "id-tipo-requisicao-titulo", "data-cadastro",
+    "pasta-detail", "id-processo-req-num-des-atu", "status", "data-historico-atual-rule",
+    "id-unidade-organizacional-nome", "titulo", "instrucao", "contarazao", "data-efetiva", "data-lan", "data-doc",
+    "nr-documento", "referencia", "moeda", "valor", "valor-ordem-mf", "id-obrigacao-custom-nome", "data-lanca-financ",
+    "registro-sap-financ")}
 # a base pronta que cada serviço corresponde (para a conferência de contagens)
 PRONTAS = {"garantia": "garantias", "liberacao-garantia": "liberacoes", "quitacao": "quitacoes", "processo": "processos"}
 
@@ -893,7 +903,7 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
     pedido_padrao = not servicos
     if inteira is None:  # pedida pelo nome ou no fim de semana; nos outros dias, só as mudanças por modificação
         inteira = bool(servicos) or dt.date.today().weekday() in DIAS_RELEITURA_INTEIRA
-    servicos = [s for s in (servicos or _com_base()) if s not in DECRESCENTES]
+    servicos = [s for s in (servicos or _com_base()) if s not in DECRESCENTES and s not in PARCIAIS]
     fim = time.monotonic() + prazo_s if prazo_s else None
     from django.utils import timezone as _tz
     _ini = _tz.localtime()
