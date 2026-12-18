@@ -22,7 +22,7 @@ codigo codigo_do_caso codigo_do_caso_pai codigo_do_pai
 # número de registro do sistema de origem: só algarismos
 IDS = frozenset("""
 id id-bloqueio-custom id-competencia-lancamento id-distribuicao-integracao id-especie-custom
-id-evento-disparado-evento id-forma-pagamento id-garantia id-gestao-escritorio id-imovel id-item-lancamento
+id-forma-pagamento id-garantia id-gestao-escritorio id-imovel id-item-lancamento
 id-item-lancamento-numero id-manifestacao-custom id-metodo-atualizacao id-motivo-liberacao id-processo
 id-processo-evento id-processo-garantia id-processo-garantia-liberacao id-processo-hon-par-tip-val
 id-processo-honorario id-processo-lancamento id-processo-objeto id-processo-quitacao
@@ -106,6 +106,7 @@ valorriscobloqueio
 
 # situações, marcas e setores: os valores passam por exportar.valores_liberados
 CATEGORIAS = frozenset("""
+id-evento-disparado-evento
 aba_planilha acao_contabil acaobloqueio acaoliminar achado ainda_sem_pasta area area_escolhida_na_triagem
 area_final arquivado ativo-indenizatorio ativo_indenizatorio atual atualmentecom bases bloq_ou_liminar
 bloqueado bloquear cadastro_herdado_do_principal casosensivel categorias_de_requisicoes

@@ -67,7 +67,22 @@ class ColunasTest(SimpleTestCase):
         self.assertEqual(sai("id", "123", "123.0", "Fulana"), ["123", "123.0", None])
         self.assertEqual(sai("codigo", "CASO-2026-1", "Fulana-1"), ["CASO-2026-1", None])
         self.assertEqual(sai("chave", "1234", "1; 2", CPF, "1" * 11, "Fulana", coluna="pasta"), ["1234", "1; 2", None, None, None])
-        self.assertEqual(sai("chave", "1" * 20, "1" * 11, CPF, coluna="numero_processo"), ["1" * 20, "1" * 11, None])
+        so_numeros = re.sub(r"\D", "", CPF)  # CPF de verdade (pelos dígitos); o outro, de 11 algarismos, é número antigo
+        antigo = so_numeros[:-1] + str((int(so_numeros[-1]) + 1) % 10)
+        meio = so_numeros[:9] + "-" + so_numeros[9:]
+        self.assertEqual(sai("chave", "1" * 20, antigo, CPF, so_numeros, f"1; {so_numeros}", meio, coluna="numero_processo"),
+                         ["1" * 20, antigo, None, None, None, None])
+        self.assertEqual(sai("id", so_numeros, meio, "99999-1234", "123-1"), [None, None, None, "123-1"])
+        self.assertEqual(sai("numero", so_numeros, antigo, "1234567890.12"), [None, None, "1234567890.12"])
+
+    def test_base_publicada_no_meio(self):
+        with tempfile.TemporaryDirectory() as t:
+            velho, novo = Path(t) / "2026-12-01.parquet", Path(t) / "2026-12-02.parquet"
+            novo.write_bytes(b"")
+            self.assertEqual(ex._atual({"nome": "x", "caminho": velho, "data": "01/12/2026"}),
+                             {"nome": "x", "caminho": novo, "data": "02/12/2026"})
+            api_ = {"nome": "x", "caminho": Path(t) / "garantia.parquet", "data": None}
+            self.assertEqual(ex._atual(api_), api_)
 
 
 class _Base(TestCase):
@@ -142,8 +157,12 @@ class PacoteTest(_Base):
         with connection.cursor() as c:
             c.execute("CREATE TABLE dados_liminar (pasta TEXT, tema TEXT, desfecho TEXT, decisao_em TEXT)")
             c.execute("INSERT INTO dados_liminar VALUES ('1', 'HOME CARE', 'cumprida', '2026-12-01')")
+            c.execute("CREATE TABLE dados_rodada (rodada TEXT)")
+            c.execute("INSERT INTO dados_rodada VALUES ('2026-12-18_125816_1')")
+        self.addCleanup(lambda: connection.cursor().execute("DROP TABLE IF EXISTS dados_rodada"))
         self.addCleanup(lambda: connection.cursor().execute("DROP TABLE IF EXISTS dados_liminar"))
         _, z = self.gerar("tudo")
+        self.assertIn("rodada 2026-12-18_125816", z.read("LEIA-ME.txt").decode("utf-8-sig"))
         t = z.read("faroljud/dados_liminar.csv").decode("utf-8-sig")
         self.assertEqual(t.split(), ["pasta;desfecho;decisao_em", "1;cumprida;2026-12-01"])  # o tema é dado de saúde
         self.assertNotIn("planilha_judicializacao/aba_tea.csv", z.namelist())

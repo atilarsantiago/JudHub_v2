@@ -142,17 +142,20 @@ def bases(tipo, com_pessoais=True):
                       "data": "/".join(reversed(s["data"].split("-"))) if s.get("data") else None,
                       "caminho": pulso / s["obrigacoes"]["arquivo"]})
     existentes = set(connection.introspection.table_names())
-    quando = "última rodada"
-    if "dados_rodada" in existentes:
-        with connection.cursor() as c:
-            c.execute("SELECT rodada FROM dados_rodada")
-            r = c.fetchone()
-            if r and r[0]:
-                quando = f"rodada {str(r[0])[:17]}"
     for t, d in TABELAS_FAROL.items():
         if t in existentes:
-            saida.append({"nome": f"faroljud/{t}.csv", "descricao": d, "data": quando, "tabela": t})
+            saida.append({"nome": f"faroljud/{t}.csv", "descricao": d, "data": None, "tabela": t})
     return saida, retidas
+
+
+def _atual(base):
+    """A mesma base, no arquivo mais novo da pasta (uma publicação pode ter trocado o arquivo durante a geração)."""
+    a = base.get("caminho")
+    if a and re.fullmatch(r"\d{4}-\d\d-\d\d\.parquet", Path(a).name):
+        novo = _ultimo(Path(a).parent)
+        if novo:
+            return {**base, "caminho": novo, "data": "/".join(reversed(novo.name[:10].split("-")))}
+    return base
 
 
 def _i(nome):
@@ -167,6 +170,20 @@ DATA = r"^\s*(\d{4}-\d{2}(-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?)?|\d{2}/\d{2}/\d{4}(
 CPF = r"\d{3}\.\d{3}\.\d{3}[-/ ]?\d{2}"
 
 
+# CPF escrito pela metade (9+2) e telefone (5+4), com hífen
+COM_HIFEN = r"(^|[^0-9])(\d{9}-\d{2}|\d{4,5}-\d{4})($|[^0-9])"
+
+
+def _tem_cpf(t):
+    """SQL: algum grupo isolado de 11 algarismos de t tem os dígitos verificadores de um CPF (o mesmo tamanho aparece em
+    número antigo de processo, que segue saindo)."""
+    def digito(n):
+        soma = " + ".join(f"try_cast(substr(x, {i}, 1) AS INT) * {n + 1 - i}" for i in range(1, n))
+        return f"((({soma}) * 10) % 11) % 10 = try_cast(substr(x, {n}, 1) AS INT)"
+    return (f"len(list_filter(string_split_regex({t}, '[^0-9]+'), "
+            f"lambda x: length(x) = 11 AND {digito(10)} AND {digito(11)})) > 0")
+
+
 def _expressao(coluna, modo, livres=None):
     """O que sai de uma coluna (SQL do DuckDB), sem nome. Conteúdo que não é o esperado sai vazio (nas categorias, RETIRADO)."""
     t = f"CAST({_i(coluna)} AS VARCHAR)"
@@ -176,15 +193,15 @@ def _expressao(coluna, modo, livres=None):
         return f"nullif(regexp_extract({t}, {_t(DATA)}, 1), '')"
     if modo == "numero":
         n = f"trim(regexp_replace({t}, '^\\s*R\\$', ''))"
-        return f"CASE WHEN regexp_full_match({n}, '-?[0-9][0-9.,]{{0,24}}(e[-+]?[0-9]+)?') AND NOT regexp_matches({n}, {_t(CPF)}) THEN {n} END"
+        return f"CASE WHEN regexp_full_match({n}, '-?[0-9][0-9.,]{{0,24}}(e[-+]?[0-9]+)?') AND NOT regexp_matches({n}, {_t(CPF)}) AND NOT regexp_full_match({n}, '[0-9]{{11}}') THEN {n} END"
     if modo == "id":
-        return f"CASE WHEN regexp_full_match({t}, '[0-9]{{1,18}}(\\.0|-[0-9]{{1,6}})?') THEN {t} END"
+        return f"CASE WHEN regexp_full_match({t}, '[0-9]{{1,18}}(\\.0|-[0-9]{{1,6}})?') AND NOT regexp_matches({t}, {_t(COM_HIFEN)}) AND NOT {_tem_cpf(t)} THEN {t} END"
     if modo == "codigo":
         return f"CASE WHEN regexp_full_match({t}, '[A-Z]{{1,6}}(-[0-9]{{1,10}}){{1,3}}') THEN {t} END"
     if modo == "chave":
         # número de processo ou pasta; pasta com 11 algarismos seguidos pode ser CPF digitado no lugar
         cpf = CPF + (r"|(^|[^0-9])\d{11}($|[^0-9])" if simples(coluna).startswith("pasta") else "")
-        return f"CASE WHEN regexp_full_match({t}, '[0-9 .,;/\\-]*') AND NOT regexp_matches({t}, {_t(cpf)}) THEN {t} END"
+        return f"CASE WHEN regexp_full_match({t}, '[0-9 .,;/\\-]*') AND NOT regexp_matches({t}, {_t(cpf + '|' + COM_HIFEN)}) AND NOT {_tem_cpf(t)} THEN {t} END"
     if modo == "categoria":
         lista = ", ".join(_t(v) for v in livres) or "NULL"
         return f"CASE WHEN {t} IS NULL THEN NULL WHEN {t} IN ({lista}) THEN {t} ELSE {_t(RETIRADO)} END"
@@ -198,7 +215,8 @@ def _sem_formula(expr, tipo):
 
 
 def _tabela_para_parquet(tabela, destino, por_vez=20000):
-    """Tabela do banco do FarolJud para um parquet de trabalho, aos pedaços (cursor do lado do servidor no PostgreSQL)."""
+    """Tabela do banco do FarolJud para um parquet de trabalho, aos pedaços (cursor do lado do servidor no PostgreSQL).
+    Devolve de que rodada ela é: lida depois da primeira consulta à tabela, que segura a troca até o fim da transação."""
     import pyarrow as pa
     import pyarrow.parquet as pq
     if tabela not in TABELAS_FAROL:
@@ -207,12 +225,19 @@ def _tabela_para_parquet(tabela, destino, por_vez=20000):
         with connection.cursor() as c:
             c.execute(f"SELECT * FROM {connection.ops.quote_name(tabela)} LIMIT 0")
             cols = [d[0] for d in c.description]
+            quando = "última rodada"
+            if "dados_rodada" in connection.introspection.table_names(c):
+                c.execute("SELECT rodada FROM dados_rodada")
+                r = c.fetchone()
+                if r and r[0]:
+                    quando = f"rodada {str(r[0])[:17]}"
         esquema = pa.schema([(x, pa.string()) for x in cols])
         with connection.chunked_cursor() as c, pq.ParquetWriter(destino, esquema) as escritor:
             c.execute(f"SELECT * FROM {connection.ops.quote_name(tabela)}")
             while linhas := c.fetchmany(por_vez):
                 escritor.write_table(pa.table([pa.array([None if v is None or v != v else str(v) for v in col], pa.string())
                                                for col in zip(*linhas)], schema=esquema))
+    return quando
 
 
 def _copiar(origem, destino):
@@ -243,7 +268,7 @@ def _uma(base, com_pessoais, tmp, pacote):
         a.unlink(missing_ok=True)
     quando = None
     if base.get("tabela"):
-        _tabela_para_parquet(base["tabela"], origem)
+        quando = _tabela_para_parquet(base["tabela"], origem)
     else:
         quando = _copiar(Path(base["caminho"]), origem)
     r = {"linhas": None, "data": base["data"] or quando or "", "fora": [], "retirados": {}}
@@ -258,7 +283,7 @@ def _uma(base, com_pessoais, tmp, pacote):
         else:
             sep, n_cols = _colunas_do_csv(origem)
             fonte = (f"read_csv({_t(origem.as_posix())}, all_varchar = true, header = true, delim = {_t(sep)}, quote = '\"', "
-                     "escape = '\"', sample_size = -1)")
+                     "escape = '\"', comment = '', sample_size = -1)")
         colunas = [(x[0], x[1]) for x in c.execute(f"DESCRIBE SELECT * FROM {fonte}").fetchall()]
         if origem.suffix != ".parquet" and len(colunas) != n_cols:
             raise RuntimeError(f"{base['nome']}: o arquivo de origem não pôde ser lido por inteiro")
@@ -487,6 +512,7 @@ def gerar(exp):
                 if not _sinal(exp, situacao="gerando", andamento=f"{i} de {len(todas)}: {b['nome']}"):
                     raise RuntimeError("o pedido foi encerrado")
                 esperar_motor(exp)  # uma rodada que começou no meio
+                b = _atual(b)
                 feitas.append({"nome": b["nome"], "descricao": b["descricao"], **_uma(b, exp.com_pessoais, tmp, z)})
             z.writestr("LEIA-ME.txt", "\ufeff" + leia_me(exp, feitas, retidas, agora))
         tamanho = parcial.stat().st_size
