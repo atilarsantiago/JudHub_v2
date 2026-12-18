@@ -1,0 +1,56 @@
+"""Filtros Tema e Petição pelo escritório e o Jurídico separado pelo perfil da PBL (motor/painel_farol.py).
+
+O teste de ouro dos números (sem filtro, todo quadro igual ao do modelo; Tema "Home care" igual ao Tipo de demanda HOME CARE;
+TEA = soma dos dois tipos; as quatro situações de petição somam o total; os três perfis do Jurídico somam o Jurídico) foi
+feito no navegador com o painel da rodada; aqui fica o que se confere sem as bases."""
+from unittest import mock
+
+from django.test import SimpleTestCase
+
+from . import painel, painel_farol as pf
+
+
+class PainelFarolTest(SimpleTestCase):
+    def setUp(self):
+        self.modelo = painel.MODELO.read_text(encoding="utf-8")
+
+    def test_cada_trecho_aparece_uma_vez_no_modelo(self):
+        for velho, _ in pf.TROCAS:
+            self.assertEqual(self.modelo.count(velho), 1, velho[:60])
+        for velho, _ in pf.GERAIS:
+            self.assertIn(velho, self.modelo)
+
+    def test_interna_tem_os_dois_filtros_e_a_area_separada(self):
+        html = painel.montar_html(b'{"x": 1}', externo=False)
+        for t in ('id="f_tema"', 'id="f_pet"', "TEMA_OK(r[6])", "TEMA_OK(l[6])", "PET(c) !== F.pet", "avisoTP();",
+                  "tema:'', pet:''}", "'Jurídico - Gestão'", "'Jurídico - Cadastro'", "'Jurídico (outros)'",
+                  "getElementById('ia_proc_A')"):
+            self.assertIn(t, html)
+        self.assertNotIn("dv('area', c[8])", html)
+        self.assertNotIn("dv('area', x[8])", html)
+        self.assertIn("const AREA = c => { const a = DIC.area[c[8]];", html)  # não chama a si mesma
+
+    def test_externa_esconde_a_peticao_e_nao_cita_a_tabela_por_processo(self):
+        html = painel.montar_html(b'{"x": 1}', externo=True)
+        self.assertIn("const IA_TEM = () => false;", html)
+        self.assertNotIn("ia_proc_", html)
+        self.assertIn('id="f_tema"', html)
+
+    def test_tema_segue_os_mesmos_tipos_de_demanda(self):
+        self.assertIn("['TEA', ['TERAPIA TEA / NEURODESENVOLVIMENTO', 'TERAPIA MULTIDISCIPLINAR (OUTROS)']]", pf.AJUDA)
+        self.assertIn("['Home care', ['HOME CARE / INTERNAÇÃO DOMICILIAR']]", pf.AJUDA)
+
+    def test_peticao_com_a_regra_das_colunas_do_escritorio(self):
+        js = pf.PET_INTERNO
+        self.assertIn("v === 'Aguardando execução' ? PETS[0]", js)
+        self.assertIn("(v === 'Finalizada' || v === 'Executada') ? PETS[1]", js)
+        self.assertIn("v ? PETS[2] : PETS[3]", js)
+        self.assertIn("escritorio_ultima_situacao", js)
+
+    def test_modelo_sem_o_trecho_nao_monta(self):
+        quebrado = self.modelo.replace("LOC = false; avisoSF(); }", "LOC = false; }")
+        with self.assertRaises(pf.TrechoAusente):
+            pf.aplicar(quebrado)
+        with mock.patch.object(pf, "aplicar", side_effect=pf.TrechoAusente("x")):
+            with self.assertRaises(painel.PainelInvalido):
+                painel.montar_html(b'{"x": 1}', externo=False)

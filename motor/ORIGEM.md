@@ -303,3 +303,26 @@ Duas decisões do responsável pela Judicialização, que já estão no original
   - Diferença de propósito em relação à consolidação: o FarolJud também lê o .xlsm de relatório salvo solto na caixa
     (cada um embrulhado num zip próprio antes de rodar o script), como a tela "Novas na PBL" já mostrava. O original só
     lê .xlsm dentro de zip.
+
+## Acréscimos do FarolJud na montagem do painel (18/12/2026): Tema, Petição pelo escritório e Jurídico por perfil
+
+A cópia do modelo (`gerencial_template.html`) não muda: `motor/painel_farol.py` troca trechos dela na montagem
+(`painel.montar_html`), cada um conferido para aparecer uma vez só; se o original mudar e um trecho sumir, o painel não monta
+(`PainelInvalido`) em vez de sair pela metade. Pedido do responsável pela Judicialização:
+
+- **Filtro "Tema"**: TEA ("TERAPIA TEA / NEURODESENVOLVIMENTO" + "TERAPIA MULTIDISCIPLINAR (OUTROS)") ou Home care
+  ("HOME CARE / INTERNAÇÃO DOMICILIAR"), a mesma regra do filtro "Tipo de demanda" com o grupo.
+- **Filtro "Petição pelo escritório"** (só na versão interna com as tabelas por processo): situação da requisição mais recente
+  ao escritório, a mesma regra das colunas `escritorio_*` da tabela `ia_proc_A`: aguardando execução; concluída (finalizada
+  ou executada); outra situação; sem pedido.
+- **"Onde está na PBL (área)"**: o grupo Jurídico separado pelo perfil "PBL - Com quem está" em Jurídico - Gestão, Jurídico -
+  Cadastro e Jurídico (outros), com a mesma soma. O estoque da PBL por área (contado no motor) não separa: com um desses
+  perfis no filtro, ele mostra o Jurídico inteiro e avisa.
+- Os dois filtros entram nos mesmos pontos do filtro de setor; os quadros que não os seguem (a lista `NSF` do modelo) avisam
+  "Não segue o filtro ...".
+
+Conferido no navegador com o painel da rodada de 18/12 (05:01):
+- sem filtro, todos os quadros iguais aos do modelo (na tabela de casos, só a coluna "Com quem na PBL" separa o Jurídico);
+- Tema "Home care" igual, em todos os quadros, ao Tipo de demanda HOME CARE;
+- TEA igual à soma dos dois tipos;
+- as quatro situações de petição somam o total, e os três perfis do Jurídico somam o Jurídico.

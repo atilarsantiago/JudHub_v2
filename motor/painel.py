@@ -25,6 +25,8 @@ from pathlib import Path
 
 from django.conf import settings
 
+from . import painel_farol
+
 AQUI = Path(__file__).resolve().parent
 MODELO = AQUI / "templates" / "motor" / "gerencial_template.html"
 XLSX = AQUI / "static" / "motor" / "gerencial_xlsx.js"
@@ -91,6 +93,10 @@ def montar_html(dados_json: bytes, externo: bool, ia=None) -> str:
         if tpl.count(trecho) != 1:
             raise PainelInvalido("modelo do painel sem o trecho esperado para o filtro 'Decisão de': " + trecho[:30])
     tpl = tpl.replace(DE_MODELO, DE_JUDHUB).replace(MAXM_MODELO, MAXM_JUDHUB).replace(FOOT_MODELO, FOOT_JUDHUB)
+    try:  # filtros Tema e Petição pelo escritório e o Jurídico separado pelo perfil da PBL (ver painel_farol.py)
+        tpl = painel_farol.aplicar(tpl, externo)
+    except painel_farol.TrechoAusente as e:
+        raise PainelInvalido("modelo do painel sem o trecho esperado para os filtros do FarolJud: " + str(e))
     # tabelas por processo para IA: o original só as preenche com --processos (lista única de processos x bases); sem
     # ela, põe estes valores vazios (gerencial.py). Com número de processo: nunca na versão externa.
     com_ia = bool(ia) and not externo
