@@ -52,7 +52,7 @@ DETALHE_KK = {"B": "bloqueio judicial lançado pelo banco",
               "t": "desbloqueio com depósito judicial de mesmo valor em até 15 dias: o dinheiro segue preso",
               "x": "depósito judicial que é o mesmo dinheiro do desbloqueio (não soma de novo)",
               "j": "depósito judicial sem bloqueio antes", "d": "desbloqueio sem depósito: voltou para a empresa",
-              "e": "desbloqueio em até 10 dias de um bloqueio: bloqueio em excesso desfeito (desconta do bloqueio no ainda preso)",
+              "e": "desbloqueio em até 5 dias úteis de um bloqueio: bloqueio em excesso desfeito (desconta do bloqueio no ainda preso)",
               "rv": "resgate judicial já ligado a uma liberação do ProJuris", "rp": "resgate judicial ainda sem liberação ligada"}
 GRUPO_LIB = {"r": "resgatado", "d": "desbloqueado", "p": "despesamento (foi para o adverso)", "t": "transferência para depósito judicial",
              "o": "outro motivo"}

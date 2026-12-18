@@ -12,9 +12,9 @@ do processo; à noite, pela versão com o "ainda preso" em dois números (veja a
 | --- | --- | --- | --- |
 | `regras.py` | `ac2e6819301a7c77404aa7edb126bc4e` | `ac2e6819301a7c77404aa7edb126bc4e` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
-| `gerencial_dados.py` | `c50e5f386590e7a1a0d4c9546a8db398` | `4a06d034288257520b7b195317526c97` | 4 mudanças de encaixe (abaixo) |
+| `gerencial_dados.py` | `06d3cfdccbe5938611facea3b85fee2e` | `6f87324db7d9a8490e08bb893f5fb672` | 4 mudanças de encaixe (abaixo) |
 | `pbl_diarios.py` | `7ae261cfa7d1988c437dd3116733e793` | `33faaf40b08d1e01e4d99c7f96660652` | 1 mudança de encaixe: a pasta `prontas/` vem do comando (variável `JUDHUB_MOTOR_PRONTAS`); veja a seção de 17/12/2026 (madrugada) |
-| `gerencial_template.html` | `fbd82943a5132487ac4527139068ca71` | `3a4c2f3d7ce1e3231a0b42ce0af128a8` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
+| `gerencial_template.html` | `0be88f4fd61458c8af97bf11502eea59` | `c517404e00686290336a22c9bbd2bfc6` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
 | `externo_estatico.py` | `c9be1df841a0d76c3d2789fbef938f3f` | `c9be1df841a0d76c3d2789fbef938f3f` | cópia exata, em `motor/` |
 | `ia_processos.py` | `f333ac577953bb70ae0a548677407438` | `f333ac577953bb70ae0a548677407438` | cópia exata (17/12/2026, versão com os prazos) |
@@ -303,3 +303,29 @@ Duas decisões do responsável pela Judicialização, que já estão no original
   - Diferença de propósito em relação à consolidação: o FarolJud também lê o .xlsm de relatório salvo solto na caixa
     (cada um embrulhado num zip próprio antes de rodar o script), como a tela "Novas na PBL" já mostrava. O original só
     lê .xlsm dentro de zip.
+
+## Atualização de 18/12/2026: bloqueio em excesso em até 5 dias úteis
+
+Decisão do Átila (18/12/2026), depois de medir na movimentação judicial em quantos dias o banco desfaz o bloqueio: o
+desbloqueio sem depósito judicial que vem até **5 dias úteis** (com feriados, `regras.dias_uteis`) depois de um bloqueio no
+mesmo processo e na mesma natureza (conta contábil) é bloqueio em excesso (`e`) e fica fora de tudo. Antes eram 10 dias corridos.
+
+- **Por que 5 dias úteis:** na esfera cível, bloqueios de jan/24 a out/26 (15.250 desbloqueios, R$ 1,2 bilhão), a parte do
+  valor desbloqueado por dia útil depois do bloqueio é 15% no mesmo dia e de 5% a 18% por dia até o 5º dia útil (68% do total).
+  Do 6º dia útil em diante cai para 1% a 3% por dia (cauda longa de devoluções por ordens posteriores). O padrão é o mesmo
+  em 2024, 2025 e 2026.
+- **Mudança igual nos dois lados:** a mesma troca foi feita no original da consolidação (`codigo\gerencial_dados.py` e
+  `codigo\gerencial_template.html`; cópia de antes em `codigo\versoes_antes_corte_5_dias_uteis`) e nesta cópia. As mudanças
+  de encaixe continuam as mesmas; o teste de ouro segue comparando os dois.
+- **Linha de cálculo que mudou** (`gerencial_dados.py`):
+  `_ee = _ee[(_ee.d >= _ee.db) & (dias_uteis(_ee.db..., _ee.d...) <= 5)]` (era `0 <= (d − db).dias <= 10`). Os textos do
+  painel, de `banco_dinheiro_montar.py` e de `docs/DADOS.md` passam a dizer "5 dias úteis".
+- **Números que mudam** (movimentação judicial de 15/12/2026, com dados até 11/12):
+  - Cível 2026: bloqueio em excesso 370,9 → 357,7 milhões; bloqueado líquido 1.205,5 → 1.218,7; desbloqueado 163,9 → 177,2.
+  - Todas as naturezas 2026: excesso 392,1 → 378,6; bloqueado líquido 1.269,7 → 1.283,2; desbloqueado 174,8 → 188,3.
+  - Cível desde jan/22: excesso 979,1 → 927,2; desbloqueado 535,9 → 587,9.
+  - O "ainda preso pela movimentação" quase não muda: o mesmo desbloqueio sai do excesso e entra no desbloqueado.
+  - Não mudam: bloqueios pelas garantias do ProJuris, depósito judicial, resgatado, despesamento, liminares.
+- **Teste com o banco do dinheiro real** (`motor/tests_banco_dinheiro.py`, só na máquina com `JUDHUB_TESTE_BANCO_REAL`):
+  Cível 2026 passa a esperar desbloqueado 177,2 e excesso 357,7 (eram 163,9 e 370,9). Rodar depois de montar de novo o banco
+  do dinheiro com a regra nova.

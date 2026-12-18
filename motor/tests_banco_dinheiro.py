@@ -140,7 +140,7 @@ class BancoDinheiroRealTest(TestCase):
             civel = dict(cur.fetchall())
         print(f"\ncarga {carga:.1f} s; consultas {tempos}; Cível 2026 {civel}")
         self.assertLess(max(tempos), 1.0)
-        for t, v in {"DJO de bloqueio": 874.2, "DJO sem bloqueio antes": 307.4, "desbloqueado": 163.9, "excesso": 370.9,
+        for t, v in {"DJO de bloqueio": 874.2, "DJO sem bloqueio antes": 307.4, "desbloqueado": 177.2, "excesso": 357.7,
                      "resgatado": 162.1}.items():
             self.assertEqual(float(civel[t]), v, t)
 
