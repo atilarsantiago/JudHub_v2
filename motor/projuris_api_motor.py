@@ -349,8 +349,12 @@ def _ligar_arvore(origem, destino):
             if a.endswith(".parquet"):
                 try:
                     os.link(Path(raiz) / a, d / a)
+                except FileExistsError:
+                    raise  # nunca grava por cima do que já está no destino (poderia ser um link para a área)
                 except OSError:
                     shutil.copy2(Path(raiz) / a, d / a)
+            elif a.endswith(".json"):  # registros pequenos (ex.: pbl/diarios.json): cópia, nunca link
+                shutil.copy2(Path(raiz) / a, d / a)
 
 
 def data_da_base():

@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import acompanhamento, atualizacao, consulta, fontes, ia_tabelas, painel, projuris_api_motor
+from motor import acompanhamento, atualizacao, consulta, fontes, ia_tabelas, painel, pbl_no_motor, projuris_api_motor
 from motor.models import AcompanhamentoRodada
 
 
@@ -51,6 +51,9 @@ class Command(BaseCommand):
             # ProJuris pela API (quando ligado): garantias e liberações da API numa cópia das bases (links); se a
             # conferência com as prontas falhar, a rodada segue com as prontas e a tela avisa
             prontas, detalhe["projuris_api"] = projuris_api_motor.preparar_para_rodada(prontas, tmp)
+            # PBL: a extração completa mais os relatórios diários (cópia exata do pbl_diarios.py da consolidação, noutra
+            # cópia por links); sem relatório novo, ou se algo falhar, as bases como estão (o motivo vai no detalhe)
+            prontas, detalhe["pbl_diarios"] = pbl_no_motor.preparar_para_rodada(prontas, tmp)
             bases_antes = ex.retrato_das_bases(hist, prontas)
             try:
                 resumo, seg_int = ex.rodar(ex.SCRIPT_APP, saida, hist, tmp, prontas=prontas, dump_processos=tmp / "ia")

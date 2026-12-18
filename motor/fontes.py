@@ -90,13 +90,41 @@ def achar_arquivo(fonte):
     raise FonteIndisponivel("caminho não encontrado (pasta não sincronizada ou sem acesso?)")
 
 
+def _datas_montadas(p):
+    """Datas da PBL montadas pela consolidação com os relatórios diários (pbl/diarios.json): não são extração completa.
+    O FarolJud não as copia: monta a sua na rodada, com a mesma regra e a sua caixa de entrada (motor/pbl_no_motor.py)."""
+    a = Path(p) / "diarios.json"
+    if not a.is_file():
+        return set()
+    try:
+        bruto = a.read_bytes()
+    except OSError as e:
+        raise FonteIndisponivel(f"pbl/diarios.json não se lê agora ({type(e).__name__})")
+    for cod in ("utf-8", "cp1252"):
+        try:
+            d = json.loads(bruto.decode(cod))
+            break
+        except ValueError:
+            continue
+    else:  # existe e não se lê: no meio da gravação a fonte espera; estragado há mais tempo vira erro visível. Nos dois
+        # casos nada é copiado (uma data montada nunca passa por extração completa)
+        if time.time() - a.stat().st_mtime < QUIETO_PRONTAS_S:
+            raise FonteMudando("pbl/diarios.json existe mas não se lê (sendo gravado?)")
+        raise FonteIndisponivel("pbl/diarios.json da consolidação está estragado (não se lê); nada da PBL é copiado até ele ser refeito")
+    if not isinstance(d, dict):
+        raise FonteIndisponivel("pbl/diarios.json não é um registro de datas")
+    return set(d)
+
+
 def listar_prontas(fonte):
     """Bases prontas: (caminho relativo, tamanho, data) de cada .parquet da pasta (com as subpastas)."""
     p = Path(fonte.caminho)
     if not p.is_dir():
         raise FonteIndisponivel("pasta não encontrada")
+    montadas = _datas_montadas(p)
     itens = sorted((x.relative_to(p).as_posix(), x.stat().st_size, x.stat().st_mtime_ns)
-                   for x in p.rglob("*.parquet") if x.is_file() and not _ignorar(x.name))
+                   for x in p.rglob("*.parquet") if x.is_file() and not _ignorar(x.name)
+                   and not (x.stem in montadas and x.parent.name in ("liminares", "bloqueios", "processos")))
     if not itens:
         raise FonteIndisponivel("pasta sem bases prontas (.parquet)")
     return p, itens
@@ -373,13 +401,17 @@ def _prontas_em_uso():
 
 def _conferir_diarios(fonte):
     """Relatórios diários da PBL: quando a lista de arquivos da pasta ou a extração completa em uso muda, refaz a base
-    à parte (motor/pbl_diarios.py). Não publica nada na área do motor e não pede rodada: os números do motor não mudam."""
+    à parte (motor/pbl_diarios.py, tela "Novas na PBL"). Não publica nada na área do motor: a rodada lê os relatórios da
+    pasta e soma os registros novos (motor/pbl_no_motor.py). Relatório novo na pasta pede rodada."""
     from . import pbl_diarios
     pasta = Path(fonte.caminho)
     if not pasta.is_dir():
         raise FonteIndisponivel(f"pasta não encontrada: {pasta}")
     prontas = _prontas_em_uso()
     lista = [[a.name, a.stat().st_size, a.stat().st_mtime_ns] for a in pbl_diarios.listar(pasta)]
+    from .pbl_no_motor import QUIETO_S
+    if any(0 <= time.time() - m / 1e9 < QUIETO_S for _, _, m in lista):  # data no futuro (relógio de outra máquina) não segura  # relatório chegando: a rodada só é pedida com a pasta quieta
+        raise FonteMudando("relatório diário chegando (arquivo mexido há menos de 2 minutos)")
     extracao = {t: [[str(p), p.stat().st_size, p.stat().st_mtime_ns]
                     for p in sorted(Path(prontas, "pbl", t).glob("????-??-??.parquet"))[-1:]]
                 for t in ("liminares", "bloqueios")}
@@ -388,6 +420,8 @@ def _conferir_diarios(fonte):
         fonte.situacao, fonte.erro = Fonte.Situacao.SEM_MUDANCA, ""
         return _registrar(fonte, "sem_mudanca", "pbl_diarios")
     r = pbl_diarios.consolidar(pasta, prontas)
+    if (fonte.assinatura or {}).get("arquivos") != lista:
+        fonte.aguardando_rodada = True  # chegou (ou saiu) relatório: os totais do painel mudam
     fonte.assinatura, fonte.ultima_mudanca = assinatura, timezone.now()
     fonte.situacao = Fonte.Situacao.ATUALIZADA
     fonte.erro = ("Avisos: " + "; ".join(r["avisos"]))[:2000] if r["avisos"] else ""
