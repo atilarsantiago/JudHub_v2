@@ -37,9 +37,10 @@ liminares e os processos. Serve para consultas rápidas, materiais e apresentaç
 | `natureza` | no banco (pela conta judicial) e no despesamento: Cível, Trabalhista, Tributária, Outras. Nas garantias e liberações do ProJuris (pela natureza da pasta): também Regulatória (ANS), Criminal e Não informada |
 | `fonte`, `id_fonte` | de onde veio o lançamento e o número do documento |
 | `numero_lido` | número do processo lido no texto do lançamento do banco |
-| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6 (nas camadas 1 a 4 a pasta também fica vazia quando o processo é mais novo que o cadastro de processos da rodada; na camada 0 a pasta é a da garantia que casou). Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
+| `processo_ligado`, `pasta_ligada` | processo e pasta do ProJuris a que o lançamento foi ligado. Vazio nas camadas 5 e 6, salvo na camada 5 quando o universo da judicialização acha a pasta (`pasta_pelo_universo`, abaixo) (nas camadas 1 a 4 a pasta também fica vazia quando o processo é mais novo que o cadastro de processos da rodada; na camada 0 a pasta é a da garantia que casou). Na camada 4 é só o processo provável (não conta como ligado). Quando o número pertence a mais de uma pasta, `pasta_ligada` traz todas separadas por ";": para consultar por pasta, use a tabela `dados_dinheiro_pasta` (exemplo abaixo) |
 | `camada`, `descricao_camada`, `como_ligou` | como a ligação foi feita (lista abaixo) |
-| `ligacao` | resumo da camada: `ligado`, `ligado por inferência` ou `não ligado` |
+| `ligacao` | resumo da camada: `ligado`, `ligado por inferência`, `ligado pelo universo` (camada 5 com a pasta achada pelo universo) ou `não ligado` |
+| `pasta_pelo_universo` | verdadeiro quando a pasta e o processo vieram do universo da judicialização (só na camada 5). Para somar só o que o motor ligou, filtre `NOT pasta_pelo_universo` ou pela `ligacao` |
 | `camada_sem_documento` | a camada que o lançamento teria sem a ligação pelo documento (para comparar com análises antigas) |
 | `soma` | `falso` só no DJO que é o mesmo dinheiro de um desbloqueio. Não soma, para não contar duas vezes. As visões já tiram |
 | `ainda_sem_pasta` | o aviso do banco ainda não foi ligado a uma pasta no ProJuris (requisição em aberto) |
@@ -93,7 +94,7 @@ Cada lançamento entra na primeira camada que servir:
 
 Na camada 5, o número lido pode ser de um processo do universo da judicialização que a extração completa do ProJuris achou
 (por um desdobramento, pela pasta anotada na PBL ou pelo número atual na extração mais nova). Nesse caso o lançamento ganha
-a pasta e o processo, `pasta_pelo_universo` = verdadeiro, `ligacao` = "ligado pelo universo" e "pasta pelo universo (...)"
+a pasta e o processo (o número atual no ProJuris do processo da pasta, quando é um só; senão, o número lido), `pasta_pelo_universo` = verdadeiro, `ligacao` = "ligado pelo universo" e "pasta pelo universo (...)"
 em `como_ligou`. A camada não muda, e a conferência com o painel também não.
 
 ## Completo ou só o ligado?
@@ -214,6 +215,6 @@ Colunas:
 - `pastas` (separadas por ";"), `qtd_pastas`;
 - `recorte_2022`, `motivo`.
 
-`dados_liminar` e `dados_processo` ganham `pasta_universo`, `universo_como_casou` e `universo_origem`. O resumo da rodada
+`dados_liminar` e `dados_processo` ganham `pasta_universo`, `universo_como_casou` e `universo_origem`. O resumo da rodada (detalhe da rodada e `banco_dinheiro.json`)
 conta, por tabela, quantos ganharam pasta e em quantos a pasta do motor não está entre as do universo. Os números do
 painel não mudam: o motor não lê o universo.

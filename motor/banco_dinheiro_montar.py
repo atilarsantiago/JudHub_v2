@@ -235,7 +235,9 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida, universo=""):
         if UA is not None:
             u = (MV.camada == 5) & (MV.pasta_ligada == "") & (MV.cnj != "") & MV.cnj.isin(UA.index)  # só o que o motor não ligou
             MV.loc[u, "pasta_ligada"] = MV.cnj[u].map(UA.pastas)
-            MV.loc[u, "processo_ligado"] = MV.cnj[u]
+            # o processo é o principal da pasta (o número atual no ProJuris), quando é um só; senão, o número lido
+            pr = MV.cnj[u].map(UA.processos) if "processos" in UA else pd.Series("", index=MV.index[u])
+            MV.loc[u, "processo_ligado"] = pr.where(pr.fillna("").ne("") & ~pr.fillna("").str.contains(";"), MV.cnj[u])
             MV.loc[u, "como_ligou"] = MV.como_ligou[u] + "; pasta pelo universo (" + MV.cnj[u].map(UA.como_casou) + ")"
             MV.loc[u, "pela_universo"] = True
         # camada 0: a pasta é a da garantia que casou (mesmo documento, valor até 1% e o processo do motor), como no motor;

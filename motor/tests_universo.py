@@ -79,6 +79,7 @@ class UniversoMontarTest(SimpleTestCase):
         self.assertTrue(R.loc["1234567", "motivo"].startswith("número com menos"))
         self.assertEqual(R.loc[_n(5), "pastas"], "50004;50005")
         self.assertEqual(int(R.loc[_n(5), "qtd_pastas"]), 2)
+        self.assertEqual(R.loc[_n(2), "processos"], _n(9))               # desdobramento: o processo é o principal
         self.assertTrue(bool(R.loc[_n(4), "na_pulso"]))
         self.assertEqual(res["achados"], 4)
         self.assertEqual(res["numeros_curtos"], 1)
@@ -132,7 +133,7 @@ class MontarComUniversoTest(MontarTest):
         U = pd.DataFrame({"chave_processo": [sem, _proc(2), _proc(3)], "origem": ["planilha", "pbl", "pulso"],
                           "na_planilha": [True, False, False], "na_pbl": [False, True, False], "na_pulso": [False, False, True],
                           "achado": [True, True, False], "como_casou": ["número de um desdobramento", "número atual", ""],
-                          "pastas": ["77;78", "12", ""], "qtd_pastas": [2, 1, 0], "recorte_2022": ["sim", "sim", ""],
+                          "pastas": ["77;78", "12", ""], "qtd_pastas": [2, 1, 0], "processos": [_n(7), _proc(2), ""], "recorte_2022": ["sim", "sim", ""],
                           "motivo": ["", "", "não achado"]})
         arq = self.r / "universo.parquet"
         U.to_parquet(arq, index=False)
@@ -147,6 +148,7 @@ class MontarComUniversoTest(MontarTest):
         self.assertEqual(int(T.loc["D6", "camada"]), 5)                 # a camada não muda
         self.assertEqual(T.loc["D6", "ligacao"], "ligado pelo universo")
         self.assertTrue(bool(T.loc["D6", "pasta_pelo_universo"]))
+        self.assertEqual(T.loc["D6", "processo_ligado"], _n(7))     # o principal da pasta, não o número lido
         self.assertIn("pasta pelo universo (número de um desdobramento)", T.loc["D6", "como_ligou"])
         self.assertFalse(bool(T.loc["D7", "pasta_pelo_universo"]))     # já tinha pasta: fica a do motor
         self.assertFalse(T.query("camada != 5").pasta_pelo_universo.any())  # só a camada 5 (o que o motor não ligou)
