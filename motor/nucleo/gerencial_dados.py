@@ -516,6 +516,7 @@ if _abas:
 # ---------- visão total (Atila 13/12): tudo que existe nas 3 bases, o que entra no painel e o que fica fora ----------
 TOT = {}
 _B = data_de(F['projuris/andamentos']); _PRC = F['projuris/processos']
+_BG = data_de(F['projuris/garantias'])   # FarolJud: corte dos bloqueios = data das garantias, como no funil e em "Quanto custa" (era a dos andamentos: com a API as duas datas podem ser diferentes)
 c.execute(f"CREATE OR REPLACE TABLE fimall AS SELECT d.lid, min(e.data) dfim FROM ev e JOIN ept d USING (pasta) WHERE {JAN('e', 'data')} AND e.cl IS NOT NULL GROUP BY 1")
 c.execute(f"""CREATE OR REPLACE TABLE eall AS SELECT e.lid, e.pasta, e.dt, e.prox, f.dfim, p.chave_processo k, p.natureza ILIKE 'C_vel' civ
   FROM ept e LEFT JOIN fimall f USING (lid) LEFT JOIN '{_PRC}' p USING (pasta)""")
@@ -574,7 +575,7 @@ _G = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT CA
     WHEN pp.k IN (SELECT k FROM pblx) THEN 'pbl'
     WHEN pp.k IN (SELECT k FROM plk) THEN 'pla'
     ELSE 'sem' END o, count(*) n, sum(g.v) v, sum(g.v - coalesce(g.vl, 0)) p
-  FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '{CORTE}' AND g.dinc <= DATE '{_B}' GROUP BY ALL""").df()
+  FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '{CORTE}' AND g.dinc <= DATE '{_BG}' GROUP BY ALL""").df()
 TOT['blq'] = [[int(r.ano), r.o, int(r.n), float(r.v), float(r.p)] for r in _G.itertuples()]
 # bloqueios sem liminar lançada (mesma classificação de origem): entram na seção 4, base caixa, com filtro de origem (Atila 13/12)
 _GF = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT CAST(pasta AS VARCHAR) pasta, chave_processo k, status_da_liminar sl,
@@ -589,7 +590,7 @@ _GF = c.execute(f"""WITH pl AS (SELECT DISTINCT pasta FROM ept), pp AS (SELECT C
     WHEN pp.k IN (SELECT k FROM pblx) THEN 'pbl'
     WHEN pp.k IN (SELECT k FROM plk) THEN 'pla'
     ELSE 'sem' END o
-  FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '{CORTE}' AND g.dinc <= DATE '{_B}'
+  FROM gb g LEFT JOIN pp USING (pasta) WHERE g.dinc >= DATE '{CORTE}' AND g.dinc <= DATE '{_BG}'
     AND NOT EXISTS (SELECT 1 FROM gw w WHERE w.pasta = g.pasta AND w.dinc = g.dinc AND w.v = g.v)
     AND NOT EXISTS (SELECT 1 FROM gw0 w WHERE w.pasta = g.pasta AND w.dinc = g.dinc AND w.v = g.v)""").df()
 _nf = 0
@@ -601,10 +602,10 @@ for (pa_, o_), x in _GF.groupby(['pasta', 'o'], sort=True):
 _esp = sum(int(r[2]) for r in TOT['blq'] if r[1] not in ('lim', 'lim0'))
 assert _nf == _esp, f'bloqueios fora: {_nf} linhas na seção 4 x {_esp} na visão total'
 
-_C = c.execute(f"SELECT year(dinc) ano, count(*) n, sum(v) v FROM gbt WHERE cond = 1 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1").df()
+_C = c.execute(f"SELECT year(dinc) ano, count(*) n, sum(v) v FROM gbt WHERE cond = 1 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_BG}' GROUP BY 1").df()
 TOT['cond'] = [[int(r.ano), int(r.n), float(r.v)] for r in _C.itertuples()]
 # multa (astreintes) nos bloqueios de condenação, por ano: [ano, mul, n, valor, pago ao autor] (13/12: total pago em multa)
-_CM = c.execute(f"SELECT year(dinc) ano, mul, count(*) n, sum(v) v, sum(vp) vp FROM gbt WHERE cond = 1 AND mul > 0 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1, 2 ORDER BY 1, 2").df()
+_CM = c.execute(f"SELECT year(dinc) ano, mul, count(*) n, sum(v) v, sum(vp) vp FROM gbt WHERE cond = 1 AND mul > 0 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_BG}' GROUP BY 1, 2 ORDER BY 1, 2").df()
 TOT['condm'] = [[int(r.ano), int(r.mul), int(r.n), float(r.v), float(r.vp)] for r in _CM.itertuples()]
 _P = c.execute(f"""SELECT (SELECT count(*) FROM '{F['pbl/processos']}') proc,
   (SELECT count(*) FROM '{F['pbl/liminares']}' WHERE regexp_matches(id, '^[0-9]+$')) l, (SELECT count(*) FROM '{F['pbl/bloqueios']}' WHERE regexp_matches(id, '^[0-9]+$')) b,
@@ -935,8 +936,8 @@ if not EXT and os.environ.get('DUMP_PROC'):
     _hab = _HH.groupby('k').j_desf.agg(lambda x: int((x == 'Nenhum registro').sum())).rename('lim_sem_desfecho')
     _p2k = dict(c.execute(f"SELECT CAST(pasta AS VARCHAR), any_value(chave_processo) FROM '{_PRC}' WHERE pasta IS NOT NULL GROUP BY 1").fetchall())
     _g = c.execute(f"""SELECT CAST(pasta AS VARCHAR) pasta, sum(v) blq, sum(CASE WHEN dinc >= DATE '2026-01-01' THEN v END) blq26, count(*) nblq, min(dinc) blq_1o, max(dinc) blq_ult
-        FROM gbt WHERE cond = 0 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1""").df()
-    _gc = c.execute(f"SELECT CAST(pasta AS VARCHAR) pasta, sum(v) cond FROM gbt WHERE cond = 1 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_B}' GROUP BY 1").df()
+        FROM gbt WHERE cond = 0 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_BG}' GROUP BY 1""").df()
+    _gc = c.execute(f"SELECT CAST(pasta AS VARCHAR) pasta, sum(v) cond FROM gbt WHERE cond = 1 AND dinc >= DATE '{CORTE}' AND dinc <= DATE '{_BG}' GROUP BY 1").df()
     _G = _g.merge(_gc, on='pasta', how='outer'); _G['k'] = _G.pasta.map(_p2k); _G = _G[_G.k.notna()].groupby('k').agg(blq=('blq', 'sum'), blq26=('blq26', 'sum'), nblq=('nblq', 'sum'), blq_1o=('blq_1o', 'min'), blq_ult=('blq_ult', 'max'), cond=('cond', 'sum'))
     _lq = _LQ0[_LQ0.cond == 0].assign(k=lambda x: x.pasta.map(_p2k)); _lq = _lq[_lq.k.notna()]
     _LQK = pd.DataFrame({'desp': _lq[_lq.g == 'p'].groupby('k').vr.sum(), 'lib_desbloq': _lq[_lq.g == 'd'].groupby('k').vr.sum(), 'lib_resgate': _lq[_lq.g == 'r'].groupby('k').vr.sum()})

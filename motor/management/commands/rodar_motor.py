@@ -76,6 +76,10 @@ class Command(BaseCommand):
             segundos = round(seg_int + seg_ext, 1)
             dados = json.loads(saida.read_text(encoding="utf-8"))
             tot = ex.totais(dados, hist)
+            difs = ex.bloqueios_diferentes(dados)  # o mesmo total em três quadros do painel: tem que ser um número só
+            if difs:
+                detalhe["bloqueios_diferentes"] = difs
+                self.stderr.write("aviso: " + "; ".join(difs))
             # tabelas por processo para IA (só no painel interno): se falharem, o painel sai sem elas e a rodada vale
             ia = None
             if "tabelas_ia_erro" not in detalhe:

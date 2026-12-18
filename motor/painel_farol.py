@@ -36,7 +36,10 @@ async function petLoad(){ if (PETM) return PETM; const I = await iaLoad(), s = I
 # na versão externa não há tabela por processo: o filtro fica escondido
 PET_EXTERNO = "const IA_TEM = () => false; async function petLoad(){ return new Map(); }\n"
 
-AJUDA = r"""// FarolJud 18/12: filtros "Tema" e "Petição pelo escritório"; Jurídico separado pelo perfil da PBL (motor/painel_farol.py)
+AJUDA = r"""// FarolJud 18/12: a data de cada base do ProJuris, no cabeçalho
+const DATAS_PJ = () => [['andamentos', 'andamentos'], ['processos', 'processos'], ['garantias', 'garantias'], ['liberacoes', 'liberações'], ['requisicoes', 'requisições'],
+  ['movimentacao_financeira', 'movimentação financeira']].filter(x => D.meta.bases['projuris/' + x[0]]).map(x => x[1] + ' ' + dbr(D.meta.bases['projuris/' + x[0]])).join(', ');
+// FarolJud 18/12: filtros "Tema" e "Petição pelo escritório"; Jurídico separado pelo perfil da PBL (motor/painel_farol.py)
 const TEMAS = [['TEA', ['TERAPIA TEA / NEURODESENVOLVIMENTO', 'TERAPIA MULTIDISCIPLINAR (OUTROS)']], ['Home care', ['HOME CARE / INTERNAÇÃO DOMICILIAR']]];
 const TEMA_OK = i => { const t = TEMAS.find(x => x[0] === F.tema); return !!t && t[1].includes(dv('n3', i)); };
 const PETS = ['Aguardando execução', 'Concluída (finalizada ou executada)', 'Outra situação (aguardando aprovação ou informações, reprovada, cancelada ou em requisição)', 'Sem pedido ao escritório'];
@@ -104,7 +107,20 @@ TROCAS = [
     ("'r12','mul','laba','setor','fonte'].forEach(k => $('f_' + k).onchange",
      "'r12','mul','laba','setor','fonte','tema'].forEach(k => $('f_' + k).onchange"),
     ("LOC = false; avisoSF(); }", "LOC = false; avisoSF(); avisoTP(); }"),
+    # a data de cada base do ProJuris: com a API, garantias e liberações podem ser mais novas que os andamentos
+    (" · situação em ' + FOTOS.map(dbr).join(' e ') + ' · gerado em '",
+     " · situação das liminares em ' + dbr(FOTOS[FOTOS.length - 1]) + (FOTOS.length > 1 ? ' (comparações com ' +"
+     " FOTOS.slice(0, -1).map(dbr).join(' e ') + ')' : '') + ' · datas do ProJuris: ' + DATAS_PJ() + ' · gerado em '"),
+    ("'ProJuris · garantias e liberações · base de ' + dbr(D.meta.tot.lim.base)",
+     "'ProJuris · garantias de ' + dbr(D.meta.bases['projuris/garantias']) + ' · liberações de ' + dbr(D.meta.bases['projuris/liberacoes'])"),
+    ("'<tr><td><b>ProJuris</b><br><small>' + dbr(L.base) + '</small></td>",
+     "'<tr><td><b>ProJuris</b><br><small>liminares: ' + dbr(L.base) + '<br>bloqueios: ' + dbr(D.meta.bases['projuris/garantias']) + '</small></td>"),
     ("// ---------- filtros: montagem ----------", AJUDA + "// ---------- filtros: montagem ----------"),
+]
+# trechos que só existem na versão interna (a externa sai sem os blocos /*INT*/)
+SO_INTERNA = [
+    ("'Bases: ProJuris ' + dbr(B['projuris/andamentos']) + ' (processos ' + dbr(B['projuris/processos']) + ') · PBL '",
+     "'Bases: ProJuris (' + DATAS_PJ() + ') · PBL '"),
 ]
 # trocas gerais (toda ocorrência): "com quem está na PBL" passa a separar o Jurídico em todos os quadros e no Excel
 GERAIS = [("dv('area', c[8])", "AREA(c)"), ("dv('area', x[8])", "AREA(x)"),
@@ -113,7 +129,7 @@ GERAIS = [("dv('area', c[8])", "AREA(c)"), ("dv('area', x[8])", "AREA(x)"),
 
 
 def aplicar(tpl: str, externo: bool = False) -> str:
-    for velho, novo in TROCAS:
+    for velho, novo in TROCAS + ([] if externo else SO_INTERNA):
         novo = novo.replace("__PET__", PET_EXTERNO if externo else PET_INTERNO)
         if tpl.count(velho) != 1:
             raise TrechoAusente(velho[:50])

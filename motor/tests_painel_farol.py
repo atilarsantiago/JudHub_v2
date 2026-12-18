@@ -16,7 +16,7 @@ class PainelFarolTest(SimpleTestCase):
         self.modelo = painel.MODELO.read_text(encoding="utf-8")
 
     def test_cada_trecho_aparece_uma_vez_no_modelo(self):
-        for velho, _ in pf.TROCAS:
+        for velho, _ in pf.TROCAS + pf.SO_INTERNA:
             self.assertEqual(self.modelo.count(velho), 1, velho[:60])
         for velho, _ in pf.GERAIS:
             self.assertIn(velho, self.modelo)
@@ -109,3 +109,13 @@ const run = async L => { PETM = null; globalThis.iaLoad = async () => ({hA: ['nu
         ida, volta = json.loads(r.stdout)
         self.assertEqual(ida, volta)
         self.assertEqual(ida, ["Aguardando execução", "Aguardando execução", "Concluída (finalizada ou executada)", "Sem pedido ao escritório"])
+
+
+class DatasDasBasesTest(SimpleTestCase):
+    def test_cada_base_com_a_sua_data(self):
+        for externo in (False, True):
+            html = painel.montar_html(b'{"x": 1}', externo=externo)
+            self.assertIn("dbr(D.meta.bases['projuris/garantias'])", html)
+            self.assertNotIn("base de ' + dbr(D.meta.tot.lim.base)", html)
+            self.assertNotIn("'Bases: ProJuris ' + dbr(", html)
+            self.assertNotIn("situação em ' + FOTOS.map(dbr)", html)

@@ -164,6 +164,30 @@ def apagar_tmp(tmp):
             print(f"Aviso: não consegui apagar toda a pasta temporária {tmp}; apague-a à mão.", file=sys.stderr)
 
 
+def bloqueios_por_quadro(dados, ano):
+    """[registros, valor] do bloqueio desde 'ano' (sem condenação, todas as naturezas) em cada quadro que mostra esse
+    total: o passo a passo ("como chegamos ao valor"), "Quanto custa" (listas L e LX) e a Visão total."""
+    final = dados["meta"]["funil_blq"][str(ano)]["final"]
+    desde = (int(ano) - int(dados["meta"]["y0"])) * 12
+    qc = [b for k in ("L", "LX") for r in dados[k] for b in (r[19] or []) if b[0] >= desde]
+    vt = [r for r in dados["TOT"]["blq"] if r[0] >= int(ano)]
+    return {"passo_a_passo": [int(final[0]), float(final[1])], "quanto_custa": [len(qc), float(sum(b[1] for b in qc))],
+            "visao_total": [sum(int(r[2]) for r in vt), float(sum(r[3] for r in vt))]}
+
+
+def bloqueios_diferentes(dados):
+    """Lista de diferenças entre os quadros (vazia = todos iguais): mesma quantidade e mesmo valor (as listas de "Quanto custa"
+    trazem cada valor arredondado para reais)."""
+    saida = []
+    for ano in dados["meta"]["funil_blq"]:
+        q = bloqueios_por_quadro(dados, ano)
+        n, v = q["passo_a_passo"]
+        for k, (n2, v2) in q.items():
+            if n2 != n or abs(v2 - v) > max(1.0, 0.05 * n):
+                saida.append(f"bloqueios desde {ano}: {k} {n2} / {v2:.2f} x {n} / {v:.2f} no passo a passo")
+    return saida
+
+
 def totais(dados, historico):
     """Totais principais para conferir com o painel gerencial."""
     meta = dados.get("meta", {})

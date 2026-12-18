@@ -36,6 +36,35 @@ def _md5(p):
     return hashlib.md5(Path(p).read_bytes()).hexdigest()
 
 
+class BloqueiosIguaisTest(TestCase):
+    """O bloqueio total é um número só nos três quadros do painel interno."""
+
+    def _dados(self, visao=((2025, "lim", 1, 50.0, 0.0), (2026, "lim", 1, 100.4, 0.0), (2026, "sem", 1, 30.0, 0.0))):
+        def linha(*b):
+            return [None] * 19 + [[[m, v] for m, v in b]] + [None] * 3
+        return {"meta": {"y0": 2022, "funil_blq": {"2022": {"final": [3, 180.4]}, "2026": {"final": [2, 130.4]}}},
+                "L": [linha((47, 50), (48, 100)), [None] * 23], "LX": [linha((59, 30))], "TOT": {"blq": [list(r) for r in visao]}}
+
+    def test_iguais(self):
+        self.assertEqual(ex.bloqueios_diferentes(self._dados()), [])
+
+    def test_visao_total_sem_um_bloqueio(self):
+        d = ex.bloqueios_diferentes(self._dados(visao=((2025, "lim", 1, 50.0, 0.0), (2026, "lim", 1, 100.4, 0.0))))
+        self.assertEqual(len(d), 2)
+        self.assertIn("visao_total 1 / 100.40 x 2 / 130.40", d[1])
+
+    def test_quanto_custa_sem_um_bloqueio(self):
+        dados = self._dados()
+        dados["LX"] = []
+        self.assertTrue(all("quanto_custa" in x for x in ex.bloqueios_diferentes(dados)))
+        self.assertEqual(len(ex.bloqueios_diferentes(dados)), 2)
+
+    def test_motor_corta_bloqueios_pela_data_das_garantias(self):
+        s = ex.SCRIPT_APP.read_text(encoding="utf-8")
+        self.assertNotIn("<= DATE '{_B}'", s)
+        self.assertIn("_BG = data_de(F['projuris/garantias'])", s)
+
+
 class CopiasTest(TestCase):
     def test_md5_das_copias_bate_com_origem_md(self):
         """regras.py, areas.py e ia_processos.py são cópias exatas; gerencial_dados.py tem o md5 registrado depois do encaixe."""
