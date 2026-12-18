@@ -28,7 +28,7 @@ async function petLoad(){ if (PETM) return PETM; const I = await iaLoad(), s = I
     m.set(t.slice(0, t.indexOf(';')).replace(/\D/g, ''), cat);
     // requisição cujo número não é o da pasta (linha "Só na requisição..."): vale para os casos dessa pasta
     const ps = pp >= 0 ? String(x[pp]).split(/[;, ]+/).filter(p => p).map(p => p.replace(/^0+/, '')) : [];
-    if (v && b >= 0 && /^Só na requisição/.test(x[b])) ps.forEach(p => mp.set(p, cat));
+    if (v && b >= 0 && /^Só na requisição/.test(x[b])) ps.forEach(p => { const o = mp.get(p); if (!o || PRIO(cat) < PRIO(o)) mp.set(p, cat); });  // mais de uma: a mais pendente
     // pasta -> situação (a mais pendente dos processos da pasta): para as linhas sem caso (bloqueio sem liminar/antes do corte)
     ps.forEach(p => { const o = mq.get(p); if (!o || PRIO(cat) < PRIO(o)) mq.set(p, cat); }); }
   PETP = mp; PETQ = mq; PETM = m; return PETM; }

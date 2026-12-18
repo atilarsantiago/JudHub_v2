@@ -81,3 +81,31 @@ class PainelFarolSintaxeTest(SimpleTestCase):
                 finally:
                     Path(f.name).unlink()
                 self.assertEqual(r.returncode, 0, ("externo" if externo else "interno") + f" bloco {i}: " + r.stderr[-800:])
+
+
+class PeticaoPelaPastaTest(SimpleTestCase):
+    """A situação da petição pela pasta é a mais pendente, em qualquer ordem das linhas (roda o JS no node)."""
+
+    def test_mais_pendente_em_qualquer_ordem(self):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node não está nesta máquina")
+        a = pf.AJUDA
+        js = a[a.index("const PETS"):a.index("// sem perfil preenchido")].replace("__PET__", pf.PET_INTERNO)
+        so = "Só na requisição ao escritório"
+        linhas = [["222", "", "PBL", "20"], ["999", "Aguardando execução", so, "20"], ["9991", "Finalizada", so, "020"],
+                  ["5", "Finalizada", "PBL", "30"]]
+        js += """
+const run = async L => { PETM = null; globalThis.iaLoad = async () => ({hA: ['numero_processo', 'escritorio_ultima_situacao', 'bases', 'pastas_projuris'],
+  A: ['cab', ...L.map(x => x.join(';'))]}); await petLoad();
+  return [PET(['20-1', '222']), PET_L(['F20-x']), PET(['30-1', '5']), PET(['40-1', '7'])]; };
+(async () => { const L = %s; console.log(JSON.stringify([await run(L), await run([...L].reverse())])); })();
+""" % json.dumps(linhas)
+        r = subprocess.run([node, "-"], input=js, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        ida, volta = json.loads(r.stdout)
+        self.assertEqual(ida, volta)
+        self.assertEqual(ida, ["Aguardando execução", "Aguardando execução", "Concluída (finalizada ou executada)", "Sem pedido ao escritório"])
