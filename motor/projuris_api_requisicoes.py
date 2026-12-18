@@ -72,21 +72,7 @@ def tem_base():
 def carga_inicial(registros, inicio_leitura, cobre_desde):
     """Grava a base com 'registros' (todos os modificados desde 'cobre_desde', lidos a partir de 'inicio_leitura'). As
     buscas seguintes continuam da mais nova. Só uma vez: com base já gravada, recusa."""
-    if tem_base():
-        raise api.DadosInconsistentes("a base de requisições já foi carregada")
-    df = pd.DataFrame([{k: r.get(k, "") for k in CAMPOS} for r in registros], columns=list(CAMPOS)).astype("string")
-    if not len(df) or (df[md.COL].fillna("") == "").any():
-        raise api.DadosInconsistentes("requisições sem data de modificação (ou nenhuma)")
-    df = df[df[md.COL].map(md._ts) >= cobre_desde]
-    agora = dt.datetime.now()
-    # nada depois do começo da leitura vira marca: o que mudou durante ela vem na busca seguinte
-    marca = min(df[md.COL].map(md._ts).max(), pd.Timestamp(inicio_leitura).strftime("%Y-%m-%d %H:%M:%S"))
-    base = api.upsert(S, None, df)
-    api._gravar(S, base)
-    md._gravar_estado(S, {"marca": marca, "cobre_desde": cobre_desde, "passada": None, "incerta": False,
-                          "iniciada_em": pd.Timestamp(inicio_leitura).isoformat(timespec="seconds"),
-                          "completa_em": agora.isoformat(timespec="seconds"), "colunas_api": list(CAMPOS)})
-    return len(base)
+    return md.carga_parcial(S, registros, inicio_leitura, cobre_desde)
 
 
 def _quote(v):

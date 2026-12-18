@@ -717,6 +717,8 @@ def converter_processos(prontas, ignorar=()):
     import gc
 
     import pyarrow.parquet as pq
+
+    from . import projuris_api_desdobramentos as dd
     ref_arq = _ult(prontas, "processos", ignorar)
     if ref_arq is None:
         raise SemDados("falta a base pronta de processos para servir de modelo")
@@ -764,7 +766,10 @@ def converter_processos(prontas, ignorar=()):
             v[tem.to_numpy()] = rc.iloc[linha_ref].astype(object).to_numpy()
             if c == "uf_foro" and not tem.all():  # processo novo: a UF pelo número
                 novo = ~tem.to_numpy()
-                v[novo] = uf_pelo_numero(ref_arq, cols["chave_processo"][novo]).astype(object).to_numpy()
+                uf = uf_pelo_numero(ref_arq, cols["chave_processo"][novo])
+                # sem número único (ou foro desconhecido): a UF do desdobramento atual
+                do_desd = cols["pasta"][novo].reset_index(drop=True).map(dd.uf_por_pasta()).astype("string")
+                v[novo] = uf.reset_index(drop=True).fillna(do_desd).astype(object).to_numpy()
         if str(tipo).startswith("datetime"):
             v = pd.to_datetime(v, errors="coerce", format="mixed")
             if getattr(v.dt, "tz", None) is not None:
