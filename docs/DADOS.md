@@ -58,7 +58,7 @@ baixa contábil), e por isso entra no "ainda preso" calculado pelo banco, como n
 Vindos do banco (avisos do banco lançados no ProJuris como "movimentação financeira"):
 
 - **bloqueio**: bloqueio judicial na conta da empresa.
-- **excesso**: desbloqueio em até 10 dias de um bloqueio no mesmo processo. É o bloqueio feito a mais e desfeito pelo
+- **excesso**: desbloqueio em até 5 dias úteis de um bloqueio no mesmo processo. É o bloqueio feito a mais e desfeito pelo
   juiz. Para o bloqueado líquido, use bloqueio menos excesso.
 - **DJO de bloqueio**: o bloqueio virou depósito judicial (desbloqueio com depósito do mesmo valor em até 15 dias). O
   dinheiro continua preso.
