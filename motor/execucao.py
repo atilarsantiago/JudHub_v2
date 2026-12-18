@@ -164,6 +164,34 @@ def apagar_tmp(tmp):
             print(f"Aviso: não consegui apagar toda a pasta temporária {tmp}; apague-a à mão.", file=sys.stderr)
 
 
+def bloqueios_por_quadro(dados, ano):
+    """[registros, valor] do bloqueio desde 'ano' (sem condenação, todas as naturezas) em cada quadro que mostra esse
+    total: o passo a passo ("como chegamos ao valor"), "Quanto custa" (listas L e LX) e a Visão total."""
+    final = dados["meta"]["funil_blq"][str(ano)]["final"]
+    y0 = int(dados["meta"]["y0"])
+    desde, ultima = (int(ano) - y0) * 12, str(dados["meta"].get("ultima_decisao") or "")
+    # "Quanto custa" vai até o mês da última decisão: na virada do mês, com garantias mais novas que os andamentos, o
+    # bloqueio do mês novo fica fora dele e aqui também (a diferença vira aviso)
+    ate = (int(ultima[:4]) - y0) * 12 + int(ultima[5:7]) - 1 if ultima[:4].isdigit() else None
+    qc = [b for k in ("L", "LX") for r in dados[k] for b in (r[19] or []) if b[0] >= desde and (ate is None or b[0] <= ate)]
+    vt = [r for r in dados["TOT"]["blq"] if r[0] >= int(ano)]
+    return {"passo_a_passo": [int(final[0]), float(final[1])], "quanto_custa": [len(qc), float(sum(b[1] for b in qc))],
+            "visao_total": [sum(int(r[2]) for r in vt), float(sum(r[3] for r in vt))]}
+
+
+def bloqueios_diferentes(dados):
+    """Lista de diferenças entre os quadros (vazia = todos iguais): mesma quantidade e mesmo valor (as listas de "Quanto custa"
+    trazem cada valor arredondado para reais)."""
+    saida = []
+    for ano in dados["meta"]["funil_blq"]:
+        q = bloqueios_por_quadro(dados, ano)
+        n, v = q["passo_a_passo"]
+        for k, (n2, v2) in q.items():
+            if n2 != n or abs(v2 - v) > max(1.0, 0.05 * n):
+                saida.append(f"bloqueios desde {ano}: {k} {n2} / {v2:.2f} x {n} / {v:.2f} no passo a passo")
+    return saida
+
+
 def totais(dados, historico):
     """Totais principais para conferir com o painel gerencial."""
     meta = dados.get("meta", {})
@@ -193,6 +221,8 @@ def totais(dados, historico):
 
 
 IGNORAR = {"/meta/gerado"}  # só o horário de geração pode diferir
+# chaves que só a cópia do FarolJud grava (até que dia vão os bloqueios): no teste de ouro o original não as tem
+SO_NO_FAROLJUD = {"/TOT/blq_data", "/meta/tot/blq_data"}
 
 
 def md5(caminho):
@@ -228,7 +258,8 @@ def comparar(a, b, caminho="", difs=None, limite=30):
             if k not in a:
                 anota(f"chave {k!r} só no original")
             elif k not in b:
-                anota(f"chave {k!r} só no FarolJud")
+                if f"{caminho}/{k}" not in SO_NO_FAROLJUD:
+                    anota(f"chave {k!r} só no FarolJud")
             else:
                 comparar(a[k], b[k], f"{caminho}/{k}", difs, limite)
     elif isinstance(a, list) and isinstance(b, list):

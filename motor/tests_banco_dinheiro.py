@@ -211,6 +211,24 @@ class MontarTest(TestCase):
         tmp = Path(tempfile.mkdtemp(dir=self.r))
         return bd.montar(self.ia, self.r / "dados.json", self.r / "prontas", tmp)
 
+    def test_garantia_mais_nova_que_os_andamentos_confere(self):
+        """Com a API, as garantias vão a 17/12 e os andamentos a 15/12: o total do painel vai até a data das garantias."""
+        import pickle
+        with open(self.ia / "dinheiro.pkl", "rb") as f:
+            d = pickle.load(f)
+        nova = d["gb_df"].copy()
+        nova["dinc"], nova["v"], nova["vl"] = [pd.Timestamp("2026-12-17").date()], [50.0], [0.0]
+        d["gb_df"], d["_BG"] = pd.concat([d["gb_df"], nova], ignore_index=True), "2026-12-17"
+        with open(self.ia / "dinheiro.pkl", "wb") as f:
+            pickle.dump(d, f)
+        self.tot["blq"] = [[2026, "lim", 2, 350.0, 250.0]]
+        _, resumo = self._montar()
+        self.assertTrue(resumo["conferencia_ok"], resumo["conferencia"])
+        import inspect
+
+        from motor import determinista
+        self.assertIn('"_BG"', inspect.getsource(determinista))  # a rodada grava a data para esta conferência
+
     def test_camadas_conferencia_e_tipos(self):
         pasta, resumo = self._montar()
         self.assertTrue(resumo["conferencia_ok"], resumo["conferencia"])

@@ -60,7 +60,7 @@ if __name__ == "__main__":
         parcial = os.environ["JUDHUB_DUMP_DINHEIRO"] + ".parcial"
         try:
             with open(parcial, "wb") as f:
-                pickle.dump({k: g[k] for k in ("_MV", "_LQ0", "gb_df", "_bxm", "_pg", "CORTE", "F", "_PRC", "_MF", "_B") if k in g}, f)
+                pickle.dump({k: g[k] for k in ("_MV", "_LQ0", "gb_df", "_bxm", "_pg", "CORTE", "F", "_PRC", "_MF", "_B", "_BG") if k in g}, f)
             os.replace(parcial, os.environ["JUDHUB_DUMP_DINHEIRO"])
         except Exception as e:
             try:

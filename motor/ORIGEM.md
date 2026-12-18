@@ -12,7 +12,7 @@ do processo; à noite, pela versão com o "ainda preso" em dois números (veja a
 | --- | --- | --- | --- |
 | `regras.py` | `ac2e6819301a7c77404aa7edb126bc4e` | `ac2e6819301a7c77404aa7edb126bc4e` | cópia exata |
 | `areas.py` | `8c1335638cab78934914361a08fe768a` | `8c1335638cab78934914361a08fe768a` | cópia exata |
-| `gerencial_dados.py` | `06d3cfdccbe5938611facea3b85fee2e` | `6f87324db7d9a8490e08bb893f5fb672` | 4 mudanças de encaixe (abaixo) |
+| `gerencial_dados.py` | `06d3cfdccbe5938611facea3b85fee2e` | `451bbcf545de62b835b97c7d40a8eee6` | 4 mudanças de encaixe (abaixo) e o corte dos bloqueios pela data das garantias (seção de 18/12/2026) |
 | `pbl_diarios.py` | `7ae261cfa7d1988c437dd3116733e793` | `33faaf40b08d1e01e4d99c7f96660652` | 1 mudança de encaixe: a pasta `prontas/` vem do comando (variável `JUDHUB_MOTOR_PRONTAS`); veja a seção de 17/12/2026 (madrugada) |
 | `gerencial_template.html` | `0be88f4fd61458c8af97bf11502eea59` | `c517404e00686290336a22c9bbd2bfc6` | 1 texto de exemplo trocado (abaixo), em `motor/templates/motor/` |
 | `gerencial_xlsx.js` | `4fd040333df90b074c4c5466fbd899aa` | `4fd040333df90b074c4c5466fbd899aa` | cópia exata, em `motor/static/motor/` |
@@ -357,3 +357,23 @@ Conferido no navegador com o painel da rodada de 18/12 (05:01):
 - Tema "Home care" igual, em todos os quadros, ao Tipo de demanda HOME CARE;
 - TEA igual à soma dos dois tipos;
 - as quatro situações de petição somam o total, e os três perfis do Jurídico somam o Jurídico.
+
+## Corte dos bloqueios e data de cada base (18/12/2026)
+
+Com garantias e liberações da API, a base delas pode ser mais nova que a dos andamentos. O mesmo bloqueio total saía com três
+valores no painel interno (rodada de 18/12 12:58, bloqueios de 2026): 12.232 no passo a passo, 12.219 em "Quanto custa" e
+12.164 na Visão total.
+
+- **Causa:** em `gerencial_dados.py`, a Visão total, os bloqueios sem liminar de "Quanto custa", as condenações por ano e o
+  bloqueado por processo eram cortados na data dos andamentos (`_B`, 15/12), e o resto na data das garantias (17/12).
+  Faltavam os 68 bloqueios com data de 16 e 17/12; em "Quanto custa", os 13 deles sem liminar lançada.
+- **Troca (só nesta cópia):** `_BG = data_de(F['projuris/garantias'])`, no lugar de `_B` nesses 6 cortes. Com as duas bases na
+  mesma data, como nos relatórios, nada muda: o original da consolidação não precisa da troca, e o teste de ouro segue valendo.
+- **Conferência em toda rodada:** `execucao.bloqueios_diferentes` compara os três quadros. Se diferirem, a rodada registra
+  `bloqueios_diferentes` e avisa.
+  "Quanto custa" conta até o mês da última decisão: na virada do mês, o bloqueio do mês novo vira aviso.
+- **Data gravada:** `TOT.blq_data` (só nesta cópia) diz até que dia vão os bloqueios. O teste de ouro aceita só essa chave a mais
+  (`execucao.SO_NO_FAROLJUD`). `_BG` vai também no `dinheiro.pkl`, para a conferência do banco do dinheiro usar a mesma data.
+- **Datas no painel** (`painel_farol.py`, na montagem): o cabeçalho traz a data de cada base do ProJuris; "como chegamos ao
+  valor" e a Visão total passam a citar a data das garantias; a versão externa separa a situação das liminares, as datas de
+  comparação e as datas das bases.
