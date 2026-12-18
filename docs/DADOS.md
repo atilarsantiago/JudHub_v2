@@ -144,7 +144,7 @@ As 20 pastas com mais bloqueio em 2026, sem contar duas vezes o número que tem 
 
 ```sql
 SELECT p.pasta, sum(d.valor * p.fracao) AS bloqueado FROM dinheiro_completo d JOIN dados_dinheiro_pasta p ON p.id = d.id
-WHERE d.tipo = 'bloqueio' AND d.ano = 2026 GROUP BY p.pasta ORDER BY bloqueado DESC LIMIT 20;
+WHERE d.tipo = 'bloqueio' AND d.ano = 2026 AND d.camada <= 3 GROUP BY p.pasta ORDER BY bloqueado DESC LIMIT 20;
 ```
 
 Liberações de liminar em 2026, como no painel (inclui o despesamento):

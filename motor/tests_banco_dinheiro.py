@@ -156,8 +156,11 @@ class MontarTest(TestCase):
         self.ia.mkdir()
         (self.r / "prontas").mkdir()
         A, B = _proc(1), _proc(2)
-        pd.DataFrame({"pasta": ["11", "12"], "chave_processo": [A, B], "numero_atual_sem_mascara": [A, B],
-                      "natureza": ["Cível", "Cível"]}).to_parquet(self.r / "processos.parquet", index=False)
+        pd.DataFrame({"pasta": ["11", "12", "13"], "chave_processo": [A, B, A], "numero_atual_sem_mascara": [A, B, A],
+                      "natureza": ["Cível", "Cível", "Cível"]}).to_parquet(self.r / "processos.parquet", index=False)
+        # o processo A tem duas pastas (11 e 13); a garantia do documento D1 está só na 11
+        pd.DataFrame({"numero_do_documento": ["D1"], "valor_da_garantia": [100.5], "pasta": ["11"], "chave_processo": [A],
+                      "garantia": ["BLOQUEIO JUDICIAL"]}).to_parquet(self.r / "garantias.parquet", index=False)
         d = lambda s: pd.Timestamp(s)
         incompleto = "RESG PROC " + A[:7] + "-" + A[7:9] + "." + A[9:13]  # número cortado: só sequencial, dígito e ano
         pd.DataFrame({"detalhes": [incompleto], "conta_razao": ["1317191300"], "data_efetiva": [d("2026-05-04")], "valor_bloqueio": [7.0],
@@ -179,7 +182,7 @@ class MontarTest(TestCase):
                            "vr": [20.0], "nat": ["Regulatória (ANS)"], "doc": [""]})
         gb = pd.DataFrame({"pasta": ["11"], "dinc": [d("2026-03-02").date()], "v": [300.0], "vl": [100.0], "tipo": ["BLOQUEIO"], "cond": [0]})
         dump = {"_MV": MV, "_LQ0": LQ, "gb_df": gb, "_bxm": pd.Series({"2026-09": 50.0}),
-                "_pg": pd.Series({("2026-09", "Outras"): 20.0}), "CORTE": "2022-01-01", "F": {},
+                "_pg": pd.Series({("2026-09", "Outras"): 20.0}), "CORTE": "2022-01-01", "F": {"projuris/garantias": str(self.r / "garantias.parquet")},
                 "_PRC": str(self.r / "processos.parquet"), "_MF": str(self.r / "mov.parquet"), "_B": "2026-12-15"}
         import pickle
         with open(self.ia / "dinheiro.pkl", "wb") as f:
@@ -213,6 +216,10 @@ class MontarTest(TestCase):
         self.assertTrue(resumo["conferencia_ok"], resumo["conferencia"])
         T = pd.read_parquet(pasta / "lancamentos.parquet").set_index("id_fonte")
         self.assertEqual(int(T.loc["D1", "camada"]), 0)            # documento
+        self.assertEqual(T.loc["D1", "pasta_ligada"], "11")       # só a pasta da garantia que casou
+        self.assertEqual(T.loc["D7", "pasta_ligada"], "12")
+        LP = pd.read_parquet(pasta / "lancamentos_pasta.parquet")
+        self.assertEqual(LP.groupby("id").fracao.sum().round(6).unique().tolist(), [1.0])
         self.assertFalse(bool(T.loc["D2", "soma"]))                # DJO do mesmo dinheiro: não soma
         self.assertEqual(T.loc["D3", "mes"], "2026-03")            # excesso no mês do bloqueio
         self.assertEqual(int(T.loc["D5", "camada"]), 4)            # número incompleto

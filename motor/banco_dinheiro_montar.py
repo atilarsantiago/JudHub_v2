@@ -214,6 +214,18 @@ def main(dinheiro, hpkl, ia_a, dados_json, prontas, saida):
         MV.loc[her, "processo_ligado"] = MV.kp[her]
         MV.loc[her, "como_ligou"] = "número lido leva ao processo principal pelo documento de outro lançamento do mesmo número"
         MV["pasta_ligada"] = MV.processo_ligado.map(PJ).fillna(MV.processo_ligado.map(PJ_todos)).fillna("")
+        # camada 0: a pasta é a da garantia que casou (mesmo documento, valor até 1% e o processo do motor), como no motor;
+        # se o documento casar com garantias de mais de uma pasta, ficam as pastas do processo
+        fg = (D.get("F") or {}).get("projuris/garantias")
+        if fg and kdoc.any():
+            gd = c.execute(f"""SELECT trim(numero_do_documento) doc, valor_da_garantia vg, CAST(pasta AS VARCHAR) pasta,
+                regexp_replace(coalesce(chave_processo, ''), '[^0-9]', '', 'g') kg FROM '{fg}'
+                WHERE coalesce(trim(numero_do_documento), '') <> '' AND garantia IN {regras.TIPOS_BLOQ}""").df()
+            x = (MV[kdoc].reset_index()[["index", "doc", "v", "kp"]].assign(doc=lambda d: d.doc.astype(str).str.strip())
+                 .merge(gd, on="doc"))
+            x = x[((x.vg - x.v).abs() <= .01 * x.v) & (x.kg == x.kp)]
+            um = x.groupby("index").pasta.agg(lambda s: s.iloc[0] if s.nunique() == 1 else None).dropna()
+            MV.loc[um.index, "pasta_ligada"] = um.values
         cam_res = {str(k): int(v) for k, v in MV.camada.value_counts().sort_index().items()}
         mv = pd.DataFrame({
             "tipo": MV.kk.map(TIPO_KK), "detalhe_tipo": MV.kk.map(DETALHE_KK), "codigo_motor": MV.kk,
