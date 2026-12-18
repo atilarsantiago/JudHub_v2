@@ -130,8 +130,16 @@ def atualizar(request):
         "rodando": None if conferindo else trava, "conferindo": conferindo,
         "pedido": atualizacao.ler_pedido() if pedidos else None,  # agendador parado (ou antigo): não seria atendido
         "agendador": ligado, "aviso": aviso, "ultima": _ultima_tentativa(), "projuris_api": _situacao_api(),
-        "pulso": _situacao_pulso(),
+        "pulso": _situacao_pulso(), "rotina": _situacao_rotina(),
         **situacao_dos_dados()})
+
+
+def _situacao_rotina():
+    from .management.commands.agendador import situacao_rotina
+    try:
+        return situacao_rotina()
+    except Exception:  # a tela de atualização não depende disso
+        return None
 
 
 def _situacao_pulso():

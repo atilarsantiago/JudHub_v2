@@ -595,6 +595,14 @@ def releitura(servicos=None, cliente=None, prazo_s=None):
     Recusa se a extração da outra frente estiver rodando; segura a trava (sessao.json) o tempo todo."""
     servicos = list(servicos or SERVICOS)
     fim = time.monotonic() + prazo_s if prazo_s else None
+    from django.utils import timezone as _tz
+    _ini = _tz.localtime()
+    # começou de madrugada: para também pela hora do dia (FIM_RELEITURA), mesmo se o notebook dormiu no meio
+    _fim_hora = (_ini.replace(hour=FIM_RELEITURA.hour, minute=FIM_RELEITURA.minute, second=0, microsecond=0)
+                 if INICIO_RELEITURA <= _ini.time() < FIM_RELEITURA else None)
+
+    def passou():
+        return (fim is not None and time.monotonic() > fim) or (_fim_hora is not None and _tz.localtime() >= _fim_hora)
     sem_base = [s for s in servicos if not arq_base(s).is_file()]
     if sem_base:
         raise ApiIndisponivel("sem carga inicial (importe a extração completa antes): " + ", ".join(sem_base))
@@ -604,12 +612,17 @@ def releitura(servicos=None, cliente=None, prazo_s=None):
         ocupado = extracao_rodando()
         if ocupado:
             raise ApiIndisponivel(f"não chamei o ProJuris: {ocupado}")
+
+    def livre_no_prazo():  # nas esperas de nova tentativa (ProJuris fora do ar): o prazo também vale
+        livre()
+        if passou():
+            raise ApiIndisponivel("acabou o prazo da releitura (continua na próxima)")
     livre()
     cli = cliente or Cliente()
-    _pegar_trava("FarolJud (releitura completa)")
+    _pegar_trava(QUEM_RELEITURA)
     resumo = {}
     try:
-        cli.antes_de_repetir = livre
+        cli.antes_de_repetir = livre_no_prazo
         livre()
         cli.entrar()
         feitas = _releituras()
@@ -630,7 +643,7 @@ def releitura(servicos=None, cliente=None, prazo_s=None):
             falha = None
             try:
                 while True:
-                    if fim_s is not None and time.monotonic() > fim_s:
+                    if (fim_s is not None and time.monotonic() > fim_s) or passou():
                         break
                     livre()
                     _renovar_trava()
@@ -846,8 +859,33 @@ def buscou_ha_pouco():
 
 
 NOME_RELEITURA = "ProJuris (API): releitura"
-HORAS_RELEITURA = (2, 5)  # de madrugada (hora local): começa entre 2h e 5h
+# Releitura de madrugada (hora local): começa entre 01:30 e 04:00 e termina até 04:50 (o que não der, continua na noite
+# seguinte), para a rodada das 05:00 já sair com ela. A extração da outra frente não roda entre 01:30 e 05:30 (combinado).
+INICIO_RELEITURA, ULTIMO_INICIO_RELEITURA, FIM_RELEITURA = dt.time(1, 30), dt.time(4, 0), dt.time(4, 50)
+HORAS_RELEITURA = (1, 4)  # (só para textos antigos) horas cheias da janela de início
 PRAZO_RELEITURA_S = 3 * 3600
+
+
+QUEM_RELEITURA = "FarolJud (releitura completa)"
+
+
+def releitura_em_curso():
+    """A releitura completa está segurando o ProJuris agora (sessao.json de um processo vivo)?"""
+    try:
+        d = json.loads(arq_sessao().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(d, dict) and d.get("quem") == QUEM_RELEITURA and _trava_viva(d)
+
+
+def prazo_releitura(agora=None):
+    """Segundos que a releitura pode usar: até FIM_RELEITURA de hoje (se ainda não passou), no máximo PRAZO_RELEITURA_S."""
+    from django.utils import timezone
+    agora = timezone.localtime(agora or timezone.now())
+    fim = agora.replace(hour=FIM_RELEITURA.hour, minute=FIM_RELEITURA.minute, second=0, microsecond=0)
+    if agora.time() < INICIO_RELEITURA or agora >= fim:
+        return PRAZO_RELEITURA_S  # fora da madrugada (comando à mão): o prazo de sempre
+    return max(60, min(PRAZO_RELEITURA_S, int((fim - agora).total_seconds())))
 
 
 def releitura_pendente(agora=None):
@@ -859,7 +897,7 @@ def releitura_pendente(agora=None):
     if not tem_carga_inicial() or pausa():  # pausado: nem tenta (nem registra adiamento)
         return None
     agora = agora or timezone.now()
-    if not (HORAS_RELEITURA[0] <= timezone.localtime(agora).hour < HORAS_RELEITURA[1]):
+    if not (INICIO_RELEITURA <= timezone.localtime(agora).time() < ULTIMO_INICIO_RELEITURA):
         return None
     ultima = Conferencia.objects.filter(fonte_nome=NOME_RELEITURA).exclude(resultado="adiada").order_by("-quando").first()
     if ultima is not None and ultima.quando > agora - dt.timedelta(hours=20):
@@ -931,9 +969,11 @@ def iniciar_releitura():
     return p.pid
 
 
-def reler_e_registrar(cliente=None, prazo_s=PRAZO_RELEITURA_S, servicos=None):
+def reler_e_registrar(cliente=None, prazo_s=None, servicos=None):
     """A releitura com o registro na tela (Conferencia). Ocupado/fora do ar: aviso; tenta na madrugada seguinte."""
     from .models import Conferencia
+    if prazo_s is None:
+        prazo_s = prazo_releitura()  # de madrugada: termina até FIM_RELEITURA, antes da rodada das 05:00
     try:
         r = releitura(servicos, cliente=cliente, prazo_s=prazo_s)
         erros = {s: v["erro"] for s, v in r.items() if v.get("erro")}
@@ -986,4 +1026,4 @@ def situacao():
     parou = iniciada is not None and iniciada.quando < timezone.now() - dt.timedelta(seconds=PRAZO_RELEITURA_S + 3600)
     return {"carga_inicial": tem_carga_inicial(), "pausa": pausa(), "ultima": ultima, "ultima_ok": ok, "usa_no_motor": usa,
             "motivo": motivo, "releitura": releitura_, "releitura_adiada": adiada, "releitura_iniciada": iniciada,
-            "releitura_parou": parou, "releitura_hora_fim": HORAS_RELEITURA[1]}
+            "releitura_parou": parou, "releitura_hora_fim": ULTIMO_INICIO_RELEITURA.strftime("%H:%M")}
