@@ -371,6 +371,9 @@ valores no painel interno (rodada de 18/12 12:58, bloqueios de 2026): 12.232 no 
   mesma data, como nos relatórios, nada muda: o original da consolidação não precisa da troca, e o teste de ouro segue valendo.
 - **Conferência em toda rodada:** `execucao.bloqueios_diferentes` compara os três quadros. Se diferirem, a rodada registra
   `bloqueios_diferentes` e avisa.
+  "Quanto custa" conta até o mês da última decisão: na virada do mês, o bloqueio do mês novo vira aviso.
+- **Data gravada:** `TOT.blq_data` (só nesta cópia) diz até que dia vão os bloqueios. O teste de ouro aceita só essa chave a mais
+  (`execucao.SO_NO_FAROLJUD`). `_BG` vai também no `dinheiro.pkl`, para a conferência do banco do dinheiro usar a mesma data.
 - **Datas no painel** (`painel_farol.py`, na montagem): o cabeçalho traz a data de cada base do ProJuris; "como chegamos ao
   valor" e a Visão total passam a citar a data das garantias; a versão externa separa a situação das liminares, as datas de
   comparação e as datas das bases.

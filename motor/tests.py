@@ -67,6 +67,18 @@ class BloqueiosIguaisTest(TestCase):
         self.assertTrue(all("quanto_custa" in x for x in ex.bloqueios_diferentes(dados)))
         self.assertEqual(len(ex.bloqueios_diferentes(dados)), 2)
 
+    def test_sem_data_de_decisao(self):
+        dados = self._dados()
+        for vazia in (None, "", "NaT"):
+            dados["meta"]["ultima_decisao"] = vazia
+            self.assertEqual(ex.bloqueios_diferentes(dados), [])
+
+    def test_ouro_aceita_so_a_data_dos_bloqueios_a_mais(self):
+        novo = {"TOT": {"blq_data": "2026-12-17", "blq": []}, "meta": {"tot": {"blq_data": "2026-12-17"}}}
+        self.assertEqual(ex.comparar(novo, {"TOT": {"blq": []}, "meta": {"tot": {}}})["total"], 0)
+        self.assertEqual(ex.comparar({"TOT": {"outra": 1}}, {"TOT": {}})["total"], 1)
+        self.assertEqual(ex.comparar(novo, {"TOT": {"blq_data": "2026-12-15", "blq": []}, "meta": {"tot": {}}})["total"], 1)
+
     def test_motor_corta_bloqueios_pela_data_das_garantias(self):
         s = ex.SCRIPT_APP.read_text(encoding="utf-8")
         self.assertNotIn("<= DATE '{_B}'", s)
