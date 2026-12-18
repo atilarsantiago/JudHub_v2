@@ -275,7 +275,11 @@ def _marca_inicial(s):
     if not len(v):
         return None
     dias = DIAS_INICIAIS_POR_SERVICO.get(s, DIAS_INICIAIS)
-    return (pd.Timestamp(v.max()) - pd.Timedelta(days=dias)).strftime("%Y-%m-%d %H:%M:%S")
+    marca = pd.Timestamp(v.max()) - pd.Timedelta(days=dias)
+    carga = inicio_da_carga_processos() if s in FILTRADOS else None
+    if carga:  # algo mais novo já na base (a busca por ID) não encurta o período que a extração deixou por conferir
+        marca = min(marca, pd.Timestamp(carga) - FOLGA)
+    return marca.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _pagina(cli, s, start, limite=api.POR_PAGINA, desde=None):

@@ -965,6 +965,11 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
         if pedido_padrao and not inteira and mod_ok:  # processo por último: uma falha dele não leva os eventos
             _modificados(cli, [], resumo, None if fim is None else min(fim, time.monotonic() + PRAZO_MODIFICADOS_S),
                          livre_no_prazo, com_processo=True)
+        # na leitura inteira automática, os processos vêm só pelas modificações (no fim): lê-los inteiros leva mais de 12 h,
+        # nunca caberia numa madrugada e tomaria o tempo dos eventos. Pelo nome ("reler processo"), são lidos inteiros
+        processo_no_fim = bool(inteira and pedido_padrao and "processo" in servicos and _pelo_filtro("processo"))
+        if processo_no_fim:
+            servicos = [x for x in servicos if x != "processo"]
         if not inteira:
             servicos = []  # dia de semana: as mudanças vieram pela ordem de modificação; a leitura inteira é no fim de semana
         for i_s, s in enumerate(servicos):
@@ -1078,12 +1083,24 @@ def releitura(servicos=None, cliente=None, prazo_s=None, inteira=None):
                 raise falha
         if com_eventos and inteira and (fim is None or time.monotonic() < fim):
             eventos()  # no fim de semana, a janela dos eventos fica para depois da leitura inteira (o tempo que sobrar)
+        if processo_no_fim and (fim is None or time.monotonic() < fim):
+            _modificados(cli, [], resumo, None if fim is None else min(fim, time.monotonic() + PRAZO_MODIFICADOS_S),
+                         livre_no_prazo, com_processo=True)
+    except Exception as e:
+        if not getattr(e, "resumo", None):
+            e.resumo = resumo  # o que já foi relido e gravado antes do erro vale: vai no registro
+        raise
     finally:
         try:
             cli.sair()
         finally:
             _soltar_trava()
     return resumo
+
+
+def _pelo_filtro(s):
+    from . import projuris_api_modificados as md
+    return md.pelo_filtro(s)
 
 
 def arq_releituras():

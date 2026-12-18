@@ -325,6 +325,38 @@ class BuscaDeHoraEmHoraTest(TestCase):
             self.assertTrue(r["processo"]["erro"], inteira)
             self.assertTrue(r["evento"]["completo"], inteira)
 
+    def _fim_de_semana(self, srv, **trocas):
+        """A leitura inteira automática com processo, garantia e eventos: (registro, vezes que os eventos foram relidos)."""
+        _base(_tabela(60))
+        api._gravar("evento", pd.DataFrame({"id-processo-evento": ["1"]}).astype("string"))
+        ev._gravar_estado(desde="2026-12-10")
+        cli = api.Cliente("https://projuris.invalido/ws", USU, SEN, abrir=srv, dormir=lambda s: None)
+        with mock.patch.object(api, "SERVICOS", {k: api.SERVICOS[k] for k in ("processo", "evento")}), \
+                mock.patch.object(ev, "reler_janela", return_value={"lidos": 1, "completo": True}) as b:
+            if trocas:
+                with mock.patch.multiple(api, **trocas):
+                    c = api.reler_e_registrar(cliente=cli, inteira=True)
+            else:
+                c = api.reler_e_registrar(cliente=cli, inteira=True)
+        return c, b.call_count
+
+    def test_fim_de_semana_processos_so_pelas_modificacoes_e_depois_dos_eventos(self):
+        srv = _Filtra(_tabela(60))
+        c, eventos = self._fim_de_semana(srv)
+        self.assertEqual(eventos, 1)
+        self.assertNotIn("processo", c.detalhe["servicos"])  # não foi lido inteiro
+        self.assertTrue(c.detalhe["servicos"]["processo (modificados)"]["completo"])
+
+    def test_fim_de_semana_sem_memoria_nos_processos_nao_leva_os_eventos(self):
+        c, eventos = self._fim_de_semana(_Filtra(_tabela(60)), _gravar=mock.Mock(side_effect=MemoryError("sem memória")))
+        self.assertEqual(eventos, 1)
+        self.assertTrue(c.detalhe["servicos"]["evento"]["completo"])
+
+    def test_marca_inicial_nao_passa_do_comeco_da_extracao(self):
+        _base(_tabela(5))
+        with mock.patch.object(md, "inicio_da_carga_processos", return_value="2020-01-02 10:00:00"):
+            self.assertLess(md._marca_inicial("processo"), "2020-01-02 10:00:00")
+
     def test_reler_processo_sem_terminar_nao_e_atualizada(self):
         _base(_tabela(10))
         for kw in ({"prazo_s": 1e-9}, {"inteira": False}):
@@ -347,7 +379,7 @@ class BuscaDeHoraEmHoraTest(TestCase):
         for inteira in (False, True):
             r = self._madrugada(inteira, ("ProcessoWS",))
             self.assertTrue(r["evento"]["completo"])
-            nome = "processo" if inteira else "processo" + api.SUFIXO_MODIFICADOS
+            nome = "processo" + api.SUFIXO_MODIFICADOS  # no fim de semana também: a leitura inteira automática não o inclui
             self.assertIn("desisti", r[nome].get("erro") or r[nome].get("aviso"))
             self.assertFalse(r[nome]["completo"])
         self.assertTrue(self._madrugada(False, ())["processo" + api.SUFIXO_MODIFICADOS]["completo"])
