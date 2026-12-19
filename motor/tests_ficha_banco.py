@@ -1,4 +1,5 @@
 """Ficha do processo pelo banco novo: dinheiro por ligação, linha do tempo, números, e a ficha antiga quando o banco não responde."""
+from decimal import Decimal
 from unittest import mock
 
 from django.conf import settings
@@ -95,6 +96,12 @@ class FichaBancoTest(TestCase):
         self.assertIn("duplicidade", obs[("garantia", 11)])
         self.assertIn("libera BLOQUEIO JUDICIAL de 01/02/2025, R$ 100,50", obs[("liberação", 20)])
         self.assertIn("lançada no ProJuris com R$ 999,00, limitada", obs[("liberação", 20)])
+        # no PostgreSQL o valor da visão vem em ponto flutuante e o lançado, exato: iguais não são "limitada"
+        lib = next(d for d in f["dinheiro"] if d["id_origem"] == 20 and d["origem"] == "liberação")
+        self.assertNotIn("limitada", busca_views._observacao({**lib, "valor_lancado": Decimal("100.10"), "valor": 100.1}))
+        gar = next(d for d in f["dinheiro"] if d["id_origem"] == 10 and d["origem"] == "garantia")
+        self.assertIn("sem a marca de liberada, mas com R$ 7,00", busca_views._observacao({**gar, "liberada": False, "valor_liberado": 7}))
+        self.assertTrue(busca_views._observacao({**gar, "liberada": False, "valor_liberado": None}).startswith("não liberada"))
 
     def test_avisa_se_a_carga_e_de_outra_rodada(self):
         self.assertIn("ainda não são as da última atualização", self._abrir())  # a carga do teste é da rodada r1

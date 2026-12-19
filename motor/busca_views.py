@@ -204,12 +204,13 @@ def _observacao(d):
     partes = []
     if d["origem"] == "liberação" and d.get("garantia"):
         partes.append(f"libera {d['garantia']} de {_fmt(d['garantia_de'], 'data') or 'data não informada'}, {r(d['garantia_valor'])}")
-        if d["soma"] and d["valor_lancado"] is not None and d["valor_lancado"] > d["valor"]:
+        if d["soma"] and float(d["valor_lancado"] or 0) - float(d["valor"] or 0) >= 0.005:  # um vem exato, o outro não
             partes.append(f"lançada no ProJuris com {r(d['valor_lancado'])}, limitada ao valor da garantia")
     if d["origem"] in ficha_banco.CONFERIVEIS:
         partes.append(" · ".join(x for x in (d["classificacao"], d["tipo_bloqueio"]) if x))
     if d["origem"] == "garantia":
-        partes.append(("liberada" + (f" ({r(d['valor_liberado'])})" if d["valor_liberado"] else "")) if d["liberada"] else "não liberada")
+        partes.append(("liberada" + (f" ({r(d['valor_liberado'])})" if d["valor_liberado"] else "")) if d["liberada"]
+                      else f"sem a marca de liberada, mas com {r(d['valor_liberado'])} liberado no ProJuris" if d["valor_liberado"] else "não liberada")
     if not d["soma"]:
         partes.append(f"não conta: {d['motivo_fora']}")
     elif d["origem"] in ficha_banco.CONFERIVEIS and not d["no_motor"]:
