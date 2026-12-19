@@ -40,17 +40,16 @@ def busca(request):
             con = consulta.abrir(pasta)
             try:
                 res, mais = consulta.buscar(con, termo, LIMITE)
-                outros = consulta.por_outro_numero(con, ficha_banco.pastas_do_numero(consulta.so_digitos(termo)), {r["chave"] for r in res})
+                outros = ficha_banco.pastas_do_numero(consulta.so_digitos(termo))
+                res = consulta.por_outro_numero(con, outros["achados"] if outros else [], res)
             finally:
                 con.close()
-            # número inteiro ou pasta primeiro; entre iguais, o número do próprio processo antes dos outros números da pasta
-            res = sorted(res + outros, key=lambda r: not r["exato"])
-            mais, res = mais or len(res) > LIMITE, res[:LIMITE]
-            ctx.update(resultados=[_linha_resultado(r) for r in res], mais=mais,
+            mais, res = mais or len(res) > LIMITE or bool(outros and outros["cortado"] and not any(r["exato"] for r in res)), res[:LIMITE]
+            ctx.update(resultados=[_linha_resultado(r) for r in res], mais=mais, sem_outros=outros is None, parcial=bool(outros and outros["parcial"]),
                        abre_ficha=request.user.has_perm("contas.ver_dados_pessoais"))
             # só os dígitos digitados (número ou pasta), nunca nome
             registrar(request, RegistroAuditoria.Evento.BUSCA, termo=consulta.so_digitos(termo), resultados=len(res),
-                      rodada=pasta.name)
+                      rodada=pasta.name, **({"sem_outros_numeros": True} if outros is None else {}))
     return render(request, "motor/busca.html", ctx)
 
 
@@ -58,7 +57,8 @@ def _linha_resultado(r):
     fontes = [n for n, k in (("ProJuris", "projuris"), ("PBL", "pbl"), ("planilha", "planilha"), ("painel", "motor")) if r[k]]
     # número montado pelos dígitos, nunca o texto digitado no ProJuris (às vezes traz o nome da parte)
     return {"chave": r["chave"], "numero": _mascara(r["chave"]), "pastas": r["pastas"] or "", "fontes": ", ".join(fontes),
-            "por": f"{PAPEIS.get(r['por']['papel'], 'outro número')} {_mascara(r['por']['numero'])}" if r.get("por") else ""}
+            "por": f"{PAPEIS.get(r['por']['papel'], 'outro número')} {_mascara(r['por']['numero'])}, da pasta {r['por']['pasta']}"
+            + (" (ligação a conferir)" if str(r["por"]["como_ligou"] or "").startswith("universo") else "") if r.get("por") else ""}
 
 
 def _mascara(chave):

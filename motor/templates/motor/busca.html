@@ -20,6 +20,8 @@
     </table>
     {% if mais %}<p class="suave">Mostrando os 50 primeiros. Digite mais números para afunilar.</p>{% endif %}
     {% else %}<p>Nenhum processo encontrado.</p>{% endif %}
+    {% if sem_outros %}<p class="aviso">Não foi possível procurar agora nos números de desdobramento. Tente de novo em alguns minutos.</p>
+    {% elif parcial and not resultados %}<p class="aviso">Os números de desdobramento ainda não estão todos carregados: se este for o de um desdobramento antigo, pode existir e não aparecer aqui.</p>{% endif %}
   {% endif %}
   {% endif %}
 </div>

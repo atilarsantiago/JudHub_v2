@@ -34,26 +34,37 @@ MIN_PARTE = 5  # parte do número: com menos dígitos viria quase tudo
 LIMITE_BUSCA = 200
 
 
+def _preparar(cur):
+    """Limites de tempo curtos e a visão travada para leitura antes das tabelas. A carga troca as visões antes das tabelas: pegar a
+    visão primeiro, como ela, evita que uma espere pela outra."""
+    if connection.vendor == "postgresql":
+        cur.execute("SET LOCAL statement_timeout = '5s'")
+        cur.execute("SET LOCAL lock_timeout = '3s'")
+        cur.execute("LOCK TABLE pj_dinheiro IN ACCESS SHARE MODE")
+
+
 def pastas_do_numero(digitos):
-    """[{pasta, numero, papel, como_ligou, exato}] das pastas que têm este número (inteiro, ou parte dele) além do número atual:
-    desdobramento, origem, número da PBL ou da planilha. [] se não há, ou se o banco novo não responde (a busca segue sem isto)."""
-    if not digitos:
-        return []
+    """As pastas que têm este número (inteiro, ou parte dele) além do número atual: desdobramento, origem, número da PBL ou da
+    planilha. Devolve {achados: [{pasta, numero, papel, como_ligou, exato}], cortado, parcial}, com parcial = a carga ainda não tem
+    todos os números de desdobramento. None se o banco novo não responde."""
     parte = len(digitos) >= MIN_PARTE
+    # alguns números estão no ProJuris sem os zeros da esquerda
+    iguais = [digitos] + ([digitos.lstrip("0")] if len(digitos) == 20 and 14 <= len(digitos.lstrip("0")) < 20 else [])
     try:
         with transaction.atomic(), connection.cursor() as cur:
-            if connection.vendor == "postgresql":
-                cur.execute("SET LOCAL statement_timeout = '5s'")
-                cur.execute("SET LOCAL lock_timeout = '3s'")
-            return _linhas(cur, f"""SELECT p.pasta, x.numero, x.papel, x.como_ligou, (x.numero = %s) AS exato FROM pj_pasta_numero x
+            _preparar(cur)
+            achados = _linhas(cur, f"""SELECT p.pasta, x.numero, x.papel, x.como_ligou, (x.numero IN {_em(iguais)}) AS exato FROM pj_pasta_numero x
                 JOIN pj_pasta p ON p.id_processo = x.id_processo
-                WHERE x.numero {"LIKE" if parte else "="} %s AND x.papel <> 'atual' AND p.pasta IS NOT NULL
+                WHERE (x.numero IN {_em(iguais)}{" OR x.numero LIKE %s" if parte else ""}) AND x.papel <> 'atual' AND p.pasta IS NOT NULL
                   AND (p.numero_atual IS NULL OR x.numero <> p.numero_atual)
-                ORDER BY (x.numero = %s) DESC, x.numero, p.pasta, CASE x.papel WHEN 'desdobramento' THEN 1 WHEN 'origem' THEN 2 ELSE 3 END, x.papel
-                LIMIT {LIMITE_BUSCA}""", [digitos, f"%{digitos}%" if parte else digitos, digitos])
+                ORDER BY (x.numero IN {_em(iguais)}) DESC, x.numero, p.pasta,
+                  CASE x.papel WHEN 'desdobramento' THEN 1 WHEN 'origem' THEN 2 ELSE 3 END, x.papel
+                LIMIT {LIMITE_BUSCA}""", [*iguais, *iguais, *([f"%{digitos}%"] if parte else []), *iguais])
+            obs = _linhas(cur, "SELECT observacao FROM pj_carga WHERE base = 'pj_desdobramento'", [])
     except Error as e:
         log.warning("busca sem o banco novo: %s", type(e).__name__)
-        return []
+        return None
+    return {"achados": achados, "cortado": len(achados) >= LIMITE_BUSCA, "parcial": bool(obs) and str(obs[0]["observacao"] or "").startswith("parcial")}
 
 
 def ler(chave, pastas):
@@ -61,11 +72,7 @@ def ler(chave, pastas):
     dele, ou None."""
     try:
         with transaction.atomic(), connection.cursor() as cur:
-            if connection.vendor == "postgresql":
-                cur.execute("SET LOCAL statement_timeout = '5s'")
-                cur.execute("SET LOCAL lock_timeout = '3s'")
-                # a carga troca as visões antes das tabelas: pegar a visão primeiro, como ela, evita que uma espere pela outra
-                cur.execute("LOCK TABLE pj_dinheiro IN ACCESS SHARE MODE")
+            _preparar(cur)
             return _ler(cur, chave, pastas)
     except Error as e:
         log.warning("ficha sem o banco novo: %s: %s", type(e).__name__, (str(e).splitlines() or [""])[0][:200])
