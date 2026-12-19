@@ -23,6 +23,7 @@ from django.db import connection, transaction
 
 from . import painel, universo
 from . import projuris_api as api
+from . import projuris_api_desdobramentos_completo as completo
 from .projuris_api_motor import _conserta
 
 LIMITE = 50_000_000  # R$ 50 milhões: o mesmo limite do motor (valor assim costuma ser erro de digitação e não entra em soma)
@@ -441,7 +442,7 @@ def arquivos():
     if api.arq_base("desdobramento").is_file():
         a["desdobramento"] = api.arq_base("desdobramento")
     nomes = ("desdobramento.parcial.jsonl.gz", "desdobramento-busca.parcial.jsonl.gz")
-    a["desdobramentos"] = [p for p in (universo.pasta_extracao() / n for n in nomes) if p.is_file()]
+    a["desdobramentos"] = [p for p in (universo.pasta_extracao() / n for n in nomes) if p.is_file()] + completo.partes()
     if not a["desdobramentos"]:
         raise ConferenciaFalhou("não achei os arquivos da extração dos desdobramentos: a tabela ficaria quase sem números")
     if universo.ultimo():
@@ -457,6 +458,11 @@ DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "
 
 
 def _extracao_dos_desdobramentos():
+    e = completo.estado()
+    if e.get("fim"):
+        return "extração dos números completa"
+    if e.get("menor_id"):
+        return f"parcial: faltam os números de cerca de {max(0, e.get('menor_id', 0) - e.get('ate_id', 0))} desdobramentos, dos mais antigos"
     try:
         e = json.loads((universo.pasta_extracao() / "estado_desdobramento.json").read_text(encoding="utf-8"))
         return "extração dos números completa" if e.get("fim") else f"parcial: extração dos números em {e.get('start')} de {e.get('total')}"
