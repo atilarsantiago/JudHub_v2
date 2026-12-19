@@ -1,0 +1,188 @@
+"""Base relacional do ProJuris (pj_*): números ligados à pasta, regras do que entra em soma e conferência com o banco atual."""
+import datetime as dt
+import gzip
+import io
+import json
+from unittest import mock
+
+import pandas as pd
+from django.conf import settings
+from django.core.management import CommandError, call_command
+from django.db import connection
+from django.test import TestCase, override_settings
+
+from motor import atualizacao, universo
+from motor import banco_dinheiro as bd
+from motor import base_projuris as bp
+from motor import projuris_api as api
+from motor import tests_banco_dinheiro as tb
+from motor.tests import _pasta_teste
+
+
+def _n(i):  # 20 dígitos montados aqui (não é processo real)
+    return str(i).zfill(7) + "0" * 13
+
+
+def _quadro(servico, linhas, vazias=()):
+    df = pd.DataFrame(linhas)
+    for c in vazias:
+        if c not in df:
+            df[c] = ""
+    api.arq_base(servico).parent.mkdir(parents=True, exist_ok=True)
+    df.astype("string").to_parquet(api.arq_base(servico), index=False)
+
+
+class BaseProjurisTest(TestCase):
+    def setUp(self):
+        self._t = _pasta_teste()
+        self._ov = override_settings(PASTA_DADOS=self._t.__enter__())
+        self._ov.enable()
+        self.addCleanup(self._t.__exit__, None, None, None)
+        self.addCleanup(self._ov.disable)
+        self.banco = tb.BancoDinheiroTest("test_carga_e_visoes")
+        self.banco.setUp()
+        self.addCleanup(self.banco.tearDown)
+        self.addCleanup(self._apagar)
+        bd.carregar(self.banco.p, self.banco.resumo, rodada="r1")
+        with connection.cursor() as cur:  # a liberação do banco atual precisa existir na base nova, na mesma pasta
+            cur.execute("UPDATE dados_dinheiro SET pasta_ligada = '11', valor = 5 WHERE tipo = 'despesamento'")
+        _quadro("processo", [
+            {"id-processo": 1, "pasta": "11", "numero-sem-mascara": _n(1), "status": "A", "id-natureza-natureza": "CÃ­vel", "data-cadastro": "2026-01-02 10:00:00.0"},
+            {"id-processo": 2, "pasta": "12", "numero-sem-mascara": _n(2), "status": "E"},
+            {"id-processo": 3, "pasta": "13", "numero-sem-mascara": _n(2), "status": "E"},
+            {"id-processo": 4, "pasta": "14", "numero-sem-mascara": "123", "status": "E"}],
+            ("id-natureza-natureza", "id-tipo-acao-tipo-acao", "id-gestao-escritorio-nome", "id-unidade-organizacional-cent", "id-assunto-custom-nome",
+             "id-causa-raiz-nome", "data-cadastro", "data-encerramento", "data-receb-liminar-custom", "valor-multa-custom",
+             "id-periodicidade-custom-nome", "ultima-modificacao"))
+        g = {"id-garantia-garantia": "BLOQUEIO JUDICIAL", "data-cadastro": "2026-02-01 00:00:00.0", "liberada": "T"}
+        _quadro("garantia", [
+            {"id-processo-garantia": 10, "id-processo": 1, "valor": "100.50", **g},
+            {"id-processo-garantia": 11, "id-processo": 1, "valor": "100.50", "id-bloqueio-custom-nome": "DUPLICIDADE BLOQUEADA", **g},
+            {"id-processo-garantia": 12, "id-processo": 1, "valor": "60000000", **g},
+            {"id-processo-garantia": 13, "id-processo": 2, "valor": "5", "id-bloqueio-custom-nome": "ESTORNADO", **g},
+            {"id-processo-garantia": 14, "id-processo": 2, "valor": "7", **{**g, "liberada": "F"}}],
+            ("id-bloqueio-custom-nome", "id-tipo-bloqueio-custom-nome", "garan-data-lan", "garantia-data-doc", "valor-liberado", "numerosap"))
+        lib = {"data-liberacao": "2026-03-01", "data-cadastro": "2026-03-01"}
+        _quadro("liberacao-garantia", [
+            {"id-processo-garantia-liberacao": 20, "id-processo-garantia": 10, "valor-resgatado": "5", "id-motivo-liberacao-motivo-lib": "Alvara", **lib},
+            {"id-processo-garantia-liberacao": 21, "id-processo-garantia": 10, "valor-resgatado": "999", "id-motivo-liberacao-motivo-lib": "Alvara", **lib},
+            {"id-processo-garantia-liberacao": 22, "id-processo-garantia": 11, "valor-resgatado": "5", "id-motivo-liberacao-motivo-lib": "Alvara", **lib},
+            {"id-processo-garantia-liberacao": 23, "id-processo-garantia": 14, "valor-resgatado": "7", "id-motivo-liberacao-motivo-lib": "Alvara", **lib},
+            {"id-processo-garantia-liberacao": 24, "id-processo-garantia": 14, "valor-resgatado": "7",
+             "id-motivo-liberacao-motivo-lib": "TransferÃªncia - DJO", **lib}])
+        _quadro("quitacao", [
+            {"id-processo-quitacao": 30, "id-processo": 1, "valor-pago": "40", "valor-devido": "40", "pago": "T", "estornado": "F", "data-pagamento": "2026-04-01"},
+            {"id-processo-quitacao": 31, "id-processo": 1, "valor-pago": "90332201982600.20", "valor-devido": "1", "pago": "T", "estornado": "F"},
+            {"id-processo-quitacao": 32, "id-processo": 1, "valor-pago": "8", "valor-devido": "8", "pago": "T", "estornado": "T"},
+            {"id-processo-quitacao": 33, "id-processo": 1, "valor-pago": "", "valor-devido": "9", "pago": "F", "estornado": "F"}],
+            ("id-tipo-pagamento-custom-nome", "id-forma-pagamento-forma-pag", "data-vencimento", "data-cadastro", "numerosap", "data-pagamento"))
+        _quadro("lancamento", [
+            {"id-processo-lancamento": 40, "id-processo": 2, "valor-realizado": "3", "valor-devido": "3", "pago": "T", "data": "2026-05-01"},
+            {"id-processo-lancamento": 41, "id-processo": 2, "valor-realizado": "", "valor-devido": "3", "pago": "F", "data": "2026-05-01"}],
+            ("id-conta-nome-tipo-conta", "data-pagamento", "data-cadastro"))
+        ext = universo.pasta_extracao()
+        ext.mkdir(parents=True)
+        with gzip.open(ext / "desdobramento.parcial.jsonl.gz", "wt", encoding="utf-8") as f:
+            for i, (idp, numero, fase) in enumerate([(1, _n(1), "Recursal"), (1, _n(50), "Conhecimento"), (1, _n(51), "Recursal")]):
+                f.write(json.dumps({"id-processo-desdobramento": str(100 + i), "id-processo": str(idp), "numero": numero, "id-fase-fase": fase,
+                                    "atual": "T", "outro-campo": "x"}) + "\n")
+        self._consulta()
+        universo.pasta_saida().mkdir(parents=True)
+        pd.DataFrame({"chave_processo": [_n(60)], "como_casou": ["pasta da PBL"], "pastas": ["13"], "achado": [True]}).to_parquet(
+            universo.pasta_saida() / "universo.parquet", index=False)
+
+    def _consulta(self):
+        import duckdb
+        pasta = bp.Path(settings.PASTA_DADOS) / "rodada"
+        pasta.mkdir()
+        c = duckdb.connect(str(pasta / "consulta.duckdb"))
+        c.execute("CREATE TABLE pbl_processos AS SELECT unnest(?) chave", [[_n(51), _n(60), "123", _n(70)]])
+        c.execute("CREATE TABLE planilha AS SELECT unnest(?) chave", [[_n(2)]])
+        c.close()
+        p = mock.patch.object(bp.painel, "ultima_rodada", return_value=pasta)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _apagar(self):
+        with connection.cursor() as cur:
+            for v in reversed(list(bp.VISOES)):
+                cur.execute(f"DROP VIEW IF EXISTS {v}")
+            for t in reversed(list(bp.TABELAS)):
+                cur.execute(f"DROP TABLE IF EXISTS {t}")
+
+    def _um(self, sql):
+        with connection.cursor() as cur:
+            cur.execute(sql)
+            return cur.fetchall()
+
+    def test_numeros_da_pasta(self):
+        bp.carregar()
+        self.assertEqual(self._um("SELECT numero, papel FROM pj_pasta_numero WHERE id_processo = 1 ORDER BY numero, papel"),
+                         [(_n(1), "atual"), (_n(50), "origem"), (_n(51), "PBL"), (_n(51), "desdobramento")])
+        self.assertEqual(self._um("SELECT id_processo, como_ligou FROM pj_pasta_numero WHERE papel = 'PBL' AND id_processo = 3"),
+                         [(3, "universo da judicialização (pasta da PBL)")])
+        # o número que está em duas pastas aparece nas duas
+        self.assertEqual(self._um(f"SELECT qtd_pastas FROM pj_numero WHERE numero = '{_n(2)}'"), [(2,)])
+        self.assertEqual({p for p, in self._um("SELECT DISTINCT pasta FROM pj_numeros_em_varias_pastas")}, {"12", "13"})
+        # número curto não casa por acaso; número que não achou pasta fica registrado
+        self.assertEqual(self._um("SELECT papel FROM pj_pasta_numero WHERE numero = '123'"), [("atual",)])
+        self.assertEqual(self._um(f"SELECT qtd_pastas FROM pj_numero WHERE numero = '{_n(70)}'"), [(0,)])
+        self.assertEqual(self._um("SELECT natureza, situacao FROM pj_pasta WHERE pasta = '11'"), [("Cível", "Em Andamento")])
+
+    def test_o_que_entra_em_soma(self):
+        bp.carregar()
+
+        def somam(tab):
+            chave = bp.TABELAS[tab][0][0]
+            return {i: (float(v), m) for i, v, m in self._um(f"SELECT {chave}, coalesce(valor, 0), motivo_fora FROM {tab}")}
+        g = somam("pj_garantia")
+        self.assertEqual(g[10], (100.5, ""))
+        self.assertIn("duplicidade", g[11][1])
+        self.assertEqual(g[12][1], bp.MOTIVO_LIMITE)
+        self.assertIn("estornada", g[13][1])
+        lib = somam("pj_liberacao")
+        self.assertEqual((lib[20], lib[21]), ((5.0, ""), (100.5, "")))  # limitada ao valor da garantia, como no motor
+        self.assertIn("duplicidade", lib[22][1])
+        self.assertIn("sem a marca", lib[23][1])
+        self.assertEqual(lib[24], (7.0, ""))  # a transferência para depósito vale com qualquer marca
+        q = somam("pj_quitacao")
+        self.assertEqual((q[30], q[31][1], q[32][1], q[33][1]), ((40.0, ""), bp.MOTIVO_LIMITE, "estornada", "não paga"))
+        self.assertEqual([x[1] for x in somam("pj_custa").values()], ["", "não paga"])
+        self.assertEqual(float(self._um("SELECT sum(valor) FROM pj_dinheiro_por_pasta WHERE pasta = '11' AND origem = 'quitação'")[0][0]), 40.0)
+
+    def test_banco_mantem_o_total_com_mais_de_uma_pasta(self):
+        bp.carregar()
+        a = self._um("SELECT sum(valor) FROM dados_dinheiro WHERE visao = 'banco'")[0][0]
+        self.assertAlmostEqual(self._um("SELECT sum(valor) FROM pj_dinheiro WHERE origem = 'banco'")[0][0], a, places=2)
+        self.assertEqual(self._um("SELECT count(*) FROM pj_dinheiro WHERE origem = 'banco' AND id_origem = 1"), [(2,)])
+        self.assertEqual(self._um("SELECT count(*) FROM dados_dinheiro"), [(6,)])  # o banco atual não muda
+
+    def test_conferencia_que_nao_bate_nao_troca_nada(self):
+        bp.carregar()
+        antes = self._um("SELECT count(*) FROM pj_garantia")
+        with connection.cursor() as cur:
+            cur.execute("UPDATE dados_dinheiro SET valor = 6 WHERE tipo = 'despesamento'")  # não existe na base do ProJuris
+        with self.assertRaisesMessage(bp.ConferenciaFalhou, "liberações do banco atual"):
+            bp.carregar()
+        self.assertEqual(self._um("SELECT count(*) FROM pj_garantia"), antes)
+        api.arq_base("garantia").unlink()
+        with self.assertRaisesMessage(bp.ConferenciaFalhou, "garantia"):
+            bp.carregar()
+
+    def test_rodada_do_motor_segue_trocando_as_tabelas_dela(self):
+        bp.carregar()
+        bd.carregar(self.banco.p, self.banco.resumo, rodada="r2")  # nenhuma visão nova prende as tabelas dados_*
+        self.assertEqual(self._um("SELECT rodada FROM dados_rodada"), [("r2",)])
+        self.assertEqual(self._um("SELECT count(*) FROM pj_garantia"), [(5,)])
+
+    def test_comando_respeita_a_rotina(self):
+        with mock.patch("motor.management.commands.carregar_base_projuris._agora") as agora:
+            agora.return_value = dt.time(5, 0)
+            with self.assertRaisesMessage(CommandError, "madrugada"):
+                call_command("carregar_base_projuris")
+            agora.return_value = dt.time(10, 0)
+            with mock.patch.object(atualizacao, "ler_trava", return_value={"usuario": "x"}), self.assertRaisesMessage(CommandError, "andamento"):
+                call_command("carregar_base_projuris")
+            saida = io.StringIO()
+            call_command("carregar_base_projuris", stdout=saida)
+        self.assertIn("pronto em", saida.getvalue())
