@@ -21,12 +21,14 @@ from pathlib import Path
 from django.conf import settings
 from django.db import connection, transaction
 
+from . import base_projuris_fontes as bfontes
 from . import painel, universo
 from . import projuris_api as api
 from . import projuris_api_desdobramentos_completo as completo
 from .projuris_api_motor import _conserta
 
 LIMITE = 50_000_000  # R$ 50 milhões: o mesmo limite do motor (valor assim costuma ser erro de digitação e não entra em soma)
+INICIO_DO_PAINEL = "2022-01-01"  # CORTE do motor
 MIN_DIGITOS = 8  # como no universo: número menor casaria por acaso
 MIN_ACHADOS = 0.995  # parte do dinheiro do ProJuris do banco atual que precisa existir aqui (a base muda de hora em hora)
 MOTIVO_LIMITE = "valor de R$ 50 milhões ou mais (a conferir)"
@@ -54,22 +56,35 @@ TABELAS = {
                     ("data_a_conferir", B), ("soma", B), ("motivo_fora", T), ("como_ligou", T)],
     "pj_custa": [("id_custa", I), ("id_processo", I), ("tipo", T), ("data", D), ("data_pagamento", D), ("cadastrada_em", D),
                  ("valor_devido", N), ("valor", N), ("paga", B), ("data_a_conferir", B), ("soma", B), ("motivo_fora", T), ("como_ligou", T)],
+    "pj_requisicao": [("id_requisicao", I), ("id_processo", I), ("tipo", T), ("status", T), ("cadastrada_em", D), ("alterada_em", H),
+                      ("financeira", B), ("como_ligou", T)],
+    "pj_pagamento": [("id_requisicao", I), ("id_processo", I), ("grupo", T), ("tipo", T), ("data", D), ("cadastrada_em", D),
+                     ("lancada_sap_em", D), ("valor", N), ("status", T), ("documento", T), ("registro_sap", T), ("data_a_conferir", B),
+                     ("soma", B), ("motivo_fora", T), ("como_ligou", T)],
+    "pj_evento": [("id_evento", I), ("nome", T), ("quantidade", I)],
+    "pj_andamento": [("id_andamento", I), ("id_processo", I), ("id_evento", I), ("data", D), ("realizado_em", D), ("cadastrado_em", D),
+                     ("realizado", B), ("atual", B), ("proximo", B), ("situacao", T), ("resultado", T)],
     "pj_banco": [("id_lancamento", I), ("tipo", T), ("data", D), ("mes", T), ("valor", N), ("natureza", T), ("documento", T), ("numero_lido", T),
                  ("camada", I), ("ligacao", T), ("como_ligou", T), ("soma", B)],
     "pj_banco_pasta": [("id_lancamento", I), ("pasta", T), ("id_processo", I), ("fracao", "DOUBLE PRECISION")],
     "pj_carga": [("base", T), ("data_da_base", T), ("linhas", I), ("carregada_em", H), ("observacao", T)],
 }
+EM_LOTE = {"pj_requisicao", "pj_andamento"}  # milhões de linhas: vão por arquivo, sem conserto de acento (os relatórios já vêm certos)
 CHAVES = {"pj_pasta_numero": ("id_processo", "numero", "papel"), "pj_banco_pasta": ("id_lancamento", "pasta")}
 LIGACOES = [("pj_pasta_numero", "id_processo", "pj_pasta"), ("pj_pasta_numero", "numero", "pj_numero"),
             ("pj_desdobramento", "id_processo", "pj_pasta"), ("pj_garantia", "id_processo", "pj_pasta"),
             ("pj_liberacao", "id_garantia", "pj_garantia"), ("pj_liberacao", "id_processo", "pj_pasta"),
             ("pj_quitacao", "id_processo", "pj_pasta"), ("pj_custa", "id_processo", "pj_pasta"),
-            ("pj_banco_pasta", "id_lancamento", "pj_banco"), ("pj_banco_pasta", "id_processo", "pj_pasta")]
+            ("pj_requisicao", "id_processo", "pj_pasta"), ("pj_pagamento", "id_requisicao", "pj_requisicao"),
+            ("pj_pagamento", "id_processo", "pj_pasta"), ("pj_andamento", "id_processo", "pj_pasta"),
+            ("pj_andamento", "id_evento", "pj_evento"), ("pj_banco_pasta", "id_lancamento", "pj_banco"), ("pj_banco_pasta", "id_processo", "pj_pasta")]
 INDICES = [("pj_pasta", "pasta"), ("pj_pasta", "numero_atual"), ("pj_pasta_numero", "numero"), ("pj_desdobramento", "id_processo"),
            ("pj_desdobramento", "numero"), ("pj_garantia", "id_processo, data"), ("pj_garantia", "documento"),
            ("pj_liberacao", "id_processo, data"), ("pj_liberacao", "id_garantia"), ("pj_quitacao", "id_processo, data_pagamento"),
            ("pj_custa", "id_processo, data"), ("pj_banco", "tipo, data"), ("pj_banco", "documento"), ("pj_banco", "numero_lido"),
-           ("pj_banco_pasta", "id_processo")]
+           ("pj_banco_pasta", "id_processo"), ("pj_requisicao", "id_processo, cadastrada_em"), ("pj_requisicao", "tipo, cadastrada_em"),
+           ("pj_pagamento", "id_processo, data"), ("pj_pagamento", "data"), ("pj_pagamento", "documento"),
+           ("pj_andamento", "id_processo, data"), ("pj_andamento", "id_evento, data")]
 _PROPRIO = "CASE WHEN {0}.id_processo IS NULL THEN 'não ligado' ELSE 'ligado' END AS ligacao, 0 AS camada, {0}.valor AS valor_inteiro, 1 AS fracao, {1} AS no_motor"
 VISOES = {
     # uma linha por valor e pasta. Some sempre dentro de uma origem e de um tipo: banco e ProJuris são duas visões do mesmo dinheiro
@@ -82,6 +97,8 @@ VISOES = {
             q.motivo_fora, q.como_ligou, {_PROPRIO.format("q", "false")} FROM pj_quitacao q
         UNION ALL SELECT 'custa', c.id_custa, c.id_processo, c.tipo, coalesce(c.data_pagamento, c.data), c.data_a_conferir, c.valor, c.soma,
             c.motivo_fora, c.como_ligou, {_PROPRIO.format("c", "false")} FROM pj_custa c
+        UNION ALL SELECT 'pagamento', g.id_requisicao, g.id_processo, g.tipo, g.data, g.data_a_conferir, g.valor, g.soma,
+            g.motivo_fora, g.como_ligou, {_PROPRIO.format("g", "g.soma")} FROM pj_pagamento g
         UNION ALL SELECT 'banco', b.id_lancamento, p.id_processo, b.tipo, b.data, (b.data IS NULL OR b.data > CURRENT_DATE), b.valor * coalesce(p.fracao, 1), b.soma,
             CASE WHEN b.soma THEN '' ELSE 'repete um desbloqueio' END, b.como_ligou, b.ligacao, b.camada, b.valor, coalesce(p.fracao, 1), b.soma
           FROM pj_banco b LEFT JOIN pj_banco_pasta p ON p.id_lancamento = b.id_lancamento""",
@@ -290,11 +307,53 @@ def _dinheiro(c, arq):
         FROM m_dinheiro_pasta m LEFT JOIN pj_pasta p ON p.pasta = m.pasta WHERE m.id IN (SELECT id_lancamento FROM pj_banco)""")
 
 
+GRUPOS = {"m": "multa", "c": "condenação", "a": "acordo", "u": "custas", "o": "outros"}  # os do painel ("Quanto custa")
+MIN_EVENTO = 5  # nome de evento usado menos que isto pode ter sido digitado: fica sem o nome
+PELA_REQUISICAO = "pasta da requisição no ProJuris"
+
+
+def _requisicoes_e_andamentos(c, arq):
+    """Requisições, pagamentos (as financeiras, regra do painel em gerencial_dados.py, TOT['fin']) e andamentos."""
+    r, a = arq.get("requisicao"), arq.get("andamento")
+    ligou = f"CASE WHEN p.id_processo IS NULL THEN '' ELSE '{PELA_REQUISICAO}' END"
+    if not (r and a):  # nenhuma rodada guardou as bases ainda: tabelas vazias
+        c.execute("CREATE TABLE rq0 AS SELECT NULL::VARCHAR numero_requisicao, NULL::VARCHAR pasta, NULL::VARCHAR tipo, NULL::VARCHAR status, NULL::DATE "
+                  "cadastrada_em, NULL::TIMESTAMP alterada_em, false financeira, NULL::VARCHAR tipo_de_pagamento, NULL::DOUBLE valor, NULL::DATE lancada_sap_em, "
+                  "NULL::DATE efetiva_em, NULL::VARCHAR documento, NULL::VARCHAR registro_sap WHERE false")
+        c.execute("CREATE TABLE an0 AS SELECT NULL::VARCHAR pasta, NULL::VARCHAR evento, NULL::DATE \"data\", NULL::DATE realizado_em, NULL::DATE cadastrado_em, "
+                  "false realizado, false atual, false proximo, NULL::VARCHAR situacao, NULL::VARCHAR resultado WHERE false")
+    else:
+        c.execute(f"CREATE VIEW rq0 AS SELECT * FROM {_ler(r)}")
+        c.execute(f"CREATE VIEW an0 AS SELECT * FROM {_ler(a)}")
+    c.execute(f"""CREATE TABLE pj_requisicao AS SELECT CAST(numero_requisicao AS BIGINT) id_requisicao, p.id_processo, x.tipo, x.status, x.cadastrada_em,
+        x.alterada_em, x.financeira, {ligou} como_ligou FROM rq0 x LEFT JOIN pj_pasta p ON p.pasta = x.pasta""")
+    # entra em soma o que o painel conta: executada ou finalizada, com valor, abaixo do limite. Sem pasta também conta, como lá
+    c.execute(f"""CREATE TABLE pj_pagamento AS SELECT *, {_estranha('"data"')} data_a_conferir, motivo_fora = '' soma FROM (
+        SELECT CAST(numero_requisicao AS BIGINT) id_requisicao, p.id_processo,
+            CASE WHEN tipo_de_pagamento ILIKE '%ASTREINT%' OR tipo_de_pagamento ILIKE 'CONDENA%MULTA%' THEN '{GRUPOS['m']}'
+                 WHEN tipo_de_pagamento ILIKE 'CONDENA%' THEN '{GRUPOS['c']}' WHEN tipo_de_pagamento ILIKE 'ACORDO%' THEN '{GRUPOS['a']}'
+                 WHEN tipo_de_pagamento ILIKE 'CUSTAS%' THEN '{GRUPOS['u']}' ELSE '{GRUPOS['o']}' END grupo,
+            coalesce(tipo_de_pagamento, 'sem tipo no ProJuris') tipo, coalesce(x.lancada_sap_em, x.cadastrada_em) "data", x.cadastrada_em,
+            x.lancada_sap_em, CAST(x.valor AS DECIMAL(38,2)) valor, x.status, x.documento, x.registro_sap,
+            CASE WHEN coalesce(x.status, '') NOT IN ('EXECUTADA', 'FINALIZADA') THEN 'não executada (' || lower(coalesce(x.status, 'sem status')) || ')'
+                 WHEN coalesce(x.valor, 0) <= 0 THEN 'sem valor' WHEN x.valor >= {LIMITE} THEN '{MOTIVO_LIMITE}' ELSE '' END motivo_fora,
+            {ligou} como_ligou
+        FROM rq0 x LEFT JOIN pj_pasta p ON p.pasta = x.pasta
+        WHERE x.financeira AND (x.tipo ILIKE 'FINANCEIRO%FLUXO NORMAL%' OR x.tipo ILIKE 'FINANCEIRO%FLUXO ESPECIAL%') AND x.tipo NOT ILIKE '%DIVERSOS%')""")
+    c.execute(f"""CREATE TABLE ev0 AS SELECT evento, count(*) n, CASE WHEN count(*) >= {MIN_EVENTO} THEN evento ELSE 'outro evento (raro)' END nome
+        FROM (SELECT coalesce(evento, 'sem nome') evento FROM an0) GROUP BY evento""")
+    c.execute("CREATE TABLE pj_evento AS SELECT row_number() OVER (ORDER BY nome) id_evento, nome, CAST(sum(n) AS BIGINT) quantidade FROM ev0 GROUP BY nome")
+    c.execute("""CREATE TABLE pj_andamento AS SELECT row_number() OVER () id_andamento, p.id_processo, e.id_evento, x."data", x.realizado_em, x.cadastrado_em,
+        coalesce(x.realizado, false) realizado, coalesce(x.atual, false) atual, coalesce(x.proximo, false) proximo, x.situacao, x.resultado
+        FROM an0 x LEFT JOIN pj_pasta p ON p.pasta = x.pasta JOIN ev0 v ON v.evento = coalesce(x.evento, 'sem nome') JOIN pj_evento e ON e.nome = v.nome""")
+
+
 def montar(c, arq):
     """Cria no DuckDB 'c' as tabelas pj_*. arq: {nome: caminho}; os avisos do banco já estão em m_dinheiro e m_dinheiro_pasta."""
     _pastas_e_desdobramentos(c, arq)
     _numeros(c, arq)
     _dinheiro(c, arq)
+    _requisicoes_e_andamentos(c, arq)
 
 
 def _rodada_no_banco():
@@ -344,11 +403,44 @@ def _simples(v):
     return float(v) if type(v).__name__ == "Decimal" else v
 
 
-def _gravar(cur, c, pg):
+NOVO = "pj_novo"  # no PostgreSQL, as tabelas nascem neste esquema e trocam de lugar com as atuais só no fim
+
+
+def _apagar(cur, onde=""):
     for v in reversed(list(VISOES)):
-        cur.execute(f"DROP VIEW IF EXISTS {v}")
+        cur.execute(f"DROP VIEW IF EXISTS {onde}{v}")
     for t in reversed(list(TABELAS)):
-        cur.execute(f"DROP TABLE IF EXISTS {t}")
+        cur.execute(f"DROP TABLE IF EXISTS {onde}{t}")
+
+
+def _trocar(cur):
+    """As tabelas novas no lugar das atuais: quem consulta só espera este instante."""
+    cur.execute("SET LOCAL lock_timeout = '60s'")  # relatório longo aberto nas tabelas atuais: desiste, fica a carga anterior
+    _apagar(cur, "public.")
+    for t in TABELAS:
+        cur.execute(f"ALTER TABLE {NOVO}.{t} SET SCHEMA public")
+    for v in VISOES:
+        cur.execute(f"ALTER VIEW {NOVO}.{v} SET SCHEMA public")
+    cur.execute(f"DROP SCHEMA {NOVO}")
+
+
+def _copiar_em_lote(cur, c, t, nomes, tmp):
+    arq = Path(tmp) / f"{t}.csv"
+    c.execute(f"COPY (SELECT {', '.join(chr(34) + n + chr(34) for n in nomes)} FROM {t}) TO '{arq.as_posix()}' (FORMAT csv, HEADER false, NULLSTR '\\N')")
+    with open(arq, "rb") as f, cur.cursor.copy(f"COPY {t} ({', '.join(nomes)}) FROM STDIN (FORMAT csv, NULL '\\N', ENCODING 'UTF8')") as cp:
+        while bloco := f.read(1 << 20):
+            cp.write(bloco)
+    arq.unlink()
+
+
+def _gravar(cur, c, pg, tmp):
+    if pg:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('base_projuris'))")  # uma carga por vez
+        cur.execute(f"DROP SCHEMA IF EXISTS {NOVO} CASCADE")
+        cur.execute(f"CREATE SCHEMA {NOVO}")
+        cur.execute(f"SET LOCAL search_path = {NOVO}, public")
+    else:
+        _apagar(cur)
 
     @functools.lru_cache(maxsize=100_000)
     def conserta(v):  # acento trocado na importação do ProJuris e espaço especial, que esconderia o valor numa busca
@@ -357,6 +449,10 @@ def _gravar(cur, c, pg):
     for t, cols in TABELAS.items():
         cur.execute(f"CREATE TABLE {t} (" + ", ".join(f"{n} {k}" for n, k in cols) + ")")
         nomes, texto = [n for n, _ in cols], [k == T for _, k in cols]
+        if pg and t in EM_LOTE:
+            _copiar_em_lote(cur, c, t, nomes, tmp)
+            cur.execute(f"ALTER TABLE {t} ADD PRIMARY KEY ({nomes[0]})")
+            continue
         r = c.execute("SELECT " + ", ".join(f'"{n}"' for n in nomes) + f" FROM {t}")
         if pg:
             with cur.cursor.copy(f"COPY {t} ({', '.join(nomes)}) FROM STDIN") as cp:
@@ -406,6 +502,21 @@ def conferir(cur, c, arq):
         else:
             a, b = lido(f"SELECT count(*) FROM {t}"), gravado(f"SELECT count(*) FROM {t}")
         r[t] = {"ok": len(a) == len(b) and all(abs(x - y) < 0.05 for x, y in zip(a, b)), "origem": a, "gravado": b}
+    if arq.get("requisicao"):
+        lidas = {n: lido(f"SELECT count(*) FROM {_ler(arq[n])}")[0] for n in ("requisicao", "andamento")}
+        for n, t in (("requisicao", "pj_requisicao"), ("andamento", "pj_andamento")):
+            total, sem = gravado(f"SELECT count(*), sum(CASE WHEN id_processo IS NULL THEN 1 ELSE 0 END) FROM {t}")
+            com = lido(f"SELECT count(pasta) FROM {_ler(arq[n])}")[0]
+            r[f"{t} da base da rodada"] = {"ok": total == lidas[n] and total - sem >= com * MIN_ACHADOS, "linhas": int(total), "na_base": int(lidas[n]),
+                                           "com_pasta_na_base": int(com), "com_pasta": int(total - sem)}
+        painel_fin = bfontes.pagamentos_do_painel(arq["rodada_das_requisicoes"])
+        if painel_fin is not None:  # cada grupo, quantidade e centavos, igual ao painel da mesma rodada
+            cur.execute("SELECT grupo, count(*), sum(valor) FROM pj_pagamento WHERE soma AND data BETWEEN %s AND %s GROUP BY grupo",
+                        [INICIO_DO_PAINEL, painel_fin["data"]])
+            aqui = {g: (int(n), round(float(v), 2)) for g, n, v in cur.fetchall()}
+            la = {GRUPOS[g]: (n, round(v, 2)) for g, (n, v) in painel_fin["grupos"].items()}
+            r["pagamentos iguais aos do painel"] = {"ok": set(aqui) == set(la) and all(aqui[g][0] == n and abs(aqui[g][1] - v) < 1
+                                                                                       for g, (n, v) in la.items()), "aqui": aqui, "painel": la}
     if arq.get("desdobramentos"):  # linha da extração que não deu para ler ou sem pasta não some em silêncio
         linhas = 0
         for a in arq["desdobramentos"]:
@@ -447,13 +558,17 @@ def arquivos():
         raise ConferenciaFalhou("não achei os arquivos da extração dos desdobramentos: a tabela ficaria quase sem números")
     if universo.ultimo():
         a["universo"] = universo.ultimo()
+    guardado = bfontes.ler()
+    if guardado:
+        a.update({n: bfontes.pasta() / f"{n}.parquet" for n in ("requisicao", "andamento")})
     rodada = painel.ultima_rodada()
     if rodada is not None and (rodada / "consulta.duckdb").is_file():
         a["consulta"] = rodada / "consulta.duckdb"
     return a
 
 
-DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "consulta", "pj_desdobramento": "desdobramentos", "pj_garantia": "garantia", "pj_liberacao": "liberacao-garantia",
+DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "consulta",
+           "pj_requisicao": "requisicao", "pj_pagamento": "requisicao", "pj_evento": "andamento", "pj_andamento": "andamento", "pj_desdobramento": "desdobramentos", "pj_garantia": "garantia", "pj_liberacao": "liberacao-garantia",
            "pj_quitacao": "quitacao", "pj_custa": "lancamento"}
 
 
@@ -595,6 +710,12 @@ def carregar():
                 datas[k] = dt.datetime.fromtimestamp(o.stat().st_mtime).isoformat(sep=" ", timespec="minutes")
                 copias.append(Path(shutil.copyfile(o, tmp / f"{k}_{i}{'.jsonl.gz' if o.name.endswith('.gz') else o.suffix}")))
             arq[k] = copias if isinstance(v, list) else copias[0]
+        guardado = bfontes.ler() if "requisicao" in arq else None
+        if "requisicao" in arq and guardado is None:
+            raise ConferenciaFalhou("as bases de requisições e andamentos estavam sendo trocadas")
+        arq["rodada_das_requisicoes"] = (guardado or {}).get("rodada", "")
+        for n in ("requisicao", "andamento"):
+            datas[n] = f"rodada {guardado['rodada']}" if guardado else "ainda não guardada: entra na próxima atualização do painel"
         datas["consulta"] = consulta  # a rodada de onde vieram os números, que pode não ser a do banco do dinheiro
         c = duckdb.connect(str(tmp / "base.duckdb"))
         c.execute(f"SET memory_limit='900MB'; SET threads=2; SET temp_directory='{(tmp / 'd').as_posix()}'")
@@ -606,7 +727,7 @@ def carregar():
             if pg:
                 cur.execute("SET LOCAL lock_timeout = '150s'")  # outra carga destas tabelas leva uns 90 s
                 cur.execute("SET LOCAL statement_timeout = '300s'")
-            _gravar(cur, c, pg)
+            _gravar(cur, c, pg, tmp)
             conf = conferir(cur, c, arq)
             if (agora := _rodada_no_banco()) != rodada:  # outra rodada trocou o banco do dinheiro: a carga dela vem em seguida
                 raise ConferenciaFalhou(f"a rodada {agora} entrou no banco durante a carga da {rodada}")
@@ -616,6 +737,7 @@ def carregar():
             if pg:
                 for t in TABELAS:
                     cur.execute(f"ANALYZE {t}")
+                _trocar(cur)
         return {"rodada": rodada, "conferencia": conf}
     finally:
         if c is not None:

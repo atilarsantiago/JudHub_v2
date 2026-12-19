@@ -14,6 +14,7 @@ from django.test import TestCase, override_settings
 from motor import atualizacao, universo
 from motor import banco_dinheiro as bd
 from motor import base_projuris as bp
+from motor import base_projuris_fontes as bfontes
 from motor import projuris_api as api
 from motor import projuris_api_desdobramentos_completo as completo
 from motor import tests_banco_dinheiro as tb
@@ -266,6 +267,55 @@ class BaseProjurisTest(TestCase):
                          [(102, "Cumprimento"), (103, "Recursal")])
         self.assertEqual(self._um(f"SELECT id_processo FROM pj_pasta_numero WHERE numero = '{_n(52)}'"), [(2,)])
         self.assertIn("completos até o desdobramento 110", self._um("SELECT observacao FROM pj_carga WHERE base = 'pj_desdobramento'")[0][0])
+
+    def _bases_da_rodada(self, extra=()):
+        """Guarda requisições e andamentos como a rodada faz, e o total de pagamentos do painel dela."""
+        pr = bp.Path(settings.PASTA_DADOS) / "prontas"
+        dia = pd.Timestamp("2026-02-03")
+        fin = [("1", "FINANCEIRO - FLUXO NORMAL", "EXECUTADA", "CONDENACAO JUDICIAL CIVEL", 100.5, dia, None),
+               ("2", "FINANCEIRO - FLUXO NORMAL", "FINALIZADA", "CUSTAS PROCESSUAIS", 10.0, dia, pd.Timestamp("2026-03-04")),
+               ("3", "FINANCEIRO - FLUXO NORMAL", "REPROVADA", "CUSTAS PROCESSUAIS", 7.0, dia, None),
+               ("4", "FINANCEIRO - FLUXO ESPECIAL", "EXECUTADA", "ACORDO", 6e7, dia, None),
+               ("5", "RESULTADOS - MOVIMENTAÇÃO FINANCEIRA", "EXECUTADA", None, 9.0, dia, None), *extra]
+        tabs = {"requisicoes_financeiras": pd.DataFrame([dict(zip(("numero_requisicao", "tipo_requisicao", "status", "tipo_de_pagamento", "valor",
+                    "data_de_cadastro", "data_de_lancamento_sap"), x), data_efetiva=dia, numero_do_documento="77", registro_sap=None) for x in fin]),
+                "requisicoes": pd.DataFrame([{"numero_requisicao": n, "pasta": p, "tipo_requisicao": "CADASTRO", "status_2": "EXECUTADA",
+                    "data_de_cadastro": dia, "ultima_modificacao": dia, "titulo": "NOME DE PESSOA"} for n, p in (("1", "11"), ("2", "12"), ("3", "11"), ("6", "11"))]),
+                "andamentos": pd.DataFrame([{"pasta": "11", "evento": e, "data": dia, "data_da_realizacao": None, "data_de_cadastro": dia, "realizado": "Sim",
+                    "atual": "Não", "proximo": "Não", "situacao": None, "resultado": None, "fase": "NOME DE PESSOA"} for e in ["Sentença"] * 5 + ["digitado à mão"]])}
+        for t, df in tabs.items():
+            (pr / "projuris" / t).mkdir(parents=True, exist_ok=True)
+            for col in ("data_de_lancamento_sap", "data_da_realizacao"):
+                if col in df:
+                    df[col] = pd.to_datetime(df[col])
+            df.to_parquet(pr / "projuris" / t / "2026-12-15.parquet", index=False)
+        bfontes.guardar(pr, "r1", bp.Path(settings.PASTA_DADOS) / "tmp")
+        m = bp.Path(settings.PASTA_DADOS) / "motor" / "r1"
+        m.mkdir(parents=True, exist_ok=True)
+        (m / "dados.json").write_text(json.dumps({"TOT": {"fin": {"data": "2026-12-15", "r": [[1, "Cível", "c", 1, 1, 100.5], [2, "Cível", "u", 0, 1, 10.0]]}}}), encoding="utf-8")
+
+    def test_requisicoes_pagamentos_e_andamentos(self):
+        bp.carregar()
+        self.assertEqual(self._um("SELECT count(*) FROM pj_andamento"), [(0,)])  # nenhuma rodada guardou ainda: vazias, sem falhar
+        self._bases_da_rodada()
+        self.assertNotIn("NOME", bfontes.pasta().joinpath("andamento.parquet").read_bytes().decode("latin-1"))
+        conf = bp.carregar()["conferencia"]
+        self.assertTrue(conf["pagamentos iguais aos do painel"]["ok"])
+        pg = {i: (p, g, float(v), bool(s), m) for i, p, g, v, s, m in self._um("SELECT id_requisicao, id_processo, grupo, valor, soma, motivo_fora FROM pj_pagamento")}
+        self.assertEqual(pg[1], (1, "condenação", 100.5, True, ""))
+        self.assertEqual([str(d) for d, in self._um("SELECT data FROM pj_pagamento WHERE id_requisicao = 2")], ["2026-03-04"])  # a do SAP
+        self.assertIn("reprovada", pg[3][4])
+        self.assertIn("50 milhões", pg[4][4])
+        self.assertNotIn(5, pg)  # aviso do banco não é pagamento
+        self.assertEqual(self._um("SELECT count(*), count(id_processo) FROM pj_requisicao"), [(6, 4)])
+        self.assertEqual(dict(self._um("SELECT e.nome, count(*) FROM pj_andamento a JOIN pj_evento e ON e.id_evento = a.id_evento GROUP BY e.nome")),
+                         {"Sentença": 5, "outro evento (raro)": 1})
+        self.assertEqual(self._um("SELECT count(*), sum(valor) FROM pj_dinheiro WHERE origem = 'pagamento' AND soma"), [(2, 110.5)])
+
+    def test_pagamento_diferente_do_painel_nao_troca_nada(self):
+        self._bases_da_rodada(extra=[("8", "FINANCEIRO - FLUXO NORMAL", "EXECUTADA", "ACORDO", 1.0, pd.Timestamp("2026-02-03"), None)])
+        with self.assertRaisesMessage(bp.ConferenciaFalhou, "pagamentos iguais"):
+            bp.carregar()
 
     def test_comando_respeita_a_rotina(self):
         with mock.patch("motor.management.commands.carregar_base_projuris._agora") as agora:

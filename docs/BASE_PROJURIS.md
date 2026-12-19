@@ -13,8 +13,8 @@ ou dois minutos. O painel não espera por ela e não é afetado se ela falhar. A
 python manage.py carregar_base_projuris
 ```
 
-A carga refaz tudo numa transação: um relatório que consulte estas tabelas durante a troca (cerca de 1 minuto) espera por
-ela. Permissão dada à mão numa tabela se perde na troca, e visão criada por fora sobre elas faz a carga falhar. Se a conferência não passar, ou se outra atualização entrar no meio, fica a carga
+A carga monta as tabelas à parte e só no fim, numa transação, põe as novas no lugar das atuais: relatório em andamento não espera a
+carga, só o instante da troca. Permissão dada à mão numa tabela se perde na troca, e visão criada por fora sobre elas faz a carga falhar. Se a conferência não passar, ou se outra atualização entrar no meio, fica a carga
 anterior.
 
 ## Tabelas
@@ -29,6 +29,10 @@ anterior.
 | `pj_liberacao` | liberação, ligada à garantia | `id_liberacao` |
 | `pj_quitacao` | quitação (condenação, acordo...) | `id_quitacao` |
 | `pj_custa` | lançamento de custas e outras despesas (também pensão mensal e apólice; mais da metade vem sem tipo do ProJuris) | `id_custa` |
+| `pj_requisicao` | requisição do ProJuris (cadastro, resultado, financeira...) | `id_requisicao` |
+| `pj_pagamento` | requisição financeira (pagamento pedido ao SAP): condenação, acordo, custas, multa, outros | `id_requisicao` |
+| `pj_evento` | nome de andamento e quantas vezes aparece; nome usado menos de 5 vezes vira "outro evento (raro)", porque pode ter sido digitado | `id_evento` (muda a cada carga) |
+| `pj_andamento` | andamento da pasta | `id_andamento` (muda a cada carga) |
 | `pj_banco` | aviso do banco (bloqueio, DJO, desbloqueio, resgate, baixa contábil), copiado do banco do dinheiro; `mes` é o mês em que o painel conta | `id_lancamento` (muda a cada rodada: não guarde como referência) |
 | `pj_banco_pasta` | ligação do aviso do banco a cada pasta; `fracao` divide o valor quando há mais de uma | aviso e pasta |
 | `pj_carga` | tabela carregada: data da base, linhas e observação | |
@@ -52,6 +56,7 @@ qual ID os números estão completos e quantas pastas já têm.
 - Garantia: `data` é a de inclusão (início da vigência), a mesma do motor. `cadastrada_em` é quando entrou no ProJuris: há
   cadastros em massa muito depois.
 - Liberação: data da liberação. Quitação: data do pagamento. Custa: data do pagamento ou, sem ela, do lançamento.
+- Pagamento: data de lançamento no SAP ou, sem ela, a do cadastro da requisição, como no painel.
 - `data_a_conferir`: data futura ou anterior a 1980, erro de digitação no ProJuris (nos avisos do banco, data futura ou vazia). O valor
   continua na soma; a data fica como está.
 
@@ -68,6 +73,7 @@ Todo valor fica registrado. A coluna `soma` diz se ele conta e `motivo_fora` exp
 | sem a marca de liberada (a transferência para depósito judicial conta com qualquer marca) | liberações |
 | estornada; não paga | quitações |
 | não paga | custas |
+| requisição não executada (em aberto, reprovada, cancelada...) | pagamentos |
 | repete um desbloqueio | avisos do banco |
 
 Na liberação, `valor` é limitado ao valor da garantia, como no motor, e `valor_lancado` guarda o que está no ProJuris.
@@ -94,7 +100,7 @@ SELECT count(*), sum(valor) FROM pj_garantia
  WHERE no_motor AND data >= '2022-01-01' AND upper(coalesce(classificacao, '')) NOT LIKE 'CONDENA%';
 ```
 
-**Quitações desde 2024:** os pagamentos passaram a ser registrados nas requisições financeiras, que ainda não estão aqui.
+**Quitações desde 2024:** os pagamentos passaram a ser registrados nas requisições financeiras, que estão em `pj_pagamento`. As duas tabelas podem ter o mesmo pagamento: não some uma com a outra.
 
 ## Visões
 
@@ -103,6 +109,9 @@ SELECT count(*), sum(valor) FROM pj_garantia
 | `pj_dinheiro` | todo o dinheiro, uma linha por valor e pasta, com origem, tipo, data, `soma`, `como_ligou` e `ligacao`. Aviso do banco com mais de uma pasta: `valor` é a parte da pasta e `valor_inteiro` o valor cheio |
 | `pj_dinheiro_por_pasta` | soma por pasta, origem, tipo e ligação (só o que entra em soma) |
 | `pj_numeros_em_varias_pastas` | números com 8 dígitos ou mais que aparecem em mais de uma pasta |
+
+**Requisições e andamentos** vêm dos relatórios do ProJuris completados com a API, que só existem durante a atualização do painel. Cada
+rodada guarda uma cópia enxuta em `base_projuris`, na pasta de dados. Texto livre e nome de pessoa ficam de fora.
 
 ```sql
 -- todo o dinheiro de uma pasta, em ordem de data
@@ -114,6 +123,8 @@ SELECT x.numero, x.papel, x.como_ligou FROM pj_pasta_numero x JOIN pj_pasta p US
 ## Conferência de cada carga
 
 - Linhas e centavos gravados iguais aos dos arquivos da API; linhas da extração dos desdobramentos lidas.
+- Pagamentos de 2022 em diante iguais aos do painel da mesma rodada, por grupo, em quantidade e valor.
+- Requisições e andamentos: todas as linhas da base da rodada, com a pasta achada.
 - Avisos do banco iguais aos do banco do dinheiro, por tipo.
 - Cada garantia e liberação do banco do dinheiro existe aqui, na mesma pasta, com o mesmo valor e a mesma data.
 - Quase nenhum valor sem pasta.
