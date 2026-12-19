@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import acompanhamento, atualizacao, banco_dinheiro, base_projuris, consulta, fontes, foto, ia_tabelas, mudancas, painel, pbl_no_motor, projuris_api_motor
+from motor import acompanhamento, atualizacao, banco_dinheiro, base_projuris, base_projuris_fontes, consulta, fontes, foto, ia_tabelas, mudancas, painel, pbl_no_motor, projuris_api_motor
 from motor.models import AcompanhamentoRodada
 
 
@@ -171,6 +171,10 @@ class Command(BaseCommand):
                     (pasta / "banco_dinheiro.json").write_text(json.dumps(res_banco, ensure_ascii=False, indent=1), encoding="utf-8")
                 except Exception as e:  # a rodada já está completa e registrada: só avisa
                     self.stderr.write(f"aviso: não gravei banco_dinheiro.json: {e}")
+            try:  # requisições e andamentos desta rodada, para as tabelas pj_* (as bases da rodada somem com a pasta temporária)
+                base_projuris_fontes.guardar(prontas, pasta.name, tmp)
+            except Exception as e:
+                self.stderr.write(f"aviso: não guardei requisições e andamentos para a base do ProJuris: {ex.descrever_falha(e)}")
             if acomp is not None:
                 try:
                     AcompanhamentoRodada.objects.update_or_create(rodada=pasta.name, defaults={

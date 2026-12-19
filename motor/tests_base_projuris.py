@@ -3,8 +3,9 @@ import datetime as dt
 import gzip
 import io
 import json
-from unittest import mock
+from unittest import mock, skipUnless
 
+import duckdb
 import pandas as pd
 from django.conf import settings
 from django.core.management import CommandError, call_command
@@ -14,6 +15,7 @@ from django.test import TestCase, override_settings
 from motor import atualizacao, universo
 from motor import banco_dinheiro as bd
 from motor import base_projuris as bp
+from motor import base_projuris_fontes as bfontes
 from motor import projuris_api as api
 from motor import projuris_api_desdobramentos_completo as completo
 from motor import tests_banco_dinheiro as tb
@@ -266,6 +268,97 @@ class BaseProjurisTest(TestCase):
                          [(102, "Cumprimento"), (103, "Recursal")])
         self.assertEqual(self._um(f"SELECT id_processo FROM pj_pasta_numero WHERE numero = '{_n(52)}'"), [(2,)])
         self.assertIn("completos até o desdobramento 110", self._um("SELECT observacao FROM pj_carga WHERE base = 'pj_desdobramento'")[0][0])
+
+    def _bases_da_rodada(self, extra=()):
+        """Guarda requisições e andamentos como a rodada faz, e o total de pagamentos do painel dela."""
+        pr = bp.Path(settings.PASTA_DADOS) / "prontas"
+        dia = pd.Timestamp("2026-02-03")
+        fin = [("1", "FINANCEIRO - FLUXO NORMAL", "EXECUTADA", "CONDENACAO JUDICIAL CIVEL", 100.5, dia, None),
+               ("2", "FINANCEIRO - FLUXO NORMAL", "FINALIZADA", "CUSTAS PROCESSUAIS", 10.0, dia, pd.Timestamp("2026-03-04")),
+               ("3", "FINANCEIRO - FLUXO NORMAL", "REPROVADA", "CUSTAS PROCESSUAIS", 7.0, dia, None),
+               ("4", "FINANCEIRO - FLUXO ESPECIAL", "EXECUTADA", "ACORDO", 6e7, dia, None),
+               ("5", "RESULTADOS - MOVIMENTAÇÃO FINANCEIRA", "EXECUTADA", None, 9.0, dia, None),
+               ("6", "CADASTRO", "EXECUTADA", None, None, dia, None), *extra]
+        tabs = {"requisicoes_financeiras": pd.DataFrame([dict(zip(("numero_requisicao", "tipo_requisicao", "status", "tipo_de_pagamento", "valor",
+                    "data_de_cadastro", "data_de_lancamento_sap"), x), data_efetiva=dia, registro_sap="1234" if x[0] == "1" else "relançar NOME DE PESSOA") for x in fin]),
+                "requisicoes": pd.DataFrame([{"numero_requisicao": n, "pasta": p, "tipo_requisicao": "CADASTRO", "status_2": "EXECUTADA",
+                    "data_de_cadastro": dia, "ultima_modificacao": dia, "titulo": "NOME DE PESSOA"} for n, p in (("1", "11"), ("2", "12"), ("3", "11"), ("6", "11"))]),
+                "andamentos": pd.DataFrame([{"pasta": "11", "evento": e, "data": dia, "data_da_realizacao": None, "data_de_cadastro": dia, "realizado": "Sim",
+                    "atual": "Não", "proximo": "Não", "situacao": None, "resultado": None, "fase": "NOME DE PESSOA"} for e in ["Sentença"] * 5 + ["digitado à mão, NOME DE PESSOA"]])}
+        tabs["andamentos"].loc[[1, 2, 3], "data_de_cadastro"] += pd.to_timedelta([1, 2, 3], "D")  # 5 sentenças, a última repete a primeira
+        for t, df in tabs.items():
+            (pr / "projuris" / t).mkdir(parents=True, exist_ok=True)
+            for col in ("data_de_lancamento_sap", "data_da_realizacao"):
+                if col in df:
+                    df[col] = pd.to_datetime(df[col])
+            df.to_parquet(pr / "projuris" / t / "2026-12-15.parquet", index=False)
+        bfontes.guardar(pr, "r1", bp.Path(settings.PASTA_DADOS) / "tmp")
+        m = bp.Path(settings.PASTA_DADOS) / "motor" / "r1"
+        m.mkdir(parents=True, exist_ok=True)
+        (m / "dados.json").write_text(json.dumps({"TOT": {"fin": {"data": "2026-12-15", "r": [[1, "Cível", "c", 1, 1, 100.5], [2, "Cível", "u", 0, 1, 10.0]]}}}), encoding="utf-8")
+
+    def test_requisicoes_pagamentos_e_andamentos(self):
+        bp.carregar()
+        self.assertEqual(self._um("SELECT count(*) FROM pj_andamento"), [(0,)])  # nenhuma rodada guardou ainda: vazias, sem falhar
+        self._bases_da_rodada()
+        for p in bfontes.ler()["arquivos"].values():
+            self.assertNotIn("NOME", " ".join(str(v) for linha in duckdb.sql(f"SELECT * FROM '{p.as_posix()}'").fetchall() for v in linha))
+        conf = bp.carregar()["conferencia"]
+        self.assertTrue(conf["pagamentos iguais aos do painel"]["ok"])
+        pg = {i: (p, g, float(v), bool(s), m) for i, p, g, v, s, m in self._um("SELECT id_requisicao, id_processo, grupo, valor, soma, motivo_fora FROM pj_pagamento")}
+        self.assertEqual(pg[1], (1, "condenação", 100.5, True, ""))
+        self.assertEqual([str(d) for d, in self._um("SELECT data FROM pj_pagamento WHERE id_requisicao = 2")], ["2026-03-04"])  # a do SAP
+        self.assertIn("reprovada", pg[3][4])
+        self.assertIn("50 milhões", pg[4][4])
+        self.assertNotIn(5, pg)  # aviso do banco não é pagamento
+        self.assertEqual(self._um("SELECT count(*), count(id_processo) FROM pj_requisicao"), [(6, 4)])
+        self.assertEqual(self._um("SELECT count(*) FROM pj_requisicao WHERE financeira"), [(4,)])
+        self.assertEqual(self._um("SELECT id_requisicao, registro_sap FROM pj_pagamento WHERE registro_sap IS NOT NULL"), [(1, "1234")])
+        self.assertEqual(self._um("SELECT count(*) FROM pj_andamento WHERE repetido"), [(1,)])
+        self.assertEqual(dict(self._um("SELECT nome, quantidade FROM pj_evento")), {"Sentença": 4, "outro evento (raro)": 1})
+        self.assertEqual(dict(self._um("SELECT e.nome, count(*) FROM pj_andamento a JOIN pj_evento e ON e.id_evento = a.id_evento GROUP BY e.nome")),
+                         {"Sentença": 5, "outro evento (raro)": 1})
+        self.assertEqual(self._um("SELECT count(*), sum(valor) FROM pj_dinheiro WHERE origem = 'pagamento' AND soma"), [(2, 110.5)])
+        self.assertEqual([(str(m), n, float(v)) for m, n, v in self._um("SELECT mes, quantidade, valor FROM pj_resumo_dinheiro WHERE origem = 'pagamento' AND soma ORDER BY 1")],
+                         [("2026-02-01", 1, 100.5), ("2026-03-01", 1, 10.0)])
+        self.assertEqual(self._um("SELECT sum(quantidade) FROM pj_resumo_andamento"), [(5,)])
+        # rodada que não guardou as bases: valem as da anterior, com aviso; cópia perdida: erro, e não tabelas vazias
+        self.assertIn("rodada anterior" if self._um("SELECT rodada FROM dados_rodada") != [("r1",)] else "não some entre",
+                      self._um("SELECT observacao FROM pj_carga WHERE base = 'pj_pagamento'")[0][0])
+        (bfontes.pasta() / "fontes.json").rename(bfontes.pasta() / "outro.json")
+        with self.assertRaisesMessage(bp.ConferenciaFalhou, "sumiu"):
+            bp.carregar()
+        self.assertEqual(self._um("SELECT count(*) FROM pj_andamento"), [(6,)])
+
+    @skipUnless(connection.vendor == "postgresql", "troca por esquema e carga em lote: só no PostgreSQL")
+    def test_troca_no_postgresql(self):
+        self._bases_da_rodada()
+        bp.carregar()
+        bp.carregar()  # por cima da anterior
+        self.assertEqual(self._um("SELECT count(*) FROM pg_namespace WHERE nspname = 'pj_novo'"), [(0,)])
+        self.assertEqual(self._um("SELECT count(*) FROM pj_dinheiro_por_pasta WHERE origem = 'pagamento'"), [(2,)])
+        self.assertEqual(self._um("SELECT DISTINCT schemaname FROM pg_indexes WHERE tablename LIKE 'pj\\_%%'"), [("public",)])
+        with mock.patch.object(bp, "conferir", return_value={"x": {"ok": False}}), self.assertRaises(bp.ConferenciaFalhou):
+            bp.carregar()
+        self.assertEqual(self._um("SELECT count(*) FROM pj_requisicao"), [(6,)])
+
+    @skipUnless(connection.vendor == "postgresql", "carga em lote: só no PostgreSQL")
+    def test_textos_dificeis_na_carga_em_lote(self):
+        textos = ['com "aspas"', "duas\nlinhas", "\\N", "", None, "vírgula, e ; acento é"]
+        c = duckdb.connect()
+        c.execute("CREATE TABLE pj_lote (a BIGINT, b VARCHAR)")
+        c.executemany("INSERT INTO pj_lote VALUES (?, ?)", list(enumerate(textos)))
+        with connection.cursor() as cur:
+            cur.execute("CREATE TEMP TABLE pj_lote (a BIGINT, b TEXT)")
+            tmp = bp.Path(settings.PASTA_DADOS) / "tmp"
+            tmp.mkdir(exist_ok=True)
+            bp._copiar_em_lote(cur, c, "pj_lote", ["a", "b"], tmp)
+        self.assertEqual([b for _, b in self._um("SELECT a, b FROM pj_lote ORDER BY a")], textos)
+
+    def test_pagamento_diferente_do_painel_nao_troca_nada(self):
+        self._bases_da_rodada(extra=[("8", "FINANCEIRO - FLUXO NORMAL", "EXECUTADA", "ACORDO", 1.0, pd.Timestamp("2026-02-03"), None)])
+        with self.assertRaisesMessage(bp.ConferenciaFalhou, "pagamentos iguais"):
+            bp.carregar()
 
     def test_comando_respeita_a_rotina(self):
         with mock.patch("motor.management.commands.carregar_base_projuris._agora") as agora:

@@ -122,6 +122,24 @@ class CompletarTest(TestCase):
             self._completar()
         self.assertEqual((set(vistos), self.cli.sessoes, self.cli.abertas), ({(True, True)}, dc.FALHAS_SEGUIDAS, 0))
 
+    def test_estado_que_nao_abre_nao_recomeca(self):
+        self._completar()
+        arq, ler = dc.pasta() / "estado.json", dc.pasta().__class__.read_text
+        antes, vezes = arq.read_bytes(), []
+
+        def ocupado(p, *a, **k):
+            if p == arq and len(vezes) < quantas:
+                vezes.append(1)
+                raise PermissionError("em troca")
+            return ler(p, *a, **k)
+        with mock.patch.object(type(arq), "read_text", ocupado), mock.patch.object(dc.time, "sleep"):
+            quantas = 3
+            self.assertTrue(dc.estado()["fim"])  # abriu na nova tentativa
+            quantas = 99
+            with self.assertRaises(PermissionError):
+                self._completar()
+        self.assertEqual(arq.read_bytes(), antes)
+
     def test_parte_gravada_sem_estado(self):
         with mock.patch.object(dc, "LOTES_POR_PARTE", 1), mock.patch.object(dc, "_gravar_estado", side_effect=[None] + [OSError("disco")] * 5):
             with self.assertRaises(OSError):

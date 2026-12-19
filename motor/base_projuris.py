@@ -19,14 +19,16 @@ import time
 from pathlib import Path
 
 from django.conf import settings
-from django.db import connection, transaction
+from django.db import OperationalError, connection, transaction
 
+from . import base_projuris_fontes as bfontes
 from . import painel, universo
 from . import projuris_api as api
 from . import projuris_api_desdobramentos_completo as completo
 from .projuris_api_motor import _conserta
 
 LIMITE = 50_000_000  # R$ 50 milhões: o mesmo limite do motor (valor assim costuma ser erro de digitação e não entra em soma)
+INICIO_DO_PAINEL = "2022-01-01"  # CORTE do motor
 MIN_DIGITOS = 8  # como no universo: número menor casaria por acaso
 MIN_ACHADOS = 0.995  # parte do dinheiro do ProJuris do banco atual que precisa existir aqui (a base muda de hora em hora)
 MOTIVO_LIMITE = "valor de R$ 50 milhões ou mais (a conferir)"
@@ -54,22 +56,35 @@ TABELAS = {
                     ("data_a_conferir", B), ("soma", B), ("motivo_fora", T), ("como_ligou", T)],
     "pj_custa": [("id_custa", I), ("id_processo", I), ("tipo", T), ("data", D), ("data_pagamento", D), ("cadastrada_em", D),
                  ("valor_devido", N), ("valor", N), ("paga", B), ("data_a_conferir", B), ("soma", B), ("motivo_fora", T), ("como_ligou", T)],
+    "pj_requisicao": [("id_requisicao", I), ("id_processo", I), ("tipo", T), ("status", T), ("cadastrada_em", D), ("alterada_em", H),
+                      ("financeira", B), ("como_ligou", T)],
+    "pj_pagamento": [("id_requisicao", I), ("id_processo", I), ("grupo", T), ("tipo", T), ("data", D), ("cadastrada_em", D),
+                     ("lancada_sap_em", D), ("valor", N), ("status", T), ("registro_sap", T), ("data_a_conferir", B),
+                     ("soma", B), ("motivo_fora", T), ("como_ligou", T)],
+    "pj_evento": [("id_evento", I), ("nome", T), ("quantidade", I)],
+    "pj_andamento": [("id_andamento", I), ("id_processo", I), ("id_evento", I), ("data", D), ("realizado_em", D), ("cadastrado_em", D),
+                     ("realizado", B), ("atual", B), ("proximo", B), ("situacao", T), ("resultado", T), ("repetido", B), ("data_a_conferir", B)],
     "pj_banco": [("id_lancamento", I), ("tipo", T), ("data", D), ("mes", T), ("valor", N), ("natureza", T), ("documento", T), ("numero_lido", T),
                  ("camada", I), ("ligacao", T), ("como_ligou", T), ("soma", B)],
     "pj_banco_pasta": [("id_lancamento", I), ("pasta", T), ("id_processo", I), ("fracao", "DOUBLE PRECISION")],
     "pj_carga": [("base", T), ("data_da_base", T), ("linhas", I), ("carregada_em", H), ("observacao", T)],
 }
+EM_LOTE = {"pj_requisicao", "pj_andamento"}  # milhões de linhas: vão por arquivo, sem conserto de acento (os relatórios já vêm certos)
 CHAVES = {"pj_pasta_numero": ("id_processo", "numero", "papel"), "pj_banco_pasta": ("id_lancamento", "pasta")}
 LIGACOES = [("pj_pasta_numero", "id_processo", "pj_pasta"), ("pj_pasta_numero", "numero", "pj_numero"),
             ("pj_desdobramento", "id_processo", "pj_pasta"), ("pj_garantia", "id_processo", "pj_pasta"),
             ("pj_liberacao", "id_garantia", "pj_garantia"), ("pj_liberacao", "id_processo", "pj_pasta"),
             ("pj_quitacao", "id_processo", "pj_pasta"), ("pj_custa", "id_processo", "pj_pasta"),
-            ("pj_banco_pasta", "id_lancamento", "pj_banco"), ("pj_banco_pasta", "id_processo", "pj_pasta")]
+            ("pj_requisicao", "id_processo", "pj_pasta"), ("pj_pagamento", "id_requisicao", "pj_requisicao"),
+            ("pj_pagamento", "id_processo", "pj_pasta"), ("pj_andamento", "id_processo", "pj_pasta"),
+            ("pj_andamento", "id_evento", "pj_evento"), ("pj_banco_pasta", "id_lancamento", "pj_banco"), ("pj_banco_pasta", "id_processo", "pj_pasta")]
 INDICES = [("pj_pasta", "pasta"), ("pj_pasta", "numero_atual"), ("pj_pasta_numero", "numero"), ("pj_desdobramento", "id_processo"),
            ("pj_desdobramento", "numero"), ("pj_garantia", "id_processo, data"), ("pj_garantia", "documento"),
            ("pj_liberacao", "id_processo, data"), ("pj_liberacao", "id_garantia"), ("pj_quitacao", "id_processo, data_pagamento"),
            ("pj_custa", "id_processo, data"), ("pj_banco", "tipo, data"), ("pj_banco", "documento"), ("pj_banco", "numero_lido"),
-           ("pj_banco_pasta", "id_processo")]
+           ("pj_banco_pasta", "id_processo"), ("pj_requisicao", "id_processo, cadastrada_em"), ("pj_requisicao", "tipo, cadastrada_em"),
+           ("pj_pagamento", "id_processo, data"), ("pj_pagamento", "data"),
+           ("pj_andamento", "id_processo, data"), ("pj_andamento", "id_evento, data")]
 _PROPRIO = "CASE WHEN {0}.id_processo IS NULL THEN 'não ligado' ELSE 'ligado' END AS ligacao, 0 AS camada, {0}.valor AS valor_inteiro, 1 AS fracao, {1} AS no_motor"
 VISOES = {
     # uma linha por valor e pasta. Some sempre dentro de uma origem e de um tipo: banco e ProJuris são duas visões do mesmo dinheiro
@@ -82,6 +97,8 @@ VISOES = {
             q.motivo_fora, q.como_ligou, {_PROPRIO.format("q", "false")} FROM pj_quitacao q
         UNION ALL SELECT 'custa', c.id_custa, c.id_processo, c.tipo, coalesce(c.data_pagamento, c.data), c.data_a_conferir, c.valor, c.soma,
             c.motivo_fora, c.como_ligou, {_PROPRIO.format("c", "false")} FROM pj_custa c
+        UNION ALL SELECT 'pagamento', g.id_requisicao, g.id_processo, g.tipo, g.data, g.data_a_conferir, g.valor, g.soma,
+            g.motivo_fora, g.como_ligou, {_PROPRIO.format("g", "(g.soma AND NOT g.data_a_conferir)")} FROM pj_pagamento g
         UNION ALL SELECT 'banco', b.id_lancamento, p.id_processo, b.tipo, b.data, (b.data IS NULL OR b.data > CURRENT_DATE), b.valor * coalesce(p.fracao, 1), b.soma,
             CASE WHEN b.soma THEN '' ELSE 'repete um desbloqueio' END, b.como_ligou, b.ligacao, b.camada, b.valor, coalesce(p.fracao, 1), b.soma
           FROM pj_banco b LEFT JOIN pj_banco_pasta p ON p.id_lancamento = b.id_lancamento""",
@@ -184,7 +201,7 @@ def _pastas_e_desdobramentos(c, arq):
         c.execute(f"""INSERT INTO d2 SELECT {_id('id-processo-desdobramento')}, p.id_processo, x.atual = 'T', {_texto('id-uf-uf')},
             {_hora('ultima-modificacao')} FROM {_ler(arq['desdobramento'])} x LEFT JOIN pj_pasta p ON p.pasta = trim(CAST(x.pasta AS VARCHAR))""")
     c.execute("""CREATE TABLE pj_desdobramento AS SELECT * FROM (
-        SELECT id_desdobramento, CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.id_processo ELSE coalesce(d2.id_processo, d1.id_processo) END id_processo, d1.numero, d1.fase, CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.atual ELSE coalesce(d2.atual, d1.atual) END atual,
+        SELECT id_desdobramento, CASE WHEN d1.alterado_em > d2.alterado_em THEN coalesce(d1.id_processo, d2.id_processo) ELSE coalesce(d2.id_processo, d1.id_processo) END id_processo, d1.numero, d1.fase, CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.atual ELSE coalesce(d2.atual, d1.atual) END atual,
                CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.uf ELSE coalesce(d2.uf, d1.uf) END uf, d1."data", greatest(d2.alterado_em, d1.alterado_em) alterado_em
         FROM d1 FULL JOIN d2 USING (id_desdobramento)) WHERE id_processo IN (SELECT id_processo FROM pj_pasta)""")
 
@@ -290,11 +307,62 @@ def _dinheiro(c, arq):
         FROM m_dinheiro_pasta m LEFT JOIN pj_pasta p ON p.pasta = m.pasta WHERE m.id IN (SELECT id_lancamento FROM pj_banco)""")
 
 
+_MES = "CAST(substr(CAST({} AS TEXT), 1, 7) || '-01' AS DATE)" if connection.vendor == "postgresql" else "substr(CAST({} AS TEXT), 1, 7) || '-01'"
+# totais já prontos por mês: o relatório por período não precisa somar milhões de linhas. Feitos no banco, das próprias tabelas
+RESUMOS = {
+    "pj_resumo_dinheiro": f"""SELECT {_MES.format("data")} mes, origem, tipo, ligacao, soma, no_motor, count(DISTINCT id_origem) quantidade, sum(valor) valor
+        FROM pj_dinheiro GROUP BY 1, 2, 3, 4, 5, 6""",
+    "pj_resumo_andamento": f"""SELECT {_MES.format("data")} mes, id_evento, realizado, count(*) quantidade FROM pj_andamento WHERE NOT repetido GROUP BY 1, 2, 3""",
+}
+GRUPOS = {"m": "multa", "c": "condenação", "a": "acordo", "u": "custas", "o": "outros"}  # os do painel ("Quanto custa")
+PELA_REQUISICAO = "pasta da requisição no ProJuris"
+
+
+def _requisicoes_e_andamentos(c, arq):
+    """Requisições, pagamentos (as financeiras, regra do painel em gerencial_dados.py, TOT['fin']) e andamentos."""
+    r, a = arq.get("requisicao"), arq.get("andamento")
+    ligou = f"CASE WHEN p.id_processo IS NULL THEN '' ELSE '{PELA_REQUISICAO}' END"
+    if not (r and a):  # nenhuma rodada guardou as bases ainda: tabelas vazias
+        c.execute("CREATE TABLE rq0 AS SELECT NULL::VARCHAR numero_requisicao, NULL::VARCHAR pasta, NULL::VARCHAR tipo, NULL::VARCHAR status, NULL::DATE "
+                  "cadastrada_em, NULL::TIMESTAMP alterada_em, NULL::VARCHAR tipo_de_pagamento, NULL::DOUBLE valor, NULL::DATE lancada_sap_em, "
+                  "NULL::VARCHAR registro_sap WHERE false")
+        c.execute("CREATE TABLE an0 AS SELECT NULL::VARCHAR pasta, NULL::VARCHAR evento, NULL::DATE \"data\", NULL::DATE realizado_em, NULL::DATE cadastrado_em, "
+                  "false realizado, false atual, false proximo, NULL::VARCHAR situacao, NULL::VARCHAR resultado WHERE false")
+    else:
+        c.execute(f"CREATE VIEW rq0 AS SELECT * FROM {_ler(r)}")
+        c.execute(f"CREATE VIEW an0 AS SELECT * FROM {_ler(a)}")
+    c.execute(f"""CREATE TABLE pj_requisicao AS SELECT CAST(numero_requisicao AS BIGINT) id_requisicao, p.id_processo, x.tipo, x.status, x.cadastrada_em,
+        x.alterada_em, coalesce(x.tipo ILIKE 'FINANCEIRO%', false) financeira, {ligou} como_ligou FROM rq0 x LEFT JOIN pj_pasta p ON p.pasta = x.pasta""")
+    # entra em soma o que o painel conta: executada ou finalizada, com valor, abaixo do limite. Sem pasta também conta, como lá
+    c.execute(f"""CREATE TABLE pj_pagamento AS SELECT *, {_estranha('"data"')} data_a_conferir, motivo_fora = '' soma FROM (
+        SELECT CAST(numero_requisicao AS BIGINT) id_requisicao, p.id_processo,
+            CASE WHEN tipo_de_pagamento ILIKE '%ASTREINT%' OR tipo_de_pagamento ILIKE 'CONDENA%MULTA%' THEN '{GRUPOS['m']}'
+                 WHEN tipo_de_pagamento ILIKE 'CONDENA%' THEN '{GRUPOS['c']}' WHEN tipo_de_pagamento ILIKE 'ACORDO%' THEN '{GRUPOS['a']}'
+                 WHEN tipo_de_pagamento ILIKE 'CUSTAS%' THEN '{GRUPOS['u']}' ELSE '{GRUPOS['o']}' END grupo,
+            coalesce(tipo_de_pagamento, 'sem tipo no ProJuris') tipo, coalesce(x.lancada_sap_em, x.cadastrada_em) "data", x.cadastrada_em,
+            x.lancada_sap_em, CAST(x.valor AS DECIMAL(38,2)) valor, x.status, x.registro_sap,
+            CASE WHEN coalesce(x.status, '') NOT IN ('EXECUTADA', 'FINALIZADA') THEN 'não executada (' || lower(coalesce(x.status, 'sem status')) || ')'
+                 WHEN coalesce(x.valor, 0) <= 0 THEN 'sem valor' WHEN x.valor >= {LIMITE} THEN '{MOTIVO_LIMITE}' ELSE '' END motivo_fora,
+            {ligou} como_ligou
+        FROM rq0 x LEFT JOIN pj_pasta p ON p.pasta = x.pasta
+        WHERE (x.tipo ILIKE 'FINANCEIRO%FLUXO NORMAL%' OR x.tipo ILIKE 'FINANCEIRO%FLUXO ESPECIAL%') AND x.tipo NOT ILIKE '%DIVERSOS%')""")
+    # o relatório do ProJuris repete linhas inteiras (8,7% em 12/2026): ficam todas, marcadas, e só a primeira conta
+    c.execute("CREATE TABLE pj_evento AS SELECT row_number() OVER (ORDER BY evento) id_evento, evento nome, 0::BIGINT quantidade FROM an0 GROUP BY evento")
+    c.execute("""CREATE TABLE pj_andamento AS SELECT row_number() OVER () id_andamento, *, coalesce("data" < DATE '1980-01-01' OR realizado_em < DATE '1980-01-01'
+            OR realizado_em > current_date OR "data" > current_date + INTERVAL 2 YEAR, false) data_a_conferir FROM (
+        SELECT p.id_processo, e.id_evento, x."data", x.realizado_em, x.cadastrado_em, x.realizado, x.atual, x.proximo, x.situacao, x.resultado,
+            row_number() OVER (PARTITION BY x.pasta, e.id_evento, x."data", x.realizado_em, x.cadastrado_em, x.realizado, x.atual, x.proximo,
+                               x.situacao, x.resultado) > 1 repetido
+        FROM an0 x LEFT JOIN pj_pasta p ON p.pasta = x.pasta JOIN pj_evento e ON e.nome = x.evento)""")
+    c.execute("UPDATE pj_evento SET quantidade = (SELECT count(*) FROM pj_andamento a WHERE a.id_evento = pj_evento.id_evento AND NOT a.repetido)")
+
+
 def montar(c, arq):
     """Cria no DuckDB 'c' as tabelas pj_*. arq: {nome: caminho}; os avisos do banco já estão em m_dinheiro e m_dinheiro_pasta."""
     _pastas_e_desdobramentos(c, arq)
     _numeros(c, arq)
     _dinheiro(c, arq)
+    _requisicoes_e_andamentos(c, arq)
 
 
 def _rodada_no_banco():
@@ -344,11 +412,56 @@ def _simples(v):
     return float(v) if type(v).__name__ == "Decimal" else v
 
 
-def _gravar(cur, c, pg):
+NOVO = "pj_novo"  # no PostgreSQL, as tabelas nascem neste esquema e trocam de lugar com as atuais só no fim
+
+
+def _apagar(cur, onde=""):
+    for t in RESUMOS:
+        cur.execute(f"DROP TABLE IF EXISTS {onde}{t}")
     for v in reversed(list(VISOES)):
-        cur.execute(f"DROP VIEW IF EXISTS {v}")
+        cur.execute(f"DROP VIEW IF EXISTS {onde}{v}")
     for t in reversed(list(TABELAS)):
-        cur.execute(f"DROP TABLE IF EXISTS {t}")
+        cur.execute(f"DROP TABLE IF EXISTS {onde}{t}")
+
+
+def _trocar(cur):
+    """As tabelas novas no lugar das atuais: quem consulta só espera este instante."""
+    # relatório longo aberto nas tabelas atuais: duas tentativas curtas, soltando tudo entre elas; depois desiste e fica a carga
+    # anterior. Ao todo, menos que os 30 s em que a rodada do motor desiste de trocar o banco do dinheiro
+    cur.execute("SET LOCAL lock_timeout = '12s'")
+    for tentativa in (1, 2):
+        try:
+            with transaction.atomic():
+                _apagar(cur, "public.")
+            break
+        except OperationalError:
+            if tentativa == 2:
+                raise ConferenciaFalhou("um relatório aberto segurou as tabelas atuais: ficou a carga anterior")
+            time.sleep(2)
+    for t in [*TABELAS, *RESUMOS]:
+        cur.execute(f"ALTER TABLE {NOVO}.{t} SET SCHEMA public")
+    for v in VISOES:
+        cur.execute(f"ALTER VIEW {NOVO}.{v} SET SCHEMA public")
+    cur.execute(f"DROP SCHEMA {NOVO}")
+
+
+def _copiar_em_lote(cur, c, t, nomes, tmp):
+    arq = Path(tmp) / f"{t}.csv"
+    c.execute(f"COPY (SELECT {', '.join(chr(34) + n + chr(34) for n in nomes)} FROM {t}) TO '{arq.as_posix()}' (FORMAT csv, HEADER false, NULLSTR '\\N')")
+    with open(arq, "rb") as f, cur.cursor.copy(f"COPY {t} ({', '.join(nomes)}) FROM STDIN (FORMAT csv, NULL '\\N', ENCODING 'UTF8')") as cp:
+        while bloco := f.read(1 << 20):
+            cp.write(bloco)
+    arq.unlink()
+
+
+def _gravar(cur, c, pg, tmp):
+    if pg:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('base_projuris'))")  # uma carga por vez
+        cur.execute(f"DROP SCHEMA IF EXISTS {NOVO} CASCADE")
+        cur.execute(f"CREATE SCHEMA {NOVO}")
+        cur.execute(f"SET LOCAL search_path = {NOVO}, public")
+    else:
+        _apagar(cur)
 
     @functools.lru_cache(maxsize=100_000)
     def conserta(v):  # acento trocado na importação do ProJuris e espaço especial, que esconderia o valor numa busca
@@ -357,6 +470,10 @@ def _gravar(cur, c, pg):
     for t, cols in TABELAS.items():
         cur.execute(f"CREATE TABLE {t} (" + ", ".join(f"{n} {k}" for n, k in cols) + ")")
         nomes, texto = [n for n, _ in cols], [k == T for _, k in cols]
+        if pg and t in EM_LOTE:
+            _copiar_em_lote(cur, c, t, nomes, tmp)
+            cur.execute(f"ALTER TABLE {t} ADD PRIMARY KEY ({nomes[0]})")
+            continue
         r = c.execute("SELECT " + ", ".join(f'"{n}"' for n in nomes) + f" FROM {t}")
         if pg:
             with cur.cursor.copy(f"COPY {t} ({', '.join(nomes)}) FROM STDIN") as cp:
@@ -377,6 +494,9 @@ def _gravar(cur, c, pg):
             cur.execute(f"ALTER TABLE {t} ADD FOREIGN KEY ({col}) REFERENCES {alvo}")
     for v, sql in VISOES.items():
         cur.execute(f"CREATE VIEW {v} AS {sql}")
+    for t, sql in RESUMOS.items():
+        cur.execute(f"CREATE TABLE {t} AS {sql}")
+        cur.execute(f"CREATE INDEX {t}_mes ON {t} (mes)")
 
 
 # tabela -> (base da API, coluna do valor na base, coluna do valor na tabela)
@@ -406,6 +526,21 @@ def conferir(cur, c, arq):
         else:
             a, b = lido(f"SELECT count(*) FROM {t}"), gravado(f"SELECT count(*) FROM {t}")
         r[t] = {"ok": len(a) == len(b) and all(abs(x - y) < 0.05 for x, y in zip(a, b)), "origem": a, "gravado": b}
+    if arq.get("requisicao"):
+        lidas = {n: lido(f"SELECT count(*) FROM {_ler(arq[n])}")[0] for n in ("requisicao", "andamento")}
+        for n, t in (("requisicao", "pj_requisicao"), ("andamento", "pj_andamento")):
+            total, sem = gravado(f"SELECT count(*), sum(CASE WHEN id_processo IS NULL THEN 1 ELSE 0 END) FROM {t}")
+            com = lido(f"SELECT count(pasta) FROM {_ler(arq[n])}")[0]
+            r[f"{t} da base da rodada"] = {"ok": total == lidas[n] == arq["linhas_guardadas"][n] and total - sem >= com * MIN_ACHADOS, "linhas": int(total), "na_base": int(lidas[n]),
+                                           "com_pasta_na_base": int(com), "com_pasta": int(total - sem)}
+        painel_fin = bfontes.pagamentos_do_painel(arq["rodada_das_requisicoes"])
+        if painel_fin is not None:  # cada grupo, quantidade e centavos, igual ao painel da mesma rodada
+            cur.execute("SELECT grupo, count(*), sum(valor) FROM pj_pagamento WHERE soma AND data BETWEEN %s AND %s GROUP BY grupo",
+                        [INICIO_DO_PAINEL, painel_fin["data"]])
+            aqui = {g: (int(n), round(float(v), 2)) for g, n, v in cur.fetchall()}
+            la = {GRUPOS[g]: (n, round(v, 2)) for g, (n, v) in painel_fin["grupos"].items()}
+            r["pagamentos iguais aos do painel"] = {"ok": set(aqui) == set(la) and all(aqui[g][0] == n and abs(aqui[g][1] - v) < 1
+                                                                                       for g, (n, v) in la.items()), "aqui": aqui, "painel": la}
     if arq.get("desdobramentos"):  # linha da extração que não deu para ler ou sem pasta não some em silêncio
         linhas = 0
         for a in arq["desdobramentos"]:
@@ -447,18 +582,25 @@ def arquivos():
         raise ConferenciaFalhou("não achei os arquivos da extração dos desdobramentos: a tabela ficaria quase sem números")
     if universo.ultimo():
         a["universo"] = universo.ultimo()
+    a["guardado"] = guardado = bfontes.ler()
+    if guardado:
+        a.update(guardado["arquivos"])
     rodada = painel.ultima_rodada()
     if rodada is not None and (rodada / "consulta.duckdb").is_file():
         a["consulta"] = rodada / "consulta.duckdb"
     return a
 
 
-DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "consulta", "pj_desdobramento": "desdobramentos", "pj_garantia": "garantia", "pj_liberacao": "liberacao-garantia",
+DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "consulta",
+           "pj_requisicao": "requisicao", "pj_pagamento": "requisicao", "pj_evento": "andamento", "pj_andamento": "andamento", "pj_desdobramento": "desdobramentos", "pj_garantia": "garantia", "pj_liberacao": "liberacao-garantia",
            "pj_quitacao": "quitacao", "pj_custa": "lancamento"}
 
 
 def _extracao_dos_desdobramentos():
-    e = completo.estado()
+    try:
+        e = completo.estado()
+    except (OSError, ValueError):
+        return "extração dos números: situação não informada"
     if e.get("completo_ate"):
         return f"números completos até o desdobramento {e['completo_ate']} (lidos em {e.get('em')}); os criados ou renumerados depois podem estar sem o número novo"
     if e.get("menor_id"):
@@ -470,7 +612,9 @@ def _extracao_dos_desdobramentos():
         return "extração dos números: situação não informada"
 
 
-def _registrar_carga(c, datas, rodada):
+def _registrar_carga(c, datas, rodada, das_requisicoes=""):
+    outra = das_requisicoes and das_requisicoes != rodada
+    sem_painel = "totais não conferidos com o painel (dados da rodada não encontrados)" if das_requisicoes and bfontes.pagamentos_do_painel(das_requisicoes) is None else ""
     c.execute("CREATE TABLE pj_carga (base VARCHAR, data_da_base VARCHAR, linhas BIGINT, carregada_em TIMESTAMP, observacao VARCHAR)")
     agora = dt.datetime.now().replace(microsecond=0)
     for t in TABELAS:
@@ -481,6 +625,13 @@ def _registrar_carga(c, datas, rodada):
             com = c.execute("SELECT count(DISTINCT id_processo) FROM pj_desdobramento WHERE numero IS NOT NULL").fetchone()[0]
             obs = f"{_extracao_dos_desdobramentos()}; {com} pastas com número de desdobramento"
             data = f"números: {datas.get('desdobramentos', '?')}; mudanças pela API: {datas.get('desdobramento', '?')}"
+        if t in ("pj_requisicao", "pj_pagamento", "pj_andamento") and outra:
+            obs = f"a rodada {rodada} não guardou estas bases: são as de uma rodada anterior"
+        if t == "pj_pagamento":
+            obs = "; ".join(x for x in (obs, sem_painel, "o mesmo pagamento pode estar também em garantias, quitações e custas: não some entre tabelas") if x)
+        if t == "pj_andamento":
+            n = c.execute("SELECT count(*) FROM pj_andamento WHERE repetido").fetchone()[0]
+            obs = "; ".join(x for x in (obs, f"{n} linhas repetidas no relatório do ProJuris, marcadas em repetido") if x)
         c.execute("INSERT INTO pj_carga VALUES (?, ?, ?, ?, ?)",
                   [t, data, c.execute(f"SELECT count(*) FROM {t}").fetchone()[0], agora, obs])
 
@@ -590,23 +741,35 @@ def carregar():
         arq, datas = arquivos(), {}
         consulta = arq["consulta"].parent.name if "consulta" in arq else "sem rodada do motor"
         for k, v in arq.items():
+            if k == "guardado":
+                continue
             copias = []
             for i, o in enumerate(v if isinstance(v, list) else [v]):
                 datas[k] = dt.datetime.fromtimestamp(o.stat().st_mtime).isoformat(sep=" ", timespec="minutes")
                 copias.append(Path(shutil.copyfile(o, tmp / f"{k}_{i}{'.jsonl.gz' if o.name.endswith('.gz') else o.suffix}")))
             arq[k] = copias if isinstance(v, list) else copias[0]
+        guardado = arq.pop("guardado")
+        if guardado is None and "pj_requisicao" in connection.introspection.table_names():
+            with connection.cursor() as cur:
+                cur.execute("SELECT count(*) FROM pj_requisicao")
+                if cur.fetchone()[0]:
+                    raise ConferenciaFalhou("sumiu a cópia das requisições e andamentos da rodada: as tabelas ficariam vazias")
+        arq["rodada_das_requisicoes"] = (guardado or {}).get("rodada", "")
+        arq["linhas_guardadas"] = (guardado or {}).get("linhas", {})
+        for n, t in (("requisicao", "requisicoes_financeiras"), ("andamento", "andamentos")):
+            datas[n] = f"{guardado['datas'][t]} (rodada {guardado['rodada']})" if guardado else "ainda não guardada: entra na próxima atualização do painel"
         datas["consulta"] = consulta  # a rodada de onde vieram os números, que pode não ser a do banco do dinheiro
         c = duckdb.connect(str(tmp / "base.duckdb"))
         c.execute(f"SET memory_limit='900MB'; SET threads=2; SET temp_directory='{(tmp / 'd').as_posix()}'")
         rodada = _ler_banco(c)  # solta as tabelas do banco do dinheiro antes da parte demorada
         montar(c, arq)
-        _registrar_carga(c, datas, rodada)
+        _registrar_carga(c, datas, rodada, arq["rodada_das_requisicoes"])
         pg = connection.vendor == "postgresql"
         with transaction.atomic(), connection.cursor() as cur:
             if pg:
                 cur.execute("SET LOCAL lock_timeout = '150s'")  # outra carga destas tabelas leva uns 90 s
                 cur.execute("SET LOCAL statement_timeout = '300s'")
-            _gravar(cur, c, pg)
+            _gravar(cur, c, pg, tmp)
             conf = conferir(cur, c, arq)
             if (agora := _rodada_no_banco()) != rodada:  # outra rodada trocou o banco do dinheiro: a carga dela vem em seguida
                 raise ConferenciaFalhou(f"a rodada {agora} entrou no banco durante a carga da {rodada}")
@@ -614,8 +777,9 @@ def carregar():
             if ruins:
                 raise ConferenciaFalhou("não bateu: " + "; ".join(ruins), {k: conf[k] for k in ruins})
             if pg:
-                for t in TABELAS:
+                for t in [*TABELAS, *RESUMOS]:
                     cur.execute(f"ANALYZE {t}")
+                _trocar(cur)
         return {"rodada": rodada, "conferencia": conf}
     finally:
         if c is not None:
