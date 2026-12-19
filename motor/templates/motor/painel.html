@@ -8,13 +8,14 @@
     {% if rodada %}
     <div class="suave" style="font-size:13px;margin-top:4px">
       Versão {% if versao == "interna" %}interna (com casos){% else %}externa, só com totais (sem dados por caso, sem filtros){% endif %}
-      · gerado em {{ gerado }}
+      · {% if andamento.pronto_em %}<b>painel de {{ andamento.pronto_dia }} {{ andamento.pronto_em }}</b>{% else %}gerado em {{ gerado }}{% endif %}
       · data das bases: {% for nome, data in datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}
     </div>
     {% endif %}
   </div>
   {% if rodada and perms.contas.exportar %}<a class="botao" href="{% url 'motor:painel_baixar' %}?rodada={{ rodada|urlencode }}">Baixar HTML</a>{% endif %}
 </div>
+<div style="padding:0 20px 8px">{% include "motor/_andamento.html" %}{% if rodada %}{% include "motor/_mudancas.html" %}{% endif %}</div>
 {% if rodada %}
 <iframe sandbox="allow-scripts allow-downloads allow-popups" src="{% url 'motor:painel_conteudo' %}?rodada={{ rodada|urlencode }}" title="Painel gerencial" style="width:100%;height:calc(100vh - 170px);min-height:600px;border:0;border-top:1px solid var(--linha);background:#fff"></iframe>
 {% else %}

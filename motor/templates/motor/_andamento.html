@@ -1,0 +1,18 @@
+<p class="aviso" id="andamento"{% if not andamento.fase %} hidden{% endif %} data-rodada="{{ andamento.rodada }}" data-url="{% url 'motor:andamento' %}">{{ andamento.texto }}</p>
+<script>
+(function(){
+  var p = document.getElementById('andamento');
+  function ver(){
+    fetch(p.dataset.url, {credentials: 'same-origin', cache: 'no-store'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+      if (!d) return;
+      if (d.rodada && d.rodada !== p.dataset.rodada){
+        p.hidden = false; p.textContent = 'Painel novo pronto, de ' + d.pronto_em + '. ';
+        var a = document.createElement('a'); a.href = location.pathname; a.textContent = 'Abrir o painel novo'; p.appendChild(a);
+        return;  // pronto: para de perguntar
+      }
+      p.hidden = !d.fase; p.textContent = d.texto; setTimeout(ver, 20000);
+    }).catch(function(){ setTimeout(ver, 60000); });
+  }
+  setTimeout(ver, 20000);
+})();
+</script>
