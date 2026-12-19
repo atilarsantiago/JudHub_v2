@@ -18,7 +18,7 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
-from motor import atualizacao, exportar, fontes, projuris_api
+from motor import atualizacao, base_projuris, exportar, fontes, projuris_api
 from motor.models import Conferencia, Fonte
 
 PASSO_S = 60
@@ -131,6 +131,8 @@ class Command(BaseCommand):
             if (atualizacao.ler_trava() or {}).get("codigo") == self._trava_presa:
                 return
             self._trava_presa = None
+        if base_projuris.carregando():  # a carga das tabelas pj_* da rodada que acabou (1 a 2 min): a próxima passada cuida do resto
+            return
         agora = timezone.now()
         if self.rotina and rotina_devida(agora) and atualizacao.ler_pedido() is None:  # rodada das 05:00: um pedido como o do botão
             if projuris_api.releitura_em_curso() and timezone.localtime(agora).time() < ESPERA_RELEITURA_ATE:

@@ -13,7 +13,8 @@ ou dois minutos. O painel não espera por ela e não é afetado se ela falhar. A
 python manage.py carregar_base_projuris
 ```
 
-A carga refaz tudo numa transação. Se a conferência não passar, ou se outra atualização entrar no meio, fica a carga
+A carga refaz tudo numa transação: um relatório que consulte estas tabelas durante a troca (cerca de 1 minuto) espera por
+ela. Permissão dada à mão numa tabela se perde na troca, e visão criada por fora sobre elas faz a carga falhar. Se a conferência não passar, ou se outra atualização entrar no meio, fica a carga
 anterior.
 
 ## Tabelas

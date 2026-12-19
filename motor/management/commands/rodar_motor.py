@@ -200,7 +200,9 @@ class Command(BaseCommand):
             finally:
                 if trava is not None:
                     atualizacao.soltar(trava)
-        if res_banco and res_banco.get("carregado"):  # tabelas pj_*: depois de tudo, em outro processo; falha lá não muda a rodada
+        if not (res_banco and res_banco.get("carregado")):
+            base_projuris.anotar_resultado(pasta.name, situacao="falhou", erro="o banco do dinheiro não foi carregado nesta atualização")
+        else:  # tabelas pj_*: depois de tudo, em outro processo; falha lá não muda a rodada
             try:
                 base_projuris.iniciar_depois_da_rodada(pasta)
             except Exception as e:
