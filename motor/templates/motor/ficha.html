@@ -26,19 +26,22 @@
 
   {% if banco %}
   <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">Dinheiro do processo</h3>
+    {% if banco.outra_rodada %}<p class="aviso">Estas tabelas ainda não são as da última atualização: foram carregadas em {{ banco.carregada_em }}. Logo depois de uma atualização, espere alguns minutos e abra de novo.</p>{% endif %}
     {% if banco.resumo %}
     <div style="overflow-x:auto"><table class="tabela">
-      <thead><tr><th>Origem</th><th>Tipo</th><th>Ligado</th><th>Ligável</th><th>Sem ligação</th></tr></thead>
-      <tbody>{% for r in banco.resumo %}<tr><td>{{ r.origem }}</td><td>{{ r.tipo }}</td>{% for v, n in r.grupos %}<td>{% if n %}{{ v }} <span class="suave">({{ n }})</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      <thead><tr><th>Origem</th><th>Tipo</th><th>Ligado</th><th>Ligável</th><th>Sem ligação</th><th>O painel conta</th></tr></thead>
+      <tbody>{% for r in banco.resumo %}<tr><td>{{ r.origem }}</td><td>{{ r.tipo }}</td>{% for v, n in r.grupos %}<td>{% if n %}{{ v }} <span class="suave">({{ n }})</span>{% endif %}</td>{% endfor %}<td>{% if r.confere %}{{ r.painel }}{% else %}<span class="suave">não se aplica</span>{% endif %}</td></tr>{% endfor %}</tbody>
     </table></div>
-    <p class="suave" style="font-size:12px">Ligado: certo, pelo ProJuris ou pelo documento do banco. Ligável: ligação provável, por inferência ou pelo universo da judicialização.
-      Sem ligação: aviso do banco com número deste processo que ainda não tem pasta. Não some linhas diferentes: o banco e o ProJuris mostram o mesmo dinheiro,
+    <p class="suave" style="font-size:12px">Ligado: a pasta está no próprio lançamento do ProJuris ou foi achada pelo documento ou número do aviso do banco.
+      Ligável: ligação provável, a conferir (por inferência, pelo universo da judicialização ou por número digitado com erro).
+      Sem ligação: aviso do banco com um número deste processo, mas sem pasta.
+      O painel conta: a parte das garantias e liberações que o cálculo do painel usa, antes dos filtros de data e de condenação dele; o resto pode repetir outro lançamento ou ser de um tipo que ele não usa. Não some linhas diferentes: o banco e o ProJuris mostram o mesmo dinheiro,
       e o mesmo pagamento pode estar em mais de uma origem. Entre parênteses, quantos valores.</p>
     {% else %}<p class="suave">Nenhum valor deste processo entra em soma.</p>{% endif %}
     {% if banco.dinheiro.linhas %}<details><summary>{{ banco.dinheiro.titulo }} ({{ banco.dinheiro.linhas|length }})</summary>{% include "motor/_tabela.html" with t=banco.dinheiro %}</details>{% endif %}
   </div>
   <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">{{ banco.linha.titulo }}</h3>
-    <p class="suave" style="font-size:12px">Andamentos e valores juntos, do mais novo para o mais antigo. Tabelas do ProJuris carregadas em {{ banco.carregada_em }}.{% if banco.cortada %} Faltam {{ banco.cortada }} linhas, as mais antigas.{% endif %}</p>
+    <p class="suave" style="font-size:12px">Andamentos e valores juntos, do mais novo para o mais antigo. O andamento realizado aparece no dia em que aconteceu. Tabelas carregadas em {{ banco.carregada_em }}.{% if banco.cortada %} Faltam {{ banco.cortada }} linhas, as mais antigas.{% endif %}</p>
     <div style="max-height:520px;overflow-y:auto">{% include "motor/_tabela.html" with t=banco.linha %}</div>
   </div>
   <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">{{ banco.numeros.titulo }}</h3>{% include "motor/_tabela.html" with t=banco.numeros %}</div>

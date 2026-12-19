@@ -108,7 +108,12 @@ setor com o painel gerencial da mesma rodada e avisa se não baterem.
 ## Busca e ficha do processo
 
 - Menu **Busca de processos**. Digite o número do processo (com ou sem pontuação), a pasta ou parte do número, com pelo menos 3 dígitos. Nomes não são aceitos.
-- A ficha junta: ProJuris (posição oficial), liminares como estão no painel, bloqueios e liberações, últimos andamentos, PBL e planilha da Judicialização. Quando as fontes divergem, vale o ProJuris.
+- A ficha junta: ProJuris (posição oficial), liminares como estão no painel, todo o dinheiro do processo, a linha do tempo (andamentos e valores),
+  os números ligados à pasta, requisições, PBL e planilha da Judicialização.
+- O dinheiro vem separado em **Ligado**, **Ligável** (ligação provável, a conferir) e **Sem ligação** (aviso do banco com número do processo, sem pasta), e
+  mostra quanto das garantias e liberações o painel conta. Vem das tabelas do ProJuris ([BASE_PROJURIS.md](BASE_PROJURIS.md)); se elas não tiverem a pasta ou não
+  responderem, a ficha mostra as tabelas de antes.
+- Quando as fontes divergem, vale o ProJuris.
 - Cada busca (só os dígitos) e cada ficha aberta ficam no registro de auditoria.
 
 ## Atualizar os dados
