@@ -10,13 +10,13 @@
     <input type="text" name="q" value="{{ termo }}" placeholder="número do processo, pasta ou parte do número" autofocus style="margin:0" maxlength="40" inputmode="numeric">
     <button type="submit">Buscar</button>
   </form>
-  <p class="suave" style="font-size:13px">Com ou sem pontuação. Procura no ProJuris, na PBL, na planilha da Judicialização e nos casos do painel.</p>
+  <p class="suave" style="font-size:13px">Com ou sem pontuação. Procura no ProJuris, na PBL, na planilha da Judicialização e nos casos do painel. O número de um desdobramento ou de origem leva ao processo da pasta.</p>
   {% if erro %}<p class="erro">{{ erro }}</p>{% endif %}
   {% if resultados is not None %}
     {% if resultados %}
     <table class="tabela">
       <thead><tr><th>Processo</th><th>Pasta</th><th>Onde aparece</th></tr></thead>
-      <tbody>{% for r in resultados %}<tr><td>{% if abre_ficha %}<a href="{% url 'motor:ficha' r.chave %}">{{ r.numero }}</a>{% else %}{{ r.numero }}{% endif %}</td><td>{{ r.pastas }}</td><td>{{ r.fontes }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for r in resultados %}<tr><td>{% if abre_ficha %}<a href="{% url 'motor:ficha' r.chave %}">{{ r.numero }}</a>{% else %}{{ r.numero }}{% endif %}{% if r.por %}<br><span class="suave" style="font-size:12px">achado pelo {{ r.por }}</span>{% endif %}</td><td>{{ r.pastas }}</td><td>{{ r.fontes }}</td></tr>{% endfor %}</tbody>
     </table>
     {% if mais %}<p class="suave">Mostrando os 50 primeiros. Digite mais números para afunilar.</p>{% endif %}
     {% else %}<p>Nenhum processo encontrado.</p>{% endif %}

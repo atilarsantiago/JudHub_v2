@@ -30,6 +30,32 @@ def _em(valores):
     return "(" + ", ".join(["%s"] * len(valores)) + ")"
 
 
+MIN_PARTE = 5  # parte do número: com menos dígitos viria quase tudo
+LIMITE_BUSCA = 200
+
+
+def pastas_do_numero(digitos):
+    """[{pasta, numero, papel, como_ligou, exato}] das pastas que têm este número (inteiro, ou parte dele) além do número atual:
+    desdobramento, origem, número da PBL ou da planilha. [] se não há, ou se o banco novo não responde (a busca segue sem isto)."""
+    if not digitos:
+        return []
+    parte = len(digitos) >= MIN_PARTE
+    try:
+        with transaction.atomic(), connection.cursor() as cur:
+            if connection.vendor == "postgresql":
+                cur.execute("SET LOCAL statement_timeout = '5s'")
+                cur.execute("SET LOCAL lock_timeout = '3s'")
+            return _linhas(cur, f"""SELECT p.pasta, x.numero, x.papel, x.como_ligou, (x.numero = %s) AS exato FROM pj_pasta_numero x
+                JOIN pj_pasta p ON p.id_processo = x.id_processo
+                WHERE x.numero {"LIKE" if parte else "="} %s AND x.papel <> 'atual' AND p.pasta IS NOT NULL
+                  AND (p.numero_atual IS NULL OR x.numero <> p.numero_atual)
+                ORDER BY (x.numero = %s) DESC, x.numero, p.pasta, CASE x.papel WHEN 'desdobramento' THEN 1 WHEN 'origem' THEN 2 ELSE 3 END, x.papel
+                LIMIT {LIMITE_BUSCA}""", [digitos, f"%{digitos}%" if parte else digitos, digitos])
+    except Error as e:
+        log.warning("busca sem o banco novo: %s", type(e).__name__)
+        return []
+
+
 def ler(chave, pastas):
     """{carregada_em, numeros, dinheiro, resumo, linha, total_da_linha, requisicoes} do processo (chave = só dígitos) e das pastas
     dele, ou None."""

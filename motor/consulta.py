@@ -262,6 +262,24 @@ def buscar(con, termo, limite=50):
     return linhas[:limite], len(linhas) > limite
 
 
+def por_outro_numero(con, achados, ja):
+    """Linhas do índice das pastas achadas por outro número (ficha_banco.pastas_do_numero), na mesma ordem, com o número que
+    levou a cada uma. Fica de fora o processo que a busca já trouxe (ja) e a pasta que não está nesta base."""
+    pastas = sorted({a["pasta"] for a in achados})
+    if not pastas:
+        return []
+    marcas = ", ".join("?" * len(pastas))
+    linhas = _dicts(con.execute(f"""SELECT DISTINCT p.pasta AS pasta_achada, i.* FROM processos p JOIN indice i ON i.chave = p.chave
+                                    WHERE p.pasta IN ({marcas}) ORDER BY p.pasta, i.chave""", pastas))
+    r, vistos = [], set(ja)
+    for a in achados:
+        for lin in linhas:
+            if lin["pasta_achada"] == a["pasta"] and lin["chave"] not in vistos:
+                vistos.add(lin["chave"])
+                r.append({**lin, "exato": bool(a["exato"]), "por": a})
+    return r
+
+
 def _dicts(cur):
     nomes = [x[0] for x in cur.description]
     return [dict(zip(nomes, r)) for r in cur.fetchall()]

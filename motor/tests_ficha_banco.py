@@ -8,6 +8,7 @@ from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 
+from auditoria.models import RegistroAuditoria
 from motor import base_projuris as bp
 from motor import busca_views, consulta, ficha_banco
 from motor import tests as tm
@@ -23,12 +24,16 @@ class FichaBancoTest(TestCase):
         bp.carregar()
         self.chave = tbp._n(1)
 
-    def _abrir(self, nome="2026-12-16_090000_1"):
+    def _rodada(self, nome):
         pasta = tm._rodada_de_teste(settings.PASTA_DADOS, nome)
         import duckdb
         with duckdb.connect(str(pasta / consulta.ARQUIVO)) as c:
             c.execute("INSERT INTO indice VALUES (?, ?, '11', true, false, false, false)", [self.chave, self.chave])
             c.execute("INSERT INTO processos VALUES (?, '11', ?)", [self.chave, self.chave])
+        return pasta
+
+    def _abrir(self, nome="2026-12-16_090000_1"):
+        pasta = self._rodada(nome)
         self.client.force_login(tm._usuario("f_" + nome[-1], tm.ANALISTA))
         with mock.patch.object(busca_views, "_rodada", return_value=pasta):
             r = self.client.get(reverse("motor:ficha", args=[self.chave]))
@@ -134,3 +139,45 @@ class FichaBancoTest(TestCase):
         with connection.cursor() as c:
             bp._apagar(c)
         self.assertIsNone(ficha_banco.ler(self.chave, ["11"]))
+
+    def _buscar(self, termo, nome, perfil=tm.ANALISTA):
+        pasta = self._rodada(nome)
+        self.client.force_login(tm._usuario("b_" + nome[-1], perfil))
+        with mock.patch.object(busca_views, "_rodada", return_value=pasta):
+            return self.client.get(reverse("motor:busca") + "?q=" + termo)
+
+    def test_busca_pelo_numero_do_desdobramento(self):
+        outro = next(n["numero"] for n in ficha_banco.ler(self.chave, ["11"])["numeros"] if n["papel"] == "desdobramento" and n["numero"] != self.chave)
+        r = self._buscar(outro, "2026-12-16_090000_1")
+        self.assertContains(r, reverse("motor:ficha", args=[self.chave]), count=1)
+        self.assertContains(r, f"achado pelo desdobramento {busca_views._mascara(outro)}")
+        reg = RegistroAuditoria.objects.get(evento=RegistroAuditoria.Evento.BUSCA)
+        self.assertEqual((reg.detalhe["termo"], reg.detalhe["resultados"]), (outro, 1))
+        # o número do próprio processo não é "achado por" nada, e o processo aparece uma vez só
+        r = self._buscar(self.chave, "2026-12-16_090000_2")
+        self.assertContains(r, reverse("motor:ficha", args=[self.chave]), count=1)
+        self.assertNotContains(r, "achado pelo")
+        # parte do número: só a partir de 5 dígitos
+        self.assertEqual({a["pasta"] for a in ficha_banco.pastas_do_numero(outro[2:9])}, {"11"})
+        self.assertFalse(any(a["exato"] for a in ficha_banco.pastas_do_numero(outro[2:9])))
+        self.assertEqual(ficha_banco.pastas_do_numero(outro[5:9]), [])
+        # sem o banco novo, a busca segue como antes
+        with connection.cursor() as c:
+            bp._apagar(c)
+        self.assertContains(self._buscar(outro, "2026-12-16_090000_3"), "Nenhum processo encontrado")
+
+    def test_busca_sem_permissao_nao_consulta(self):
+        with mock.patch.object(ficha_banco, "pastas_do_numero") as m:
+            self.assertEqual(self._buscar(self.chave, "2026-12-16_090000_4", tm.GESTAO).status_code, 403)
+        m.assert_not_called()
+
+    def test_busca_sem_dados_pessoais_acha_sem_abrir_a_ficha(self):
+        outro = next(n["numero"] for n in ficha_banco.ler(self.chave, ["11"])["numeros"] if n["papel"] == "desdobramento" and n["numero"] != self.chave)
+        u = tm._usuario("b_so", None)
+        u.user_permissions.add(Permission.objects.get(codename="buscar_processos"))
+        pasta = self._rodada("2026-12-16_090000_5")
+        self.client.force_login(u)
+        with mock.patch.object(busca_views, "_rodada", return_value=pasta):
+            r = self.client.get(reverse("motor:busca") + "?q=" + outro)
+        self.assertContains(r, "achado pelo desdobramento")
+        self.assertNotContains(r, reverse("motor:ficha", args=[self.chave]))
