@@ -47,7 +47,8 @@ número de desdobramento aqui pode ter um lá. `pj_carga` diz até onde a extra�
 - Garantia: `data` é a de inclusão (início da vigência), a mesma do motor. `cadastrada_em` é quando entrou no ProJuris: há
   cadastros em massa muito depois.
 - Liberação: data da liberação. Quitação: data do pagamento. Custa: data do pagamento ou, sem ela, do lançamento.
-- `data_a_conferir`: data futura ou anterior a 1980, erro de digitação no ProJuris. O valor continua na soma; a data fica como está.
+- `data_a_conferir`: data futura ou anterior a 1980, erro de digitação no ProJuris (nos avisos do banco, data futura ou vazia). O valor
+  continua na soma; a data fica como está.
 
 ## Dinheiro: o que entra em soma
 
@@ -80,8 +81,13 @@ Nas visões, `ligacao` e `camada` separam o certo do provável: `ligado`, `ligad
 
 **Garantias: `soma` não é o número do painel.** Aqui entram também seguro, endosso de seguro e depósito recursal, e o depósito
 judicial que repete um bloqueio, que o motor tira. Em 18/12/2026, só bloqueio, depósito judicial e penhora somavam R$ 7,17 bi
-aqui e R$ 4,37 bi no motor. Para o número do motor, filtre `no_motor`, que marca cada garantia e liberação que ele conta. O motor
-guarda a condenação à parte: veja `classificacao`.
+aqui e R$ 4,37 bi no motor. `no_motor` marca cada garantia e liberação que o motor conta (também em `pj_dinheiro`). O painel mostra só
+as de liminar, de 2022 em diante; a condenação fica à parte. Para chegar ao número do painel:
+
+```sql
+SELECT count(*), sum(valor) FROM pj_garantia
+ WHERE no_motor AND data >= '2022-01-01' AND upper(coalesce(classificacao, '')) NOT LIKE 'CONDENA%';
+```
 
 **Quitações desde 2024:** os pagamentos passaram a ser registrados nas requisições financeiras, que ainda não estão aqui.
 

@@ -64,20 +64,20 @@ INDICES = [("pj_pasta", "pasta"), ("pj_pasta", "numero_atual"), ("pj_pasta_numer
            ("pj_liberacao", "id_processo, data"), ("pj_liberacao", "id_garantia"), ("pj_quitacao", "id_processo, data_pagamento"),
            ("pj_custa", "id_processo, data"), ("pj_banco", "tipo, data"), ("pj_banco", "documento"), ("pj_banco", "numero_lido"),
            ("pj_banco_pasta", "id_processo")]
-_PROPRIO = "'ligado' AS ligacao, 0 AS camada, {0}.valor AS valor_inteiro, 1 AS fracao"
+_PROPRIO = "CASE WHEN {0}.id_processo IS NULL THEN 'não ligado' ELSE 'ligado' END AS ligacao, 0 AS camada, {0}.valor AS valor_inteiro, 1 AS fracao, {1} AS no_motor"
 VISOES = {
     # uma linha por valor e pasta. Some sempre dentro de uma origem e de um tipo: banco e ProJuris são duas visões do mesmo dinheiro
     "pj_dinheiro": f"""
         SELECT 'garantia' AS origem, g.id_garantia AS id_origem, g.id_processo, g.tipo, g.data, g.data_a_conferir, g.valor, g.soma,
-            g.motivo_fora, g.como_ligou, {_PROPRIO.format("g")} FROM pj_garantia g
+            g.motivo_fora, g.como_ligou, {_PROPRIO.format("g", "g.no_motor")} FROM pj_garantia g
         UNION ALL SELECT 'liberação', l.id_liberacao, l.id_processo, l.motivo, l.data, l.data_a_conferir, l.valor, l.soma,
-            l.motivo_fora, l.como_ligou, {_PROPRIO.format("l")} FROM pj_liberacao l
+            l.motivo_fora, l.como_ligou, {_PROPRIO.format("l", "l.no_motor")} FROM pj_liberacao l
         UNION ALL SELECT 'quitação', q.id_quitacao, q.id_processo, q.tipo, q.data_pagamento, q.data_a_conferir, q.valor, q.soma,
-            q.motivo_fora, q.como_ligou, {_PROPRIO.format("q")} FROM pj_quitacao q
+            q.motivo_fora, q.como_ligou, {_PROPRIO.format("q", "false")} FROM pj_quitacao q
         UNION ALL SELECT 'custa', c.id_custa, c.id_processo, c.tipo, coalesce(c.data_pagamento, c.data), c.data_a_conferir, c.valor, c.soma,
-            c.motivo_fora, c.como_ligou, {_PROPRIO.format("c")} FROM pj_custa c
-        UNION ALL SELECT 'banco', b.id_lancamento, p.id_processo, b.tipo, b.data, b.data IS NULL, b.valor * coalesce(p.fracao, 1), b.soma,
-            CASE WHEN b.soma THEN '' ELSE 'repete um desbloqueio' END, b.como_ligou, b.ligacao, b.camada, b.valor, coalesce(p.fracao, 1)
+            c.motivo_fora, c.como_ligou, {_PROPRIO.format("c", "false")} FROM pj_custa c
+        UNION ALL SELECT 'banco', b.id_lancamento, p.id_processo, b.tipo, b.data, (b.data IS NULL OR b.data > CURRENT_DATE), b.valor * coalesce(p.fracao, 1), b.soma,
+            CASE WHEN b.soma THEN '' ELSE 'repete um desbloqueio' END, b.como_ligou, b.ligacao, b.camada, b.valor, coalesce(p.fracao, 1), b.soma
           FROM pj_banco b LEFT JOIN pj_banco_pasta p ON p.id_lancamento = b.id_lancamento""",
     "pj_dinheiro_por_pasta": """
         SELECT p.pasta, p.numero_atual, p.natureza, d.origem, d.tipo, d.ligacao, count(*) AS quantidade, sum(d.valor) AS valor,
@@ -136,6 +136,12 @@ def _estranha(data):
     return f"coalesce({data} > current_date OR {data} < DATE '1980-01-01', false)"
 
 
+def _chave(texto):
+    """Texto comparável entre a base crua e o banco do dinheiro: sem acento (que vem trocado), sem caixa, espaço simples."""
+    return f"trim(regexp_replace(lower(regexp_replace({texto}, '[^ -~]', '', 'g')), ' +', ' ', 'g'))"
+
+
+CONDENACAO = "CASE WHEN upper(coalesce({0}, '')) LIKE 'CONDENA%' THEN ' · condenação' ELSE '' END"
 SEM_PASTA = ("p.id_processo IS NULL", "a pasta ainda não está na base de processos")
 
 
@@ -215,7 +221,8 @@ def _dinheiro(c, arq):
     fim = f"""{_estranha('"data"')} data_a_conferir, motivo_fora = '' soma"""
     ligou = f"CASE WHEN id_processo IS NULL THEN '' ELSE '{DIRETO}' END como_ligou"
     # data da garantia: a de inclusão (início da vigência), a mesma que o motor usa
-    c.execute(f"""CREATE TABLE g0 AS SELECT *, {fim}, {ligou} FROM (
+    c.execute(f"""CREATE TABLE g0 AS SELECT *, {fim}, {ligou}, true preferida,
+            {_chave("coalesce(tipo, '') || " + CONDENACAO.format('classificacao'))} chave FROM (
         SELECT {_id('id-processo-garantia')} id_garantia, p.id_processo, {_texto('id-garantia-garantia')} tipo,
             {_texto('id-bloqueio-custom-nome')} classificacao, {_texto('id-tipo-bloqueio-custom-nome')} tipo_bloqueio,
             coalesce({_data('data-inclusao')}, {_data('data-cadastro')}) "data",
@@ -227,14 +234,17 @@ def _dinheiro(c, arq):
     # liberação: as regras do motor (nucleo/regras.py, sql_liberacoes_validas, e gerencial_dados.py, _LQ0). Vale a marcada como
     # liberada (a transferência para depósito judicial vale com qualquer marca), limitada ao valor da garantia
     c.execute(f"""CREATE TABLE l0 AS SELECT *, {fim},
-            CASE WHEN id_processo IS NULL THEN '' ELSE 'pela garantia liberada' END como_ligou FROM (
+            CASE WHEN id_processo IS NULL THEN '' ELSE 'pela garantia liberada' END como_ligou,
+            coalesce(g_tipo IN (SELECT DISTINCT replace(detalhe, ' · condenação', '') FROM m_projuris WHERE fonte = 'ProJuris (garantias)'), false) preferida,
+            {_chave("coalesce(motivo, '') || " + CONDENACAO.format('g_classificacao'))} chave FROM (
         SELECT {_id('id-processo-garantia-liberacao')} id_liberacao, g.id_garantia, g.id_processo, {_texto('id-motivo-liberacao-motivo-lib')} motivo,
             {_data('data-liberacao')} "data", {_data('data-cadastro')} cadastrada_em, {_reais('valor-resgatado')} valor_lancado,
-            least({_reais('valor-resgatado')}, g.valor) valor, g.liberada,
+            least({_reais('valor-resgatado')}, g.valor) valor, g.liberada, g.tipo g_tipo, g.classificacao g_classificacao,
             {_fora('valor-resgatado',
                    ("g.id_garantia IS NULL", 'a garantia ainda não está na base de garantias'),
                    ("g.id_processo IS NULL", SEM_PASTA[1]),
                    ("g.motivo_fora LIKE 'duplicidade%' OR g.motivo_fora LIKE 'estornada%'", 'a garantia é duplicidade ou estorno no ProJuris'),
+                   ("coalesce(g.valor, 0) <= 0", 'a garantia está sem valor'),
                    ("g.valor >= " + str(LIMITE), 'a garantia tem valor de R$ 50 milhões ou mais (a conferir)'),
                    ("NOT g.liberada AND coalesce(\"id-motivo-liberacao-motivo-lib\", '') NOT LIKE 'Transfer%'",
                     'sem a marca de liberada no ProJuris'))} motivo_fora
@@ -253,13 +263,19 @@ def _dinheiro(c, arq):
             {_reais('valor-devido')} valor_devido, {_reais('valor-realizado')} valor, pago = 'T' paga,
             {_fora('valor-realizado', SEM_PASTA, ("pago IS DISTINCT FROM 'T'", 'não paga'))} motivo_fora
         FROM {_ler(arq['lancamento'])} x {pasta})""")
-    # no_motor: a garantia ou liberação que o motor conta (mesma pasta, valor e data no banco do dinheiro)
-    for de, para, chave, fonte in (("g0", "pj_garantia", "id_garantia", "garantias"), ("l0", "pj_liberacao", "id_liberacao", "liberações")):
-        c.execute(f"""CREATE TABLE {para} AS SELECT x.* EXCLUDE (pasta, k), coalesce(x.k <= m.n, false) no_motor
-            FROM (SELECT t.*, p.pasta, row_number() OVER (PARTITION BY p.pasta, t.valor, t."data", t.soma ORDER BY t.{chave}) k
+    # no_motor: a garantia ou liberação que o motor conta (mesma pasta, valor, data, tipo ou motivo e condenação no
+    # banco do dinheiro). Iguais em tudo, vale a de tipo que o motor conta e depois a mais antiga
+    for de, para, chave, fonte, detalhe, sobra in (
+            ("g0", "pj_garantia", "id_garantia", "garantias", "detalhe", ""),
+            # nas liberações o detalhe é "classe · motivo · condenação": compara do motivo em diante
+            ("l0", "pj_liberacao", "id_liberacao", "liberações", "regexp_replace(detalhe, '^[^·]*·', '')", ", g_tipo, g_classificacao")):
+        c.execute(f"""CREATE TABLE {para} AS SELECT x.* EXCLUDE (pasta, k, chave, preferida{sobra}), coalesce(x.k <= m.n, false) no_motor
+            FROM (SELECT t.*, p.pasta, row_number() OVER (PARTITION BY p.pasta, t.valor, t."data", t.soma, t.chave
+                        ORDER BY t.preferida DESC, t.{chave}) k
                   FROM {de} t LEFT JOIN pj_pasta p USING (id_processo)) x
-            LEFT JOIN (SELECT pasta, CAST(valor AS DECIMAL(38,2)) valor, "data", count(*) n FROM m_projuris
-                  WHERE fonte = 'ProJuris ({fonte})' GROUP BY ALL) m ON x.soma AND m.pasta = x.pasta AND m.valor = x.valor AND m."data" = x."data" """)
+            LEFT JOIN (SELECT pasta, CAST(valor AS DECIMAL(38,2)) valor, "data", {_chave(detalhe)} chave, count(*) n FROM m_projuris
+                  WHERE fonte = 'ProJuris ({fonte})' GROUP BY ALL) m ON x.soma AND m.pasta = x.pasta AND m.valor = x.valor AND m."data" = x."data"
+                AND m.chave = x.chave""")
     # avisos do banco: a mesma classificação e a mesma ligação do banco do dinheiro (dados_dinheiro), copiadas. O "despesamento" do
     # banco é só o que a baixa contábil do mês passa do que está ligado a processo: ganha nome próprio
     c.execute(f"""CREATE TABLE pj_banco AS SELECT id id_lancamento, CASE WHEN tipo = 'despesamento' THEN '{BAIXA}' ELSE tipo END tipo, "data", mes,
@@ -289,11 +305,11 @@ def _ler_banco(c):
         "m_dinheiro": ("id tipo data mes valor natureza documento numero_lido camada ligacao como_ligou soma",
                        "SELECT id, tipo, data, mes, valor, natureza, id_fonte, numero_lido, camada, ligacao, como_ligou, soma "
                        "FROM dados_dinheiro WHERE visao = 'banco'"),
-        "m_projuris": ("fonte pasta valor data", "SELECT fonte, pasta_ligada, valor, data FROM dados_dinheiro WHERE visao <> 'banco'"),
+        "m_projuris": ("fonte pasta valor data detalhe", "SELECT fonte, pasta_ligada, valor, data, coalesce(detalhe_tipo, '') FROM dados_dinheiro WHERE visao <> 'banco'"),
         "m_dinheiro_pasta": ("id pasta fracao", "SELECT id, pasta, fracao FROM dados_dinheiro_pasta")}
     c.execute("""CREATE TABLE m_dinheiro (id BIGINT, tipo VARCHAR, "data" DATE, mes VARCHAR, valor DOUBLE, natureza VARCHAR, documento VARCHAR,
         numero_lido VARCHAR, camada BIGINT, ligacao VARCHAR, como_ligou VARCHAR, soma BOOLEAN)""")
-    c.execute('CREATE TABLE m_projuris (fonte VARCHAR, pasta VARCHAR, valor DOUBLE, "data" DATE)')
+    c.execute('CREATE TABLE m_projuris (fonte VARCHAR, pasta VARCHAR, valor DOUBLE, "data" DATE, detalhe VARCHAR)')
     c.execute("CREATE TABLE m_dinheiro_pasta (id BIGINT, pasta VARCHAR, fracao DOUBLE)")
     with transaction.atomic(), connection.cursor() as cur:
         if connection.vendor == "postgresql":
@@ -421,6 +437,8 @@ def arquivos():
         a["desdobramento"] = api.arq_base("desdobramento")
     nomes = ("desdobramento.parcial.jsonl.gz", "desdobramento-busca.parcial.jsonl.gz")
     a["desdobramentos"] = [p for p in (universo.pasta_extracao() / n for n in nomes) if p.is_file()]
+    if not a["desdobramentos"]:
+        raise ConferenciaFalhou("não achei os arquivos da extração dos desdobramentos: a tabela ficaria quase sem números")
     if universo.ultimo():
         a["universo"] = universo.ultimo()
     rodada = painel.ultima_rodada()
@@ -429,7 +447,7 @@ def arquivos():
     return a
 
 
-DE_ONDE = {"pj_pasta": "processo", "pj_desdobramento": "desdobramentos", "pj_garantia": "garantia", "pj_liberacao": "liberacao-garantia",
+DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "consulta", "pj_desdobramento": "desdobramentos", "pj_garantia": "garantia", "pj_liberacao": "liberacao-garantia",
            "pj_quitacao": "quitacao", "pj_custa": "lancamento"}
 
 
@@ -465,12 +483,14 @@ def carregar():
     c = None
     try:
         arq, datas = arquivos(), {}
+        consulta = arq["consulta"].parent.name if "consulta" in arq else "sem rodada do motor"
         for k, v in arq.items():
             copias = []
             for i, o in enumerate(v if isinstance(v, list) else [v]):
                 datas[k] = dt.datetime.fromtimestamp(o.stat().st_mtime).isoformat(sep=" ", timespec="minutes")
                 copias.append(Path(shutil.copyfile(o, tmp / f"{k}_{i}{'.jsonl.gz' if o.name.endswith('.gz') else o.suffix}")))
             arq[k] = copias if isinstance(v, list) else copias[0]
+        datas["consulta"] = consulta  # a rodada de onde vieram os números, que pode não ser a do banco do dinheiro
         c = duckdb.connect(str(tmp / "base.duckdb"))
         c.execute(f"SET memory_limit='900MB'; SET threads=2; SET temp_directory='{(tmp / 'd').as_posix()}'")
         rodada = _ler_banco(c)  # solta as tabelas do banco do dinheiro antes da parte demorada

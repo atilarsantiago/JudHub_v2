@@ -45,7 +45,8 @@ class BaseProjurisTest(TestCase):
         self.addCleanup(self._apagar)
         bd.carregar(self.banco.p, self.banco.resumo, rodada="r1")
         with connection.cursor() as cur:  # a liberação do banco atual precisa existir na base nova, na mesma pasta
-            cur.execute("UPDATE dados_dinheiro SET pasta_ligada = '11', valor = 5, data = '2026-03-01' WHERE tipo = 'despesamento'")
+            cur.execute("UPDATE dados_dinheiro SET pasta_ligada = '11', valor = 5, data = '2026-03-01', "
+                        "detalhe_tipo = 'despesamento (foi para o adverso) · Alvara' WHERE tipo = 'despesamento'")
         _quadro("processo", [
             {"id-processo": 1, "pasta": "11", "numero-sem-mascara": _n(1), "status": "A", "id-natureza-natureza": "CÃ­vel", "data-cadastro": "2026-01-02 10:00:00.0"},
             {"id-processo": 2, "pasta": "12", "numero-sem-mascara": _n(2), "status": "E"},
@@ -71,7 +72,9 @@ class BaseProjurisTest(TestCase):
             {"id-processo-garantia-liberacao": 23, "id-processo-garantia": 14, "valor-resgatado": "7", "id-motivo-liberacao-motivo-lib": "Alvara", **lib},
             {"id-processo-garantia-liberacao": 24, "id-processo-garantia": 14, "valor-resgatado": "7",
              "id-motivo-liberacao-motivo-lib": "TransferÃªncia - DJO", **lib},
-            {"id-processo-garantia-liberacao": 25, "id-processo-garantia": 777, "valor-resgatado": "9", "id-motivo-liberacao-motivo-lib": "Alvara", **lib}])
+            {"id-processo-garantia-liberacao": 25, "id-processo-garantia": 777, "valor-resgatado": "9", "id-motivo-liberacao-motivo-lib": "Alvara", **lib},
+            # mesma pasta, valor e data da 20, com outro motivo: não é a que o motor conta
+            {"id-processo-garantia-liberacao": 19, "id-processo-garantia": 10, "valor-resgatado": "5", "id-motivo-liberacao-motivo-lib": "Resgate Judicial", **lib}])
         _quadro("quitacao", [
             {"id-processo-quitacao": 30, "id-processo": 1, "valor-pago": "40", "valor-devido": "40", "pago": "T", "estornado": "F", "data-pagamento": "2026-04-01"},
             {"id-processo-quitacao": 31, "id-processo": 1, "valor-pago": "90332201982600.20", "valor-devido": "1", "pago": "T", "estornado": "F"},
@@ -162,6 +165,7 @@ class BaseProjurisTest(TestCase):
         self.assertIn("ainda não está", lib[25][1])
         self.assertIn("ainda não está", g[15][1])
         self.assertEqual(self._um("SELECT id_garantia FROM pj_garantia WHERE id_processo IS NULL"), [(15,)])
+        self.assertEqual({x for x, in self._um("SELECT ligacao FROM pj_dinheiro WHERE origem <> 'banco' AND id_processo IS NULL")}, {"não ligado"})
         # data da garantia: a de inclusão, como no motor, não a do cadastro em massa; a impossível fica marcada
         self.assertEqual([(str(d), bool(x)) for d, x in self._um("SELECT data, data_a_conferir FROM pj_garantia WHERE id_garantia IN (10, 14) ORDER BY id_garantia")],
                          [("2025-02-01", False), ("6201-02-01", True)])
