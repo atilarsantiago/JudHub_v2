@@ -13,7 +13,7 @@ from motor import projuris_api_modificados as md
 from motor import tests_projuris_api as tpa
 from motor.tests_projuris_api import SEN, USU, _resp
 
-AGORA = dt.datetime(2026, 12, 18, 3, 0, 0)
+AGORA = dt.datetime.combine(dt.date.today(), dt.time())  # com dia fixo, as regras de "no máximo N dias" venciam
 
 
 def _t(horas):
