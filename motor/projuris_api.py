@@ -412,12 +412,13 @@ class Cliente:
             pass  # PJ002 ao fechar sessão já fechada, ou fora do ar: não é erro (a sessão expira no ProJuris)
         self.sessao = None
 
-    def pagina(self, servico, start=0, decrescente=False, ordenar=None, limite=None, mod_desde=None):
+    def pagina(self, servico, start=0, decrescente=False, ordenar=None, limite=None, mod_desde=None, inteiro=False):
         """Uma página (até 50) da tabela inteira, em ordem crescente de ID, a partir da posição start.
         Teste ao vivo (17/12/2026): os serviços financeiros IGNORAM o filtro por ID (como os eventos), mas respeitam a
         ordem; o <total> é o da tabela inteira e vem dentro de cada registro.
         mod_desde (datetime.date): só os modificados desse dia em diante (o <total> passa a ser o deles). Teste ao vivo
-        (18/12/2026): o filtro por ULTIMA_MODIFICACAO vale sem o ctx, com a data em DD/MM/AAAA, e ">" exclui o dia."""
+        (18/12/2026): o filtro por ULTIMA_MODIFICACAO vale sem o ctx, com a data em DD/MM/AAAA, e ">" exclui o dia.
+        inteiro: todos os campos, e não só os de CAMPOS."""
         _nao_pausado()  # pausado no meio de uma busca: para aqui (o trecho deste serviço vem de novo na próxima busca)
         self.ultimo_total = None
         ws, ctx, campo, el = SERVICOS[servico]
@@ -450,7 +451,7 @@ class Cliente:
         self.ultimo_total = int(total) if total else None
         regs = [{self._local(c.tag): (c.text or "").strip() for c in r if len(c) == 0 and self._local(c.tag) not in META}
                 for r in regs]
-        if servico in CAMPOS:
+        if servico in CAMPOS and not inteiro:
             regs = [{k: r.get(k, "") for k in CAMPOS[servico]} for r in regs]
         return regs
 
