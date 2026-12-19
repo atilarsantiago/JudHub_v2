@@ -206,6 +206,29 @@ class BaseProjurisTest(TestCase):
         self.assertEqual(self._um("SELECT rodada FROM dados_rodada"), [("r2",)])
         self.assertEqual(self._um("SELECT count(*) FROM pj_garantia"), [(6,)])
 
+    def test_rodada_que_entra_no_meio_da_carga_cancela(self):
+        bp.carregar()
+        with mock.patch.object(bp, "_rodada_no_banco", side_effect=["r1", "r2"]), self.assertRaisesMessage(bp.ConferenciaFalhou, "r2"):
+            bp.carregar()
+        self.assertEqual(self._um("SELECT DISTINCT data_da_base FROM pj_carga WHERE base = 'pj_banco'"), [("r1",)])
+
+    def test_depois_da_rodada(self):
+        pasta = bp.Path(settings.PASTA_DADOS) / "motor" / "r1"
+        pasta.mkdir(parents=True)
+        self.assertIsNone(bp.para_tela(pasta))
+        self.assertIsNone(bp.iniciar_depois_da_rodada(pasta))  # nos testes nunca abre processo (usaria o banco de verdade)
+        with mock.patch("motor.management.commands.carregar_base_projuris._agora", return_value=dt.time(5, 0)):
+            call_command("carregar_base_projuris", "--rodada=r1", stdout=io.StringIO())  # a das 05:00 também carrega
+            self.assertTrue(bp.para_tela(pasta)["carregado"])
+            with mock.patch.object(bp, "carregar", side_effect=ValueError("dado secreto")), self.assertRaises(ValueError):
+                call_command("carregar_base_projuris", "--rodada=r1")
+        self.assertEqual((bp.para_tela(pasta)["carregado"], bp.para_tela(pasta)["erro"]), (False, "ValueError"))
+        with mock.patch.object(bp.connection, "settings_dict", {"NAME": "x"}), mock.patch.object(bp.sys, "argv", ["manage.py", "rodar_motor"]), \
+                mock.patch.dict(bp.os.environ, {"JUDHUB_TRAVA": "t"}), mock.patch.object(bp.subprocess, "Popen") as popen:
+            bp.iniciar_depois_da_rodada(pasta)
+        self.assertEqual(popen.call_args.args[0][2:], ["carregar_base_projuris", "--rodada=r1"])
+        self.assertNotIn("JUDHUB_TRAVA", popen.call_args.kwargs["env"])
+
     def test_comando_respeita_a_rotina(self):
         with mock.patch("motor.management.commands.carregar_base_projuris._agora") as agora:
             agora.return_value = dt.time(5, 0)

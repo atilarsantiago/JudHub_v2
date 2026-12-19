@@ -105,6 +105,7 @@
   <h3>Dados em uso nas telas</h3>
   {% if rodada %}
     <p>Rodada concluída em {{ concluida|date:"d/m/Y H:i"|default:gerado }}. Data das bases: {% for nome, data in datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+    {% if base_projuris %}<p>Tabelas para relatórios (pastas, números e dinheiro do ProJuris): {% if base_projuris.carregado %}atualizadas às {{ base_projuris.quando }}{% else %}<span class="aviso">ficaram com a carga anterior ({{ base_projuris.erro }})</span>{% endif %}.</p>{% endif %}
   {% else %}<p class="suave">Ainda não há rodada pronta.</p>{% endif %}
 </div>
 {% endblock %}

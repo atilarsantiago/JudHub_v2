@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import acompanhamento, atualizacao, banco_dinheiro, consulta, fontes, foto, ia_tabelas, mudancas, painel, pbl_no_motor, projuris_api_motor
+from motor import acompanhamento, atualizacao, banco_dinheiro, base_projuris, consulta, fontes, foto, ia_tabelas, mudancas, painel, pbl_no_motor, projuris_api_motor
 from motor.models import AcompanhamentoRodada
 
 
@@ -200,5 +200,10 @@ class Command(BaseCommand):
             finally:
                 if trava is not None:
                     atualizacao.soltar(trava)
+        if res_banco and res_banco.get("carregado"):  # tabelas pj_*: depois de tudo, em outro processo; falha lá não muda a rodada
+            try:
+                base_projuris.iniciar_depois_da_rodada(pasta)
+            except Exception as e:
+                self.stderr.write(f"aviso: não iniciei a carga da base do ProJuris: {ex.descrever_falha(e)}")
         self.stdout.write(self.style.SUCCESS(f"Motor rodou em {segundos} s. Saída: {saida}"))
         self.stdout.write(json.dumps(tot, ensure_ascii=False, indent=1))

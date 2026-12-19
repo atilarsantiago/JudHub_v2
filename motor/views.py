@@ -11,7 +11,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from auditoria.models import RegistroAuditoria, registrar
 
-from . import atualizacao, mudancas, painel
+from . import atualizacao, base_projuris, mudancas, painel
 
 
 def _versao(user):
@@ -115,7 +115,7 @@ def situacao_dos_dados():
     r = painel.resumo(pasta)
     concluida = r.get("concluida_em", "")
     return {"rodada": pasta.name, "datas_bases": painel.datas_bases(r), "gerado": r.get("resumo_do_motor", {}).get("gerado", ""),
-            "tabelas_ia": r.get("tabelas_ia"), "mudancas": mudancas.para_tela(pasta),
+            "tabelas_ia": r.get("tabelas_ia"), "mudancas": mudancas.para_tela(pasta), "base_projuris": base_projuris.para_tela(pasta),
             "concluida": dt.datetime.fromisoformat(concluida) if concluida else None}
 
 
