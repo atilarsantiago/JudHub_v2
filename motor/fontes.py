@@ -30,6 +30,8 @@ from pathlib import Path
 from django.conf import settings
 from django.utils import timezone
 
+from judhub.desempenho import FilhosEmVelocidadeNormal
+
 from . import execucao as ex
 from .models import Conferencia, Fonte
 
@@ -524,7 +526,8 @@ def converter_planilha(fonte, copia, data_base):
                                 cwd=tmp, env=_ambiente(tmp / "home"), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, encoding="utf-8", errors="replace")
         try:
-            saida, erros = proc.communicate(timeout=LIMITE_CONVERSAO_S)
+            with FilhosEmVelocidadeNormal():
+                saida, erros = proc.communicate(timeout=LIMITE_CONVERSAO_S)
         except subprocess.TimeoutExpired:
             _encerrar_arvore(proc)
             raise RuntimeError(f"a conversão passou de {LIMITE_CONVERSAO_S // 60} minutos e foi interrompida")

@@ -19,6 +19,7 @@ from pathlib import Path
 import pandas as pd
 from django.core.management.base import BaseCommand, CommandError
 
+from judhub.desempenho import FilhosEmVelocidadeNormal
 from motor import atualizacao
 from motor import execucao as ex
 from motor import projuris_api as api
@@ -117,9 +118,10 @@ class Command(BaseCommand):
             copia = tmp / "prontas"
             montar_copia(prontas, copia, convertidas, data_nome, ate)
             self.stdout.write(f"Motor com as prontas ({prontas})...")
-            _, s1 = ex.rodar(ex.SCRIPT_APP, tmp / "prontas.json", hist, tmp, prontas=prontas)
-            self.stdout.write(f"  {s1} s. Motor com a base da API ({'hoje' if hoje else 'congelada em ' + data_ref})...")
-            _, s2 = ex.rodar(ex.SCRIPT_APP, tmp / "api.json", hist, tmp, prontas=copia)
+            with FilhosEmVelocidadeNormal():
+                _, s1 = ex.rodar(ex.SCRIPT_APP, tmp / "prontas.json", hist, tmp, prontas=prontas)
+                self.stdout.write(f"  {s1} s. Motor com a base da API ({'hoje' if hoje else 'congelada em ' + data_ref})...")
+                _, s2 = ex.rodar(ex.SCRIPT_APP, tmp / "api.json", hist, tmp, prontas=copia)
             self.stdout.write(f"  {s2} s. Comparando...")
             a = json.loads((tmp / "prontas.json").read_text(encoding="utf-8"))
             b = json.loads((tmp / "api.json").read_text(encoding="utf-8"))

@@ -15,6 +15,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from auditoria.models import RegistroAuditoria, registrar
+from judhub.desempenho import FilhosEmVelocidadeNormal
 from motor import execucao as ex
 
 
@@ -40,9 +41,10 @@ class Command(BaseCommand):
             tmp = ex.criar_tmp("teste_de_ouro")
             self.stdout.write("Rodando o motor do FarolJud...")
             # os dois lados leem as mesmas bases: as prontas da consolidação (o original sempre lê as dele)
-            res_app, seg_app = ex.rodar(ex.SCRIPT_APP, tmp / "judhub.json", hist, tmp, prontas=ex.prontas_da_consolidacao())
-            self.stdout.write(f"  {seg_app} s. Rodando o script original...")
-            res_ori, seg_ori = ex.rodar(original, tmp / "original.json", hist, tmp, prontas=ex.prontas_da_consolidacao())
+            with FilhosEmVelocidadeNormal():
+                res_app, seg_app = ex.rodar(ex.SCRIPT_APP, tmp / "judhub.json", hist, tmp, prontas=ex.prontas_da_consolidacao())
+                self.stdout.write(f"  {seg_app} s. Rodando o script original...")
+                res_ori, seg_ori = ex.rodar(original, tmp / "original.json", hist, tmp, prontas=ex.prontas_da_consolidacao())
             self.stdout.write(f"  {seg_ori} s. Comparando...")
             app = json.loads((tmp / "judhub.json").read_text(encoding="utf-8"))
             ori = json.loads((tmp / "original.json").read_text(encoding="utf-8"))

@@ -7,6 +7,8 @@ import sys
 
 def main():
     """Run administrative tasks."""
+    from judhub.desempenho import velocidade_normal
+    velocidade_normal()  # sem isto, o Windows pode pôr em modo de economia o que roda sem janela
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "judhub.settings")
     try:
         from django.core.management import execute_from_command_line
