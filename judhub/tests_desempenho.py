@@ -5,6 +5,7 @@ import time
 import unittest
 from unittest import mock
 
+import psutil
 from django.test import SimpleTestCase
 
 from judhub import desempenho
@@ -42,6 +43,11 @@ class DesempenhoTest(SimpleTestCase):
                 while _economia(p.pid) != (1, 0) and time.monotonic() < fim:
                     time.sleep(0.05)
                 self.assertEqual(_economia(p.pid), (1, 0))
+                # no .venv, python.exe só abre o Python de verdade: quem faz a conta é o neto
+                for neto in psutil.Process(p.pid).children():
+                    while _economia(neto.pid) != (1, 0) and time.monotonic() < fim:
+                        time.sleep(0.05)
+                    self.assertEqual(_economia(neto.pid), (1, 0))
             finally:
                 p.communicate(b"")
 
@@ -51,6 +57,18 @@ class DesempenhoTest(SimpleTestCase):
             raise ValueError("x")
         self.assertTrue(v.parar.is_set())
         self.assertFalse(v.fio and v.fio.is_alive())
+
+    def test_falha_da_vigia_nao_chega_a_rodada(self):
+        with mock.patch.object(desempenho.sys, "platform", "win32"):
+            with mock.patch.object(desempenho.threading.Thread, "start", side_effect=RuntimeError("sem memória")):
+                with desempenho.FilhosEmVelocidadeNormal() as v:
+                    self.assertIsNone(v.fio)
+            with mock.patch("psutil.Process", side_effect=OSError("x")) as p, desempenho.FilhosEmVelocidadeNormal(intervalo_s=0.02) as v:
+                fim = time.monotonic() + 5
+                while p.call_count < 3 and time.monotonic() < fim:
+                    time.sleep(0.02)
+                self.assertGreaterEqual(p.call_count, 3)  # continuou tentando
+                self.assertTrue(v.fio.is_alive())
 
     def test_fora_do_windows_nao_faz_nada(self):
         with mock.patch.object(desempenho.sys, "platform", "linux"):

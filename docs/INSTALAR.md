@@ -47,7 +47,7 @@ O motor é uma cópia das regras e do motor do painel gerencial (`motor/nucleo`)
   - Passa só se forem idênticos.
   - Mostra os totais principais: casos, casos Cível, bloqueio 2026 de todas as naturezas e despesamento Cível 2026.
   - O relatório fica em `C:\JudHub\dados\teste_de_ouro\`.
-  - Leva cerca de 8 minutos. O Windows pode pôr programas sem janela em modo de economia (a mesma conta leva 3 vezes mais); cada processo do FarolJud pede para ficar de fora (`judhub/desempenho.py`).
+  - Leva cerca de 8 minutos. O Windows pode pôr programas sem janela em modo de economia (a mesma conta leva até 3 vezes o tempo); cada processo do FarolJud pede para ficar de fora (`judhub/desempenho.py`).
 - **Temporários:** ficam só em `C:\JudHub\dados\tmp` e são apagados no fim. Nada é gravado na pasta das bases, em Downloads, no OneDrive ou no Drive.
 - **Testes do código:** `manage.py test` também roda o motor com as bases reais quando a pasta das bases existe (mais 2 a 5 minutos). No GitHub, sem bases, esse teste é pulado.
 

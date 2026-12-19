@@ -1,6 +1,6 @@
 """Tira os processos do FarolJud do modo de economia do Windows.
 
-O Windows 11 passa para o modo eficiência (EcoQoS) os programas que rodam sem janela: medido em 18/12/2026, a mesma conta leva 2,5
+O Windows 11 passa para o modo eficiência (EcoQoS) os programas que rodam sem janela: medido em 18/12/2026, o motor leva até 3
 vezes o tempo, e a atualização do painel ia de 8 a 10 para 19 minutos, conforme o Windows aplicasse isso ou não. Cada processo pode dizer
 que não quer. Não muda prioridade, energia da máquina nem conta nenhuma: só a velocidade. Os processos filhos não herdam."""
 import sys
@@ -42,27 +42,29 @@ def velocidade_normal():
 class FilhosEmVelocidadeNormal:
     """with: enquanto durar, os processos filhos (e os filhos deles) também saem do modo de economia ao aparecer."""
 
-    def __init__(self, intervalo_s=0.5):
-        self.intervalo, self.parar, self.feitos, self.fio = intervalo_s, threading.Event(), set(), None
+    def __init__(self, intervalo_s=2):  # cada olhada lista os processos da máquina (uns 0,1 s de processador)
+        self.intervalo, self.parar, self.tentativas, self.fio = intervalo_s, threading.Event(), {}, None
 
     def _vigiar(self):
-        import psutil
-        eu = psutil.Process()
         while not self.parar.is_set():
             try:
-                for p in eu.children(recursive=True):
+                import psutil
+                for p in psutil.Process().children(recursive=True):
                     chave = (p.pid, p.create_time())
-                    if chave not in self.feitos:
-                        self.feitos.add(chave)
-                        _liberar(p.pid)
-            except psutil.Error:
+                    if self.tentativas.get(chave, 0) < 3:
+                        self.tentativas[chave] = 3 if _liberar(p.pid) else self.tentativas.get(chave, 0) + 1
+            except Exception:  # processo que acabou no meio, ou qualquer outra coisa: só se perde velocidade
                 pass
             self.parar.wait(self.intervalo)
 
     def __enter__(self):
         if sys.platform == "win32":
-            self.fio = threading.Thread(target=self._vigiar, daemon=True)
-            self.fio.start()
+            try:
+                fio = threading.Thread(target=self._vigiar, daemon=True)
+                fio.start()
+                self.fio = fio
+            except RuntimeError:  # sem memória para o fio: a rodada segue, na velocidade que o Windows der
+                pass
         return self
 
     def __exit__(self, *a):
