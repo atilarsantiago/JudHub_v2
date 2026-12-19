@@ -15,6 +15,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from judhub.desempenho import FilhosEmVelocidadeNormal
+
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
 from motor import acompanhamento, atualizacao, banco_dinheiro, base_projuris, base_projuris_fontes, consulta, fontes, foto, ia_tabelas, mudancas, painel, pbl_no_motor, projuris_api_motor
@@ -29,6 +31,10 @@ class Command(BaseCommand):
         parser.add_argument("--usuario", help="quem pediu a rodada (vai para o registro de auditoria)")
 
     def handle(self, *args, **op):
+        with FilhosEmVelocidadeNormal():  # o motor e as conversões são processos filhos
+            return self._rodar(**op)
+
+    def _rodar(self, **op):
         quem = op.get("usuario") or f"linha de comando ({getpass.getuser()})"
         inicio = dt.datetime.now()
         inicio_tz = timezone.now()  # fontes que mudaram até aqui entram nesta rodada
