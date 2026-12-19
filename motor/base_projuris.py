@@ -1,6 +1,7 @@
 """Base relacional do ProJuris no banco do FarolJud: a pasta no centro, todos os números ligados a ela e o dinheiro com a
 explicação de como cada valor foi ligado. Tabelas próprias (pj_*), AO LADO das do banco do dinheiro (dados_*): não mexe
-nelas, não cria visão sobre elas (travaria a troca de cada rodada) e não faz parte da rodada do motor. Explicação para quem
+nelas e não cria visão sobre elas (travaria a troca de cada rodada). Recarrega sozinha depois de cada rodada, em outro
+processo, sem poder segurá-la nem derrubá-la. Explicação para quem
 consulta: docs/BASE_PROJURIS.md.
 
 Lê (cópias temporárias, para não prender os arquivos que a busca da API troca): bases da API, desdobramentos da extração
@@ -9,8 +10,12 @@ Não guarda nome de pessoa, documento de pessoa nem texto livre."""
 import datetime as dt
 import functools
 import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 from django.conf import settings
@@ -474,6 +479,100 @@ def _registrar_carga(c, datas, rodada):
                   [t, data, c.execute(f"SELECT count(*) FROM {t}").fetchone()[0], agora, obs])
 
 
+ARQ_RESULTADO = "base_projuris.json"  # na pasta da rodada
+PRAZO_CARGA_S = 10 * 60  # leva 1 a 2 min; iniciada há mais que isto e sem resultado: parou no meio
+ESPERA_DA_CARGA_S = 5 * 60  # o agendador não começa outra rodada com a carga no meio (memória), até este limite
+DIAS_LOG = 7
+
+
+def iniciar_depois_da_rodada(pasta):
+    """Chamado pelo rodar_motor, com a rodada já pronta e a trava solta: carrega as tabelas pj_* em outro processo, que não
+    segura a rodada nem a derruba se falhar. O resultado fica na pasta da rodada (ARQ_RESULTADO). Devolve o número do processo."""
+    if str(connection.settings_dict["NAME"]).startswith("test_") or sys.argv[1:2] == ["test"]:
+        return None  # o outro processo usaria o banco de verdade
+    logs = Path(settings.PASTA_DADOS) / "motor" / "execucoes"
+    logs.mkdir(parents=True, exist_ok=True)
+    _limpar(logs)
+    # sem janela: com DETACHED_PROCESS, o python do venv abre uma janela preta, e fechá-la mataria a carga
+    extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {
+        "start_new_session": True}
+    amb = {k: v for k, v in os.environ.items() if k != "JUDHUB_TRAVA"}
+    anotar_resultado(pasta.name, situacao="carregando")  # se o processo morrer, é isto que a tela encontra
+    try:
+        with open(logs / f"{dt.datetime.now():%Y-%m-%d_%H%M%S}_base_projuris.txt", "w", encoding="utf-8") as log:
+            return subprocess.Popen([sys.executable, str(Path(settings.BASE_DIR) / "manage.py"), "carregar_base_projuris", f"--rodada={pasta.name}"],
+                                    cwd=settings.BASE_DIR, env=dict(amb, PYTHONIOENCODING="utf-8"), stdout=log, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, **extra).pid
+    except BaseException as e:
+        anotar_resultado(pasta.name, situacao="falhou", erro=f"a carga não começou ({type(e).__name__})")
+        raise
+
+
+def _limpar(logs):
+    """Sobras de carga interrompida (cópias das bases) de mais de 1 dia e registros de carga velhos."""
+    agora = time.time()
+    for p in (Path(settings.PASTA_DADOS) / "tmp").glob("base_projuris_*"):
+        if p.is_dir() and agora - p.stat().st_mtime > 86400:
+            shutil.rmtree(p, ignore_errors=True)
+    for p in logs.glob("*_base_projuris.txt"):
+        if agora - p.stat().st_mtime > DIAS_LOG * 86400:
+            p.unlink(missing_ok=True)
+
+
+def anotar_resultado(rodada, **dados):
+    """Grava a situação da carga na pasta da rodada, para a tela Atualizar. Nunca derruba quem chama. Uma falha não apaga o
+    registro de que esta mesma rodada já foi carregada (na mão, por exemplo)."""
+    pasta = Path(settings.PASTA_DADOS) / "motor" / rodada
+    if not pasta.is_dir() or (dados.get("situacao") == "falhou" and _resultado(pasta).get("situacao") == "carregada"):
+        return
+    tmp = pasta / f"{ARQ_RESULTADO}.{os.getpid()}.parcial"
+    try:
+        tmp.write_text(json.dumps({"quando": dt.datetime.now().isoformat(timespec="seconds"), **dados}, ensure_ascii=False), encoding="utf-8")
+        for _ in range(5):  # no Windows, a página pode estar lendo o arquivo neste instante
+            try:
+                os.replace(tmp, pasta / ARQ_RESULTADO)
+                return
+            except PermissionError:
+                time.sleep(0.5)
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _resultado(pasta):
+    try:
+        d = json.loads((pasta / ARQ_RESULTADO).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _idade_s(d):
+    try:
+        return (dt.datetime.now() - dt.datetime.fromisoformat(d["quando"])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return float("inf")
+
+
+def carregando():
+    """Uma carga começou há pouco e ainda não deu resultado?"""
+    pasta = painel.ultima_rodada()
+    d = _resultado(pasta) if pasta is not None else {}
+    return d.get("situacao") == "carregando" and _idade_s(d) < ESPERA_DA_CARGA_S
+
+
+def para_tela(pasta):
+    """{situacao: carregando | carregada | falhou, erro, quando} da carga feita com esta rodada, ou None."""
+    d = _resultado(pasta)
+    if not d.get("situacao"):
+        return None
+    q = str(d.get("quando") or "")
+    r = {"situacao": d["situacao"], "erro": str(d.get("erro") or ""), "quando": f"{q[8:10]}/{q[5:7]} {q[11:16]}"}
+    if r["situacao"] == "carregando" and _idade_s(d) > PRAZO_CARGA_S:
+        r.update(situacao="falhou", erro="a carga parou no meio")
+    return r
+
+
 def carregar():
     """Refaz as tabelas pj_* e devolve o resumo da conferência. Qualquer falha deixa tudo como estava."""
     import duckdb
@@ -499,13 +598,15 @@ def carregar():
         pg = connection.vendor == "postgresql"
         with transaction.atomic(), connection.cursor() as cur:
             if pg:
-                cur.execute("SET LOCAL lock_timeout = '30s'")
+                cur.execute("SET LOCAL lock_timeout = '150s'")  # outra carga destas tabelas leva uns 90 s
                 cur.execute("SET LOCAL statement_timeout = '300s'")
             _gravar(cur, c, pg)
             conf = conferir(cur, c, arq)
+            if (agora := _rodada_no_banco()) != rodada:  # outra rodada trocou o banco do dinheiro: a carga dela vem em seguida
+                raise ConferenciaFalhou(f"a rodada {agora} entrou no banco durante a carga da {rodada}")
             ruins = [k for k, v in conf.items() if not v["ok"]]
             if ruins:
-                raise ConferenciaFalhou("não bateu: " + "; ".join(f"{k} {json.dumps(conf[k], ensure_ascii=False)}" for k in ruins))
+                raise ConferenciaFalhou("não bateu: " + "; ".join(ruins), {k: conf[k] for k in ruins})
             if pg:
                 for t in TABELAS:
                     cur.execute(f"ANALYZE {t}")

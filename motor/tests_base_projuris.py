@@ -206,6 +206,50 @@ class BaseProjurisTest(TestCase):
         self.assertEqual(self._um("SELECT rodada FROM dados_rodada"), [("r2",)])
         self.assertEqual(self._um("SELECT count(*) FROM pj_garantia"), [(6,)])
 
+    def test_rodada_que_entra_no_meio_da_carga_cancela(self):
+        bp.carregar()
+        with mock.patch.object(bp, "_rodada_no_banco", side_effect=["r1", "r2"]), self.assertRaisesMessage(bp.ConferenciaFalhou, "r2"):
+            bp.carregar()
+        self.assertEqual(self._um("SELECT DISTINCT data_da_base FROM pj_carga WHERE base = 'pj_banco'"), [("r1",)])
+
+    def test_depois_da_rodada(self):
+        pasta = bp.Path(settings.PASTA_DADOS) / "motor" / "r1"
+        pasta.mkdir(parents=True)
+        self.assertIsNone(bp.para_tela(pasta))
+        self.assertIsNone(bp.iniciar_depois_da_rodada(pasta))  # nos testes nunca abre processo (usaria o banco de verdade)
+        with mock.patch("motor.management.commands.carregar_base_projuris._agora", return_value=dt.time(5, 0)):
+            call_command("carregar_base_projuris", "--rodada=r1", stdout=io.StringIO())  # a das 05:00 também carrega
+            self.assertEqual(bp.para_tela(pasta)["situacao"], "carregada")
+            with mock.patch.object(bp, "carregar", side_effect=bp.ConferenciaFalhou("x")), self.assertRaises(CommandError):
+                call_command("carregar_base_projuris", "--rodada=r1")
+            self.assertEqual(bp.para_tela(pasta)["situacao"], "carregada")  # a mesma rodada já tinha sido carregada
+            (pasta / bp.ARQ_RESULTADO).unlink()
+            with mock.patch.object(bp, "carregar", side_effect=ValueError("dado secreto")), self.assertRaises(ValueError):
+                call_command("carregar_base_projuris", "--rodada=r1")
+        self.assertEqual((bp.para_tela(pasta)["situacao"], bp.para_tela(pasta)["erro"]), ("falhou", "ValueError"))
+        with mock.patch.object(bp.connection, "settings_dict", {"NAME": "x"}), mock.patch.object(bp.sys, "argv", ["manage.py", "rodar_motor"]), \
+                mock.patch.dict(bp.os.environ, {"JUDHUB_TRAVA": "t"}), mock.patch.object(bp.subprocess, "Popen") as popen:
+            bp.iniciar_depois_da_rodada(pasta)
+            self.assertEqual(popen.call_args.args[0][2:], ["carregar_base_projuris", "--rodada=r1"])
+            self.assertNotIn("JUDHUB_TRAVA", popen.call_args.kwargs["env"])
+            self.assertEqual(bp.para_tela(pasta)["situacao"], "carregando")
+            with mock.patch.object(bp.painel, "ultima_rodada", return_value=pasta):
+                self.assertTrue(bp.carregando())  # o agendador espera
+            popen.side_effect = OSError("x")
+            with self.assertRaises(OSError):
+                bp.iniciar_depois_da_rodada(pasta)
+        self.assertIn("não começou", bp.para_tela(pasta)["erro"])
+        (pasta / bp.ARQ_RESULTADO).write_text(json.dumps({"situacao": "carregando", "quando": "2026-01-01T10:00:00"}), encoding="utf-8")
+        self.assertIn("parou no meio", bp.para_tela(pasta)["erro"])  # o processo morreu
+
+    def test_depois_da_rodada_espera_a_conferencia_das_fontes(self):
+        travas = [{"usuario": "atualização automática (conferindo as fontes)"}, None]
+        with mock.patch.object(atualizacao, "ler_trava", side_effect=travas), \
+                mock.patch("motor.management.commands.carregar_base_projuris.time.sleep"):
+            call_command("carregar_base_projuris", "--rodada=r1", stdout=io.StringIO())
+        with mock.patch.object(atualizacao, "ler_trava", return_value={"usuario": "x"}), self.assertRaisesMessage(CommandError, "outra atualização"):
+            call_command("carregar_base_projuris", "--rodada=r1")
+
     def test_comando_respeita_a_rotina(self):
         with mock.patch("motor.management.commands.carregar_base_projuris._agora") as agora:
             agora.return_value = dt.time(5, 0)

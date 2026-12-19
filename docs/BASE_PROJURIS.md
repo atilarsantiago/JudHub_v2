@@ -5,14 +5,17 @@ centro: todo número, garantia, liberação, quitação e custa aponta para ela 
 um valor de apontar para uma pasta que não existe. As bases da API chegam em horas diferentes: valor cuja pasta ou garantia
 ainda não chegou fica registrado sem pasta, fora das somas, com o motivo.
 
-**Quando atualiza:** só com o comando abaixo, enquanto esta base está em conferência. Não faz parte da rodada do motor
-nem da rotina das 05:00. A data de cada base está em `pj_carga`.
+**Quando atualiza:** sozinha, depois de cada atualização do painel (botão, 05:00 ou base nova), em outro processo e em um
+ou dois minutos. O painel não espera por ela e não é afetado se ela falhar. A tela Atualizar diz se a última carga deu certo, e
+`pj_carga` traz a data de cada base. Também dá para carregar na mão, fora de 01:00 às 06:00:
 
 ```
 python manage.py carregar_base_projuris
 ```
 
-O comando refaz tudo numa transação. Se a conferência não passar, fica a carga anterior.
+A carga refaz tudo numa transação: um relatório que consulte estas tabelas durante a troca (cerca de 1 minuto) espera por
+ela. Permissão dada à mão numa tabela se perde na troca, e visão criada por fora sobre elas faz a carga falhar. Se a conferência não passar, ou se outra atualização entrar no meio, fica a carga
+anterior.
 
 ## Tabelas
 
