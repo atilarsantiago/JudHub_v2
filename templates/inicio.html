@@ -26,12 +26,12 @@
   {% endif %}
   <p class="suave" style="font-size:13px">Fontes <span class="etiqueta">não segue o filtro de período</span>: {% for f in acomp.fontes %}{{ f.nome }} — {% if f.ultima_mudanca %}mudou em {{ f.ultima_mudanca|date:"d/m H:i" }}{% else %}sem mudança registrada{% endif %}{% if f.situacao == "erro" %} (<span class="erro">erro</span>){% endif %}{% if not forloop.last %}; {% endif %}{% endfor %}.</p>
   {% endif %}
-  <p style="display:flex;gap:10px;flex-wrap:wrap">
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
     {% if perms.contas.ver_paineis %}<a class="botao" href="{% url 'motor:painel' %}">Painel gerencial</a><a class="botao" href="{% url 'motor:acompanhamento' %}">Acompanhamento</a>{% endif %}
     {% if perms.contas.buscar_processos %}<a class="botao" href="{% url 'motor:busca' %}">Busca de processos</a>{% endif %}
     {% if perms.contas.carregar_bases %}<form method="post" action="{% url 'motor:atualizar' %}" style="margin:0">{% csrf_token %}<button type="submit">Atualizar agora</button></form><a class="botao" href="{% url 'motor:atualizar' %}">Ver a atualização</a>{% endif %}
     {% if perms.contas.administrar_usuarios %}<a class="botao" href="{% url 'contas:usuarios' %}">Usuários</a>{% endif %}
     {% if user.is_staff and perms.contas.administrar_usuarios or user.is_staff and perms.contas.ver_auditoria %}<a class="botao" href="{% url 'admin:index' %}">Administração</a>{% endif %}
-  </p>
+  </div>
 </div>
 {% endblock %}

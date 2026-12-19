@@ -10,7 +10,7 @@
   {% if pedido %}
     <p class="aviso"><b>Pedido recebido</b> de {{ pedido.usuario }} às {{ pedido.quando|slice:"11:16" }}: conferindo as fontes; o motor começa em seguida. Esta página se atualiza sozinha.</p>
   {% elif rodando %}
-    <p class="aviso"><b>Rodando</b>: atualização em andamento, começou às {{ rodando.desde|slice:"11:16" }}, pedida por {{ rodando.usuario }}. Leva de 10 a 20 minutos. Esta página se atualiza sozinha.</p>
+    <p class="aviso"><b>Rodando</b>: atualização em andamento, começou às {{ rodando.desde|slice:"11:16" }}, pedida por {{ rodando.usuario }}. Em geral leva até 25 minutos. Esta página se atualiza sozinha.</p>
   {% else %}
     {% if conferindo %}<p class="suave">A atualização automática está conferindo as fontes agora.</p>{% endif %}
     <form method="post">{% csrf_token %}<button type="submit">Atualizar agora</button></form>

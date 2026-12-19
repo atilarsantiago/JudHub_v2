@@ -1,5 +1,6 @@
 """Telas do motor: Painel gerencial (versão interna ou externa, conforme o perfil), download do HTML e atualização dos dados."""
 import datetime as dt
+import re
 
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
@@ -84,12 +85,16 @@ def andamento_agora():
     pedido = atualizacao.ler_pedido() if (agendador_vivo() or {}).get("atende_pedidos") else None
     if trava and "conferindo" in str(trava.get("usuario", "")):
         trava = None
+    pasta = painel.ultima_rodada()
     fase = "rodando" if trava else "pedido" if pedido else ""
+    # o painel sai alguns segundos antes do fim da rodada (falta carregar o banco e a comparação)
+    if trava and pasta is not None and pasta.name[:17] >= re.sub(r"[:]", "", str(trava.get("desde") or "9")).replace("T", "_")[:17]:
+        fase = "terminando"
     hora = str((trava or {}).get("desde") or (pedido or {}).get("quando") or "")[11:16]
-    texto = {"rodando": f"Atualização em andamento{', começou às ' + hora if hora else ''}. Leva de 10 a 20 minutos; até lá, vale o painel anterior.",
+    texto = {"rodando": f"Atualização em andamento{', começou às ' + hora if hora else ''}. Em geral leva até 25 minutos; até lá, vale o painel anterior.",
+             "terminando": "Painel novo quase pronto: terminando a comparação com o anterior.",
              "pedido": f"Atualização pedida às {hora}: buscando os dados novos antes de refazer o painel."}.get(fase, "")
     d = {"fase": fase, "texto": texto, "rodada": "", "pronto_em": "", "pronto_dia": ""}
-    pasta = painel.ultima_rodada()
     if pasta is not None:
         fim = str(painel.resumo(pasta).get("concluida_em", ""))
         d.update(rodada=pasta.name, pronto_em=fim[11:16], pronto_dia=f"{fim[8:10]}/{fim[5:7]}" if fim else "")
@@ -156,7 +161,7 @@ def atualizar(request):
         "rodando": None if conferindo else trava, "conferindo": conferindo,
         "pedido": atualizacao.ler_pedido() if pedidos else None,  # agendador parado (ou antigo): não seria atendido
         "agendador": ligado, "aviso": aviso, "ultima": _ultima_tentativa(), "projuris_api": _situacao_api(),
-        "pulso": _situacao_pulso(), "rotina": _situacao_rotina(),
+        "pulso": _situacao_pulso(), "rotina": _situacao_rotina(), "andamento": andamento_agora(),
         **situacao_dos_dados()})
 
 

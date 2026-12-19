@@ -1,10 +1,11 @@
 {% if mudancas %}
 <details class="mudancas"{% if aberto %} open{% endif %}>
-  <summary><b>O que mudou</b> desde a atualização{% if mudancas.anterior %} de {{ mudancas.anterior|date:"d/m H:i" }}{% else %} anterior{% endif %}{% if not mudancas.mudou %}: nenhum número mudou{% endif %}</summary>
-  <div style="overflow-x:auto"><table>
+  <summary><b>O que mudou</b> desde o painel{% if mudancas.anterior %} de {{ mudancas.anterior|date:"d/m H:i" }}{% else %} anterior{% endif %}{% if not mudancas.mudou %}: nenhum número mudou{% endif %}</summary>
+  <p class="suave" style="font-size:13px">Totais de todo o período, sem o filtro de mês do painel.</p>
+  <div style="overflow-x:auto"><table class="tabela">
     <tr><th>Total</th><th>Agora</th><th>Diferença</th></tr>
     {% for l in mudancas.linhas %}<tr><td>{{ l.nome }}</td><td>{{ l.agora }}</td><td{% if l.mudou %} style="font-weight:bold"{% else %} class="suave"{% endif %}>{{ l.dif }}</td></tr>{% endfor %}
   </table></div>
   <p style="font-size:13px">Bases: {% for b in mudancas.bases %}{{ b.nome }} {{ b.agora }}{% if b.mudou %} <b>(era {{ b.antes }})</b>{% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}.</p>
 </details>
-{% elif rodada %}<p class="suave" style="font-size:13px">Sem comparação com a atualização anterior nesta rodada.</p>{% endif %}
+{% elif rodada and andamento.fase != "terminando" %}<p class="suave" style="font-size:13px">Sem comparação com a atualização anterior nesta rodada.</p>{% endif %}

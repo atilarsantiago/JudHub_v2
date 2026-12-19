@@ -18,9 +18,9 @@ from motor import tests_banco_dinheiro as _tb
 VIVO = "motor.management.commands.agendador.agendador_vivo"
 
 
-def _retrato(rodada, liminares=10, bloqueio=(2, 100.0), base="2026-12-17"):
-    return {"rodada": rodada, "bases": {"planilha": base}, "liminares": liminares, "com_desfecho": 4, "processos": 7,
-            "dinheiro": {"bloqueio": list(bloqueio), "DJO de bloqueio": [1, 5.0], "DJO sem bloqueio antes": [1, 5.0]}}
+def _retrato(rodada, liminares=10, bloqueio=(2, 100.0)):
+    d = {nome: [1, 5.0] for nome, _ in mudancas.DINHEIRO}
+    return {"rodada": rodada, "liminares": liminares, "com_desfecho": 4, "processos": 7, "dinheiro": {**d, "Bloqueios": list(bloqueio)}}
 
 
 class RetratoTest(TestCase):
@@ -35,15 +35,27 @@ class RetratoTest(TestCase):
         pd.DataFrame({"numero_processo": ["1", "2"], "desfecho": ["Cumprida", "Nenhum registro"]}).to_parquet(
             self.b.p / "liminares.parquet", index=False)
         bd.carregar(self.b.p, dict(self.b.resumo, bases={"planilha": "2026-12-18"}), rodada="r1")
+        with connection.cursor() as cur:  # condenação e garantia antiga ficam de fora, como no painel
+            cur.execute("SELECT * FROM dados_dinheiro WHERE id = 1")
+            cols = [c[0] for c in cur.description]
+            base = dict(zip(cols, cur.fetchone()))
+            for k in ({"tipo": "garantia ProJuris"}, {"tipo": "garantia ProJuris", "condenacao": True},
+                      {"tipo": "garantia ProJuris", "ano": 2021}, {"tipo": "liberação ProJuris", "fonte": "ProJuris (liberações)"},
+                      {"tipo": "liberação ProJuris", "fonte": "ProJuris (liberações)", "condenacao": True}):
+                x = {**base, "condenacao": False, "valor": 7.0, **k}
+                cur.execute("INSERT INTO dados_dinheiro VALUES (" + ", ".join(["%s"] * len(cols)) + ")", [x[c] for c in cols])
         r = mudancas.retrato()
         self.assertEqual((r["rodada"], r["liminares"], r["com_desfecho"], r["processos"]), ("r1", 2, 1, 1))
-        self.assertEqual(r["bases"], {"planilha": "2026-12-18"})
-        self.assertNotIn("DJO do mesmo dinheiro do desbloqueio", r["dinheiro"])  # não soma, como nas visões
-        with connection.cursor() as cur:
-            cur.execute("SELECT count(*), sum(valor) FROM dinheiro_completo")
-            n, v = cur.fetchone()
-        self.assertEqual(sum(x[0] for x in r["dinheiro"].values()), n)
-        self.assertAlmostEqual(sum(x[1] for x in r["dinheiro"].values()), v)
+        d = r["dinheiro"]
+        self.assertEqual(d["Bloqueios"], [1, 100.0])
+        self.assertEqual(d["Depósitos judiciais (DJO)"], [1, 20.0])  # sem o DJO que repete o desbloqueio
+        self.assertEqual(d["Garantias de liminar no ProJuris, desde 2022"], [1, 7.0])
+        self.assertEqual(d["Liberações de liminar no ProJuris (com o despesamento)"], [2, 12.0])
+
+    def test_falha_do_banco_nao_derruba_a_rodada(self):
+        from django.db import InterfaceError
+        with mock.patch.object(mudancas.connection, "cursor", side_effect=InterfaceError("x")):
+            self.assertIsNone(mudancas.retrato())
 
 
 class TelaTest(TestCase):
@@ -59,19 +71,27 @@ class TelaTest(TestCase):
         (self.pasta / "resumo.json").write_text(json.dumps(r), encoding="utf-8")
 
     def _linhas(self, antes, depois):
+        for r, dia in ((antes, "2026-12-14"), (depois, "2026-12-15")):
+            p = self.pasta.parent / (r or {}).get("rodada", "x")
+            if r and not p.is_dir() and r["rodada"].startswith("2026"):
+                p.mkdir()
+                (p / "resumo.json").write_text(json.dumps({"concluida_em": "2026-12-15T08:20:00", "resumo_do_motor": {"bases": {
+                    "projuris/andamentos": "2026-12-15", "pbl/liminares": "2026-12-11", "planilha": dia}}}), encoding="utf-8")
         mudancas.gravar(self.pasta, antes, depois)
         return mudancas.para_tela(self.pasta)
 
     def test_diferencas(self):
-        m = self._linhas(_retrato("2026-12-15_080000_1"), _retrato("2026-12-16_090000_1", 1012, (1, 2_000_100.0), "2026-12-18"))
+        m = self._linhas(_retrato("2026-12-15_080000_1"), _retrato("2026-12-16_090000_1", 1012, (1, 2_000_100.0)))
         por = {x["nome"]: x for x in m["linhas"]}
         self.assertEqual((por["Liminares"]["agora"], por["Liminares"]["dif"]), ("1.012", "+1.002"))
-        self.assertEqual(por["Processos"]["dif"], "sem mudança")
+        self.assertEqual(por["Processos nas bases"]["dif"], "sem mudança")
         self.assertEqual(por["Bloqueios"]["dif"], "−1 · R$ +2.000.000,00")
-        self.assertEqual(por["Transferências para depósito judicial (DJO)"]["dif"], "sem mudança")
-        self.assertEqual(m["bases"], [{"nome": "planilha", "agora": "18/12/2026", "antes": "17/12/2026", "mudou": True}])
+        self.assertEqual(por["Depósitos judiciais (DJO)"]["dif"], "sem mudança")
+        self.assertEqual([x for x in m["bases"] if x["mudou"]],
+                         [{"nome": "planilha da Judicialização", "agora": "15/12/2026", "antes": "14/12/2026", "mudou": True}])
+        self.assertEqual(len(m["bases"]), 3)
         self.assertTrue(m["mudou"])
-        self.assertEqual(m["anterior"], dt.datetime(2026, 12, 15, 8, 0))
+        self.assertEqual(m["anterior"], dt.datetime(2026, 12, 15, 8, 20))
 
     def test_sem_comparacao(self):
         self.assertIsNone(mudancas.para_tela(self.pasta))  # rodada de antes desta versão
@@ -104,12 +124,17 @@ class TelaTest(TestCase):
         with mock.patch(VIVO, return_value={"atende_pedidos": True}):
             self.assertEqual(self.client.get(url).json()["fase"], "pedido")
             atualizacao._criar({"codigo": "x", "pid": os.getpid(), "usuario": "fulano", "desde": "2026-12-16T21:14:43"})
+            self.assertContains(self.client.get(reverse("motor:painel")), "Sem comparação")
             d = self.client.get(url)
             self.assertEqual(d.json()["fase"], "rodando")
             self.assertIn("começou às 21:14", d.json()["texto"])
             self.assertNotIn("fulano", d.content.decode())
             self.assertContains(self.client.get(reverse("inicio")), "começou às 21:14")
             self.assertContains(self.client.get(reverse("motor:painel")), "começou às 21:14")
+            # a rodada em andamento já publicou o painel, mas ainda carrega o banco: não anuncia nem diz "sem comparação"
+            atualizacao._gravar({"codigo": "x", "pid": os.getpid(), "usuario": "fulano", "desde": "2026-12-16T08:59:58"})
+            self.assertEqual(self.client.get(url).json()["fase"], "terminando")
+            self.assertNotContains(self.client.get(reverse("motor:painel")), "Sem comparação")
             atualizacao._gravar({"codigo": "x", "pid": os.getpid(), "usuario": "agendador (conferindo as fontes)", "desde": ""})
             self.assertEqual(self.client.get(url).json()["fase"], "pedido")
 

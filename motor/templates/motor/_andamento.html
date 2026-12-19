@@ -1,18 +1,30 @@
-<p class="aviso" id="andamento"{% if not andamento.fase %} hidden{% endif %} data-rodada="{{ andamento.rodada }}" data-url="{% url 'motor:andamento' %}">{{ andamento.texto }}</p>
+<p class="aviso" id="andamento"{% if not andamento.fase %} hidden{% endif %} data-fase="{{ andamento.fase }}" data-rodada="{{ andamento.rodada }}" data-url="{% url 'motor:andamento' %}" data-painel="{% url 'motor:painel' %}">{{ andamento.texto }}</p>
 <script>
+// Só pergunta enquanto há atualização em curso e a aba está à vista (a pergunta renova a sessão); ao voltar para a aba, pergunta uma vez.
 (function(){
-  var p = document.getElementById('andamento');
+  var p = document.getElementById('andamento'), ativa = !!p.dataset.fase, vazias = 0, falhas = 0, relogio = null, fim = false;
+  function marcar(s){ clearTimeout(relogio); if (!fim) relogio = setTimeout(ver, s * 1000); }
+  function dizer(t){ p.hidden = !t; p.textContent = t; }
+  function falhou(){ if (++falhas >= 3 && ativa) dizer('Sem contato com o FarolJud agora; tentando de novo.'); if (ativa) marcar(30); }
   function ver(){
-    fetch(p.dataset.url, {credentials: 'same-origin', cache: 'no-store'}).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
-      if (!d) return;
-      if (d.rodada && d.rodada !== p.dataset.rodada){
-        p.hidden = false; p.textContent = 'Painel novo pronto, de ' + d.pronto_em + '. ';
-        var a = document.createElement('a'); a.href = location.pathname; a.textContent = 'Abrir o painel novo'; p.appendChild(a);
-        return;  // pronto: para de perguntar
-      }
-      p.hidden = !d.fase; p.textContent = d.texto; setTimeout(ver, 20000);
-    }).catch(function(){ setTimeout(ver, 60000); });
+    if (document.hidden) return;
+    fetch(p.dataset.url, {credentials: 'same-origin', cache: 'no-store'}).then(function(r){
+      if (r.redirected || r.status === 403){ fim = true; if (ativa) dizer('Entre de novo no FarolJud para acompanhar a atualização.'); return; }
+      if (!r.ok) return falhou();
+      return r.json().then(function(d){
+        falhas = 0;
+        if (d.fase){ ativa = true; vazias = 0; dizer(d.texto); return marcar(d.fase === 'terminando' ? 5 : 20); }
+        if (d.rodada !== p.dataset.rodada || p.dataset.fase === 'terminando'){
+          fim = true; dizer('Painel novo pronto, de ' + d.pronto_em + '. ');
+          var a = document.createElement('a'); a.href = p.dataset.painel; a.textContent = 'Abrir o painel novo'; p.appendChild(a); return;
+        }
+        if (!ativa) return;
+        if (++vazias < 2) return marcar(5);  // entre o pedido e o começo da rodada pode haver um instante sem nada
+        fim = true; dizer('A atualização terminou sem painel novo; vale o anterior.');
+      });
+    }).catch(falhou);
   }
-  setTimeout(ver, 20000);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden && !fim) ver(); });
+  if (ativa) marcar(p.dataset.fase === 'terminando' ? 5 : 20);
 })();
 </script>
