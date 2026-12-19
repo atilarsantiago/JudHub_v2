@@ -8,9 +8,10 @@
   {% if dados.rodada %}
     <p>Dados atualizados em {{ dados.concluida|date:"d/m/Y H:i"|default:dados.gerado }}. Data das bases: {% for nome, data in dados.datas_bases %}{{ nome }} {{ data|default:"?" }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
   {% else %}
-    <p class="aviso">Ainda não há rodada do motor pronta.{% if perms.contas.carregar_bases %} Use "Atualizar agora" abaixo.{% endif %}</p>
+    <p class="aviso">Ainda não há rodada do motor pronta.{% if perms.contas.carregar_bases %} Use "Atualizar agora".{% endif %}</p>
   {% endif %}
   {% if perms.contas.ver_paineis %}{% include "motor/_andamento.html" %}{% endif %}
+  {% if perms.contas.carregar_bases %}<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">{% if not andamento.fase %}<form method="post" action="{% url 'motor:atualizar' %}" style="margin:0">{% csrf_token %}<button type="submit">Atualizar agora</button></form>{% endif %}<a class="botao" href="{% url 'motor:atualizar' %}">Ver a atualização</a></div>{% endif %}
   {% if acomp %}
   {% load humanize %}
   {% if acomp.tem %}
@@ -29,7 +30,6 @@
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
     {% if perms.contas.ver_paineis %}<a class="botao" href="{% url 'motor:painel' %}">Painel gerencial</a><a class="botao" href="{% url 'motor:acompanhamento' %}">Acompanhamento</a>{% endif %}
     {% if perms.contas.buscar_processos %}<a class="botao" href="{% url 'motor:busca' %}">Busca de processos</a>{% endif %}
-    {% if perms.contas.carregar_bases %}<form method="post" action="{% url 'motor:atualizar' %}" style="margin:0">{% csrf_token %}<button type="submit">Atualizar agora</button></form><a class="botao" href="{% url 'motor:atualizar' %}">Ver a atualização</a>{% endif %}
     {% if perms.contas.administrar_usuarios %}<a class="botao" href="{% url 'contas:usuarios' %}">Usuários</a>{% endif %}
     {% if user.is_staff and perms.contas.administrar_usuarios or user.is_staff and perms.contas.ver_auditoria %}<a class="botao" href="{% url 'admin:index' %}">Administração</a>{% endif %}
   </div>
