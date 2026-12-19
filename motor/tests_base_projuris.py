@@ -15,6 +15,7 @@ from motor import atualizacao, universo
 from motor import banco_dinheiro as bd
 from motor import base_projuris as bp
 from motor import projuris_api as api
+from motor import projuris_api_desdobramentos_completo as completo
 from motor import tests_banco_dinheiro as tb
 from motor.tests import _pasta_teste
 
@@ -249,6 +250,22 @@ class BaseProjurisTest(TestCase):
             call_command("carregar_base_projuris", "--rodada=r1", stdout=io.StringIO())
         with mock.patch.object(atualizacao, "ler_trava", return_value={"usuario": "x"}), self.assertRaisesMessage(CommandError, "outra atualização"):
             call_command("carregar_base_projuris", "--rodada=r1")
+
+    def test_partes_lidas_pela_api_entram_sem_repetir(self):
+        pasta = completo.pasta()
+        pasta.mkdir(parents=True)
+        # o 102 já veio da extração (vale o modificado por último) e o 103 é novo
+        linhas = [{"id-processo-desdobramento": "102", "id-processo": "1", "numero": _n(51), "id-fase-fase": "Cumprimento", "ultima-modificacao": "2026-12-01 00:00:00.0"},
+                  {"id-processo-desdobramento": "103", "id-processo": "2", "numero": _n(52), "id-fase-fase": "Recursal"}]
+        with gzip.open(pasta / "parte_00001.jsonl.gz", "wt", encoding="utf-8") as f:
+            f.writelines(json.dumps({**dict.fromkeys(completo.CAMPOS, ""), **x}) + "\n" for x in linhas)
+        (pasta / "parte_00002.jsonl.gz.parcial").write_bytes(b"gravando")  # parte pela metade não é lida
+        (pasta / "estado.json").write_text(json.dumps({"fim": True, "ate_id": 90, "completo_ate": 110, "em": "2026-12-18 23:00"}), encoding="utf-8")
+        bp.carregar()
+        self.assertEqual(self._um("SELECT id_desdobramento, fase FROM pj_desdobramento WHERE id_desdobramento >= 102 ORDER BY 1"),
+                         [(102, "Cumprimento"), (103, "Recursal")])
+        self.assertEqual(self._um(f"SELECT id_processo FROM pj_pasta_numero WHERE numero = '{_n(52)}'"), [(2,)])
+        self.assertIn("completos até o desdobramento 110", self._um("SELECT observacao FROM pj_carga WHERE base = 'pj_desdobramento'")[0][0])
 
     def test_comando_respeita_a_rotina(self):
         with mock.patch("motor.management.commands.carregar_base_projuris._agora") as agora:

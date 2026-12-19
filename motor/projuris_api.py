@@ -273,6 +273,21 @@ def _trava_viva(d):
     return ini is not None and abs(ini - criado) < 2
 
 
+QUEM_DESDOBRAMENTOS = "desdobramentos que faltam"  # leitura longa que cede a vez em segundos
+
+
+def arq_espera():
+    return pasta() / "sessao.espera"
+
+
+def esperando_a_trava():
+    """Outra busca está esperando a leitura longa soltar a trava (sinal dos últimos 60 s)."""
+    try:
+        return time.time() - arq_espera().stat().st_mtime < 60
+    except OSError:
+        return False
+
+
 def _pegar_trava(quem):
     """Uma consulta do FarolJud ao ProJuris por vez (criação exclusiva do arquivo). A outra frente pode conferir este
     arquivo para não entrar ao mesmo tempo. Trava de processo que já morreu é descartada."""
@@ -280,7 +295,9 @@ def _pegar_trava(quem):
     a = arq_sessao()
     dados = json.dumps({"pid": os.getpid(), "criado": _inicio(os.getpid()), "quem": quem,
                         "desde": dt.datetime.now().isoformat(timespec="seconds")})
-    for _ in range(2):
+    ate, tentativas = time.monotonic() + 30, 2
+    while tentativas:
+        tentativas -= 1
         try:
             fd = os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
@@ -289,6 +306,11 @@ def _pegar_trava(quem):
             except (OSError, ValueError):
                 d = {}
             if _trava_viva(d):
+                if d.get("quem") == QUEM_DESDOBRAMENTOS and quem != QUEM_DESDOBRAMENTOS and time.monotonic() < ate:
+                    arq_espera().touch()  # pede a vez; a leitura sai em segundos
+                    time.sleep(1)
+                    tentativas = 2
+                    continue
                 raise ApiIndisponivel(f"outra consulta do FarolJud ao ProJuris em andamento (processo {d.get('pid')})")
             try:
                 a.unlink()  # trava de processo que já morreu
@@ -297,6 +319,8 @@ def _pegar_trava(quem):
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(dados)
+        if quem != QUEM_DESDOBRAMENTOS:
+            arq_espera().unlink(missing_ok=True)
         return
     raise ApiIndisponivel("não consegui pegar a trava do ProJuris")
 
@@ -412,12 +436,13 @@ class Cliente:
             pass  # PJ002 ao fechar sessão já fechada, ou fora do ar: não é erro (a sessão expira no ProJuris)
         self.sessao = None
 
-    def pagina(self, servico, start=0, decrescente=False, ordenar=None, limite=None, mod_desde=None):
+    def pagina(self, servico, start=0, decrescente=False, ordenar=None, limite=None, mod_desde=None, inteiro=False):
         """Uma página (até 50) da tabela inteira, em ordem crescente de ID, a partir da posição start.
         Teste ao vivo (17/12/2026): os serviços financeiros IGNORAM o filtro por ID (como os eventos), mas respeitam a
         ordem; o <total> é o da tabela inteira e vem dentro de cada registro.
         mod_desde (datetime.date): só os modificados desse dia em diante (o <total> passa a ser o deles). Teste ao vivo
-        (18/12/2026): o filtro por ULTIMA_MODIFICACAO vale sem o ctx, com a data em DD/MM/AAAA, e ">" exclui o dia."""
+        (18/12/2026): o filtro por ULTIMA_MODIFICACAO vale sem o ctx, com a data em DD/MM/AAAA, e ">" exclui o dia.
+        inteiro: todos os campos, e não só os de CAMPOS."""
         _nao_pausado()  # pausado no meio de uma busca: para aqui (o trecho deste serviço vem de novo na próxima busca)
         self.ultimo_total = None
         ws, ctx, campo, el = SERVICOS[servico]
@@ -450,7 +475,7 @@ class Cliente:
         self.ultimo_total = int(total) if total else None
         regs = [{self._local(c.tag): (c.text or "").strip() for c in r if len(c) == 0 and self._local(c.tag) not in META}
                 for r in regs]
-        if servico in CAMPOS:
+        if servico in CAMPOS and not inteiro:
             regs = [{k: r.get(k, "") for k in CAMPOS[servico]} for r in regs]
         return regs
 

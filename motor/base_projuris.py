@@ -23,6 +23,7 @@ from django.db import connection, transaction
 
 from . import painel, universo
 from . import projuris_api as api
+from . import projuris_api_desdobramentos_completo as completo
 from .projuris_api_motor import _conserta
 
 LIMITE = 50_000_000  # R$ 50 milhões: o mesmo limite do motor (valor assim costuma ser erro de digitação e não entra em soma)
@@ -183,8 +184,8 @@ def _pastas_e_desdobramentos(c, arq):
         c.execute(f"""INSERT INTO d2 SELECT {_id('id-processo-desdobramento')}, p.id_processo, x.atual = 'T', {_texto('id-uf-uf')},
             {_hora('ultima-modificacao')} FROM {_ler(arq['desdobramento'])} x LEFT JOIN pj_pasta p ON p.pasta = trim(CAST(x.pasta AS VARCHAR))""")
     c.execute("""CREATE TABLE pj_desdobramento AS SELECT * FROM (
-        SELECT id_desdobramento, coalesce(d2.id_processo, d1.id_processo) id_processo, d1.numero, d1.fase, coalesce(d2.atual, d1.atual) atual,
-               coalesce(d2.uf, d1.uf) uf, d1."data", coalesce(d2.alterado_em, d1.alterado_em) alterado_em
+        SELECT id_desdobramento, CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.id_processo ELSE coalesce(d2.id_processo, d1.id_processo) END id_processo, d1.numero, d1.fase, CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.atual ELSE coalesce(d2.atual, d1.atual) END atual,
+               CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.uf ELSE coalesce(d2.uf, d1.uf) END uf, d1."data", greatest(d2.alterado_em, d1.alterado_em) alterado_em
         FROM d1 FULL JOIN d2 USING (id_desdobramento)) WHERE id_processo IN (SELECT id_processo FROM pj_pasta)""")
 
 
@@ -441,7 +442,7 @@ def arquivos():
     if api.arq_base("desdobramento").is_file():
         a["desdobramento"] = api.arq_base("desdobramento")
     nomes = ("desdobramento.parcial.jsonl.gz", "desdobramento-busca.parcial.jsonl.gz")
-    a["desdobramentos"] = [p for p in (universo.pasta_extracao() / n for n in nomes) if p.is_file()]
+    a["desdobramentos"] = [p for p in (universo.pasta_extracao() / n for n in nomes) if p.is_file()] + completo.partes()
     if not a["desdobramentos"]:
         raise ConferenciaFalhou("não achei os arquivos da extração dos desdobramentos: a tabela ficaria quase sem números")
     if universo.ultimo():
@@ -457,6 +458,11 @@ DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "
 
 
 def _extracao_dos_desdobramentos():
+    e = completo.estado()
+    if e.get("completo_ate"):
+        return f"números completos até o desdobramento {e['completo_ate']} (lidos em {e.get('em')}); os criados ou renumerados depois podem estar sem o número novo"
+    if e.get("menor_id"):
+        return f"parcial: faltam os números de cerca de {max(0, e.get('menor_id', 0) - e.get('ate_id', 0))} desdobramentos, dos mais antigos"
     try:
         e = json.loads((universo.pasta_extracao() / "estado_desdobramento.json").read_text(encoding="utf-8"))
         return "extração dos números completa" if e.get("fim") else f"parcial: extração dos números em {e.get('start')} de {e.get('total')}"

@@ -42,8 +42,10 @@ anterior.
 - `PBL` e `planilha`: o número aparece nessa base. Liga à pasta pelo mesmo número ou, se não achar, pelo universo da
   judicialização. Número com menos de 8 dígitos não é ligado, porque casaria por acaso.
 
-**Desdobramentos incompletos:** a extração que traz o número dos desdobramentos ainda não terminou no ProJuris. Pasta sem
-número de desdobramento aqui pode ter um lá. `pj_carga` diz até onde a extração foi e quantas pastas já têm.
+**Números dos desdobramentos:** vêm da extração da outra frente (os IDs mais baixos) e do comando `projuris_desdobramentos`, que lê o
+resto pela API, do mais novo para baixo, cedendo a vez às outras buscas. Chamado de novo depois de terminar, ele lê só os criados
+desde então. A busca de hora em hora não traz o número: desdobramento criado depois da última leitura fica sem ele. `pj_carga` diz até
+qual ID os números estão completos e quantas pastas já têm.
 
 ## Datas
 
