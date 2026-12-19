@@ -10,11 +10,13 @@
   {% if pedido %}
     <p class="aviso"><b>Pedido recebido</b> de {{ pedido.usuario }} às {{ pedido.quando|slice:"11:16" }}: conferindo as fontes; o motor começa em seguida. Esta página se atualiza sozinha.</p>
   {% elif rodando %}
-    <p class="aviso"><b>Rodando</b>, pedida por {{ rodando.usuario }} em {{ rodando.desde|slice:"11:16" }}. Esta página se atualiza sozinha.</p>
+    <p class="aviso"><b>Rodando</b>: atualização em andamento, começou às {{ rodando.desde|slice:"11:16" }}, pedida por {{ rodando.usuario }}. Em geral leva até 25 minutos. Esta página se atualiza sozinha.</p>
   {% else %}
     {% if conferindo %}<p class="suave">A atualização automática está conferindo as fontes agora.</p>{% endif %}
     <form method="post">{% csrf_token %}<button type="submit">Atualizar agora</button></form>
   {% endif %}
+  {% if rodada %}<p><b>Painel de {{ concluida|date:"d/m H:i"|default:gerado }}</b>{% if perms.contas.ver_paineis %} · <a href="{% url 'motor:painel' %}">abrir o painel</a>{% endif %}</p>
+  {% include "motor/_mudancas.html" with aberto=1 %}{% endif %}
   <h3>Rodada das 05:00</h3>
   <p class="suave">Todo dia às 05:00, depois da releitura do ProJuris de madrugada, o FarolJud confere todas as fontes, busca o ProJuris pela API e roda o motor, como o botão "Atualizar". Durante o dia segue conferindo a planilha e a PBL e buscando o ProJuris de hora em hora.</p>
   {% if rotina %}<p>{% if rotina.resultado == "ok" %}<b style="color:#2e7d4f">Rodou</b> em {{ rotina.pedida_em|date:"d/m/Y" }}: pedida às {{ rotina.pedida_em|date:"H:i" }}, terminou às {{ rotina.terminou_em|date:"H:i" }}.

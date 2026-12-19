@@ -70,7 +70,7 @@ def entrar_administracao(request):
 def inicio(request):
     perfis = list(request.user.groups.values_list("name", flat=True))
     from motor.acompanhamento_views import resumo_para_inicio
-    from motor.views import situacao_dos_dados
+    from motor.views import andamento_agora, situacao_dos_dados
     from .models import SenhaProvisoria
     acomp = None
     if request.user.has_perm("contas.ver_paineis"):
@@ -78,5 +78,5 @@ def inicio(request):
             acomp = resumo_para_inicio(request)
         except Exception:  # a página inicial abre mesmo se o acompanhamento da rodada estiver ilegível
             acomp = None
-    return render(request, "inicio.html", {"perfis": perfis, "dados": situacao_dos_dados(), "acomp": acomp,
+    return render(request, "inicio.html", {"perfis": perfis, "dados": situacao_dos_dados(), "acomp": acomp, "andamento": andamento_agora(),
                                            "senha_provisoria": SenhaProvisoria.tem(request.user)})

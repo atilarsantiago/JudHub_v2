@@ -1,16 +1,17 @@
 """Telas do motor: Painel gerencial (versão interna ou externa, conforme o perfil), download do HTML e atualização dos dados."""
 import datetime as dt
+import re
 
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import PermissionDenied
-from django.http import FileResponse
+from django.http import FileResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from auditoria.models import RegistroAuditoria, registrar
 
-from . import atualizacao, painel
+from . import atualizacao, mudancas, painel
 
 
 def _versao(user):
@@ -30,10 +31,10 @@ def _arquivo(pasta, versao):
 @permission_required("contas.ver_paineis", raise_exception=True)
 def painel_pagina(request):
     pasta = painel.ultima_rodada()
-    contexto = {"versao": _versao(request.user), "rodada": None}
+    contexto = {"versao": _versao(request.user), "rodada": None, "andamento": andamento_agora()}
     if pasta is not None:
         r = painel.resumo(pasta)
-        contexto.update(rodada=pasta.name, datas_bases=painel.datas_bases(r),
+        contexto.update(rodada=pasta.name, mudancas=mudancas.para_tela(pasta), datas_bases=painel.datas_bases(r),
                         gerado=r.get("resumo_do_motor", {}).get("gerado", ""))
     return render(request, "motor/painel.html", contexto)
 
@@ -76,6 +77,36 @@ def painel_baixar(request):
 # ----------------------------------------------------------------------------------------------------------------------
 # Atualizar os dados (permissão carregar_bases)
 
+def andamento_agora():
+    """Atualização pedida ou rodando agora e a última rodada pronta (para o aviso do Início e do painel)."""
+    from .management.commands.agendador import agendador_vivo
+    trava = atualizacao.ler_trava()
+    # agendador parado (ou antigo): o pedido não seria atendido
+    pedido = atualizacao.ler_pedido() if (agendador_vivo() or {}).get("atende_pedidos") else None
+    if trava and "conferindo" in str(trava.get("usuario", "")):
+        trava = None
+    pasta = painel.ultima_rodada()
+    fase = "rodando" if trava else "pedido" if pedido else ""
+    # o painel sai alguns segundos antes do fim da rodada (falta carregar o banco e a comparação)
+    if trava and pasta is not None and pasta.name[:17] >= re.sub(r"[:]", "", str(trava.get("desde") or "9")).replace("T", "_")[:17]:
+        fase = "terminando"
+    hora = str((trava or {}).get("desde") or (pedido or {}).get("quando") or "")[11:16]
+    texto = {"rodando": f"Atualização em andamento{', começou às ' + hora if hora else ''}. Em geral leva até 25 minutos; até lá, vale o painel anterior.",
+             "terminando": "Painel novo quase pronto: terminando a comparação com o anterior.",
+             "pedido": f"Atualização pedida às {hora}: buscando os dados novos antes de refazer o painel."}.get(fase, "")
+    d = {"fase": fase, "texto": texto, "rodada": "", "pronto_em": "", "pronto_dia": ""}
+    if pasta is not None:
+        fim = str(painel.resumo(pasta).get("concluida_em", ""))
+        d.update(rodada=pasta.name, pronto_em=fim[11:16], pronto_dia=f"{fim[8:10]}/{fim[5:7]}" if fim else "")
+    return d
+
+
+@never_cache
+@permission_required("contas.ver_paineis", raise_exception=True)
+def andamento(request):
+    return JsonResponse(andamento_agora())
+
+
 def situacao_dos_dados():
     """Data das bases e da última rodada pronta, para a página inicial e a de atualização."""
     pasta = painel.ultima_rodada()
@@ -84,7 +115,7 @@ def situacao_dos_dados():
     r = painel.resumo(pasta)
     concluida = r.get("concluida_em", "")
     return {"rodada": pasta.name, "datas_bases": painel.datas_bases(r), "gerado": r.get("resumo_do_motor", {}).get("gerado", ""),
-            "tabelas_ia": r.get("tabelas_ia"),
+            "tabelas_ia": r.get("tabelas_ia"), "mudancas": mudancas.para_tela(pasta),
             "concluida": dt.datetime.fromisoformat(concluida) if concluida else None}
 
 
@@ -130,7 +161,7 @@ def atualizar(request):
         "rodando": None if conferindo else trava, "conferindo": conferindo,
         "pedido": atualizacao.ler_pedido() if pedidos else None,  # agendador parado (ou antigo): não seria atendido
         "agendador": ligado, "aviso": aviso, "ultima": _ultima_tentativa(), "projuris_api": _situacao_api(),
-        "pulso": _situacao_pulso(), "rotina": _situacao_rotina(),
+        "pulso": _situacao_pulso(), "rotina": _situacao_rotina(), "andamento": andamento_agora(),
         **situacao_dos_dados()})
 
 

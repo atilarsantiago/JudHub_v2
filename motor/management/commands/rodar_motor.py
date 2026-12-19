@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from auditoria.models import RegistroAuditoria, registrar
 from motor import execucao as ex
-from motor import acompanhamento, atualizacao, banco_dinheiro, consulta, fontes, foto, ia_tabelas, painel, pbl_no_motor, projuris_api_motor
+from motor import acompanhamento, atualizacao, banco_dinheiro, consulta, fontes, foto, ia_tabelas, mudancas, painel, pbl_no_motor, projuris_api_motor
 from motor.models import AcompanhamentoRodada
 
 
@@ -150,7 +150,12 @@ class Command(BaseCommand):
             os.replace(parcial, pasta / "resumo.json")
             if banco is not None:  # resultado da carga em banco_dinheiro.json na pasta da rodada (o registro da rodada já foi feito)
                 try:
+                    antes = mudancas.retrato()
                     res_banco = {"carregado": True, **banco_dinheiro.carregar(*banco, rodada=pasta.name)}
+                    try:
+                        mudancas.gravar(pasta, antes, mudancas.retrato())
+                    except Exception as e:  # só a comparação da tela
+                        self.stderr.write(f"aviso: não gravei o que mudou: {ex.descrever_falha(e)}")
                 except Exception as e:
                     res_banco = {"carregado": False, "erro": ex.descrever_falha(e)}
                     self.stderr.write(f"aviso: o banco do dinheiro não foi carregado: {res_banco['erro']}")
