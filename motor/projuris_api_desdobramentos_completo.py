@@ -5,8 +5,9 @@ para baixo, até encontrar o maior ID que ela já trouxe: assim os mais novos ch
 - usa a trava de sessão do FarolJud (sessao.json) em fatias curtas e cede a vez ao botão Atualizar, à busca de hora em hora,
   à pausa da tela, à outra frente e à janela da madrugada; até 4 páginas ao mesmo tempo, na mesma sessão;
 - guarda só os campos de CAMPOS, em projuris_api/desdobramentos/parte_NNNNN.jsonl.gz (cada parte só aparece inteira);
-- retoma de onde parou (estado.json). Registro novo no ProJuris empurra os outros para baixo: só causa repetição, e quem usa
-  tira as repetições pelo ID.
+- a tabela muda durante a leitura: cada página começa no último registro da anterior e só vale se emendar com ela; se não
+  emendar (registro criado ou apagado no meio), volta e lê de novo. Repetição pode haver: quem usa tira pelo ID;
+- retoma de onde parou (estado.json). Terminada a leitura, chamar de novo lê só os criados depois dela.
 """
 import copy
 import datetime as dt
@@ -25,10 +26,14 @@ CAMPOS = ("id-processo-desdobramento", "id-processo", "pasta", "numero", "numera
 PARALELO = 4  # o máximo do guia da API
 FATIA_S = 10 * 60
 LOTES_POR_PARTE = 10
-RECUO = 100  # ao retomar, volta estas linhas: registro apagado no ProJuris puxa os outros para cima
+PASSO = api.POR_PAGINA - 1  # cada página repete o último registro da anterior: é assim que se sabe que emendam
+RECUO = 100  # quando não emenda, volta estas linhas, e o dobro a cada nova tentativa
+RECUOS = 10
+QUEM = api.QUEM_DESDOBRAMENTOS
+FOLGA_BUSCA = dt.timedelta(minutes=2)  # sai antes de a busca de hora em hora vencer, para ela achar a trava livre
 SILENCIO = (dt.time(1, 20), dt.time(5, 40))  # releitura e rodada das 05:00
 ESPERA_S = 20
-FALHAS_SEGUIDAS = 6
+FALHAS_SEGUIDAS = 12
 
 
 def pasta():
@@ -49,7 +54,13 @@ def estado():
 def _gravar_estado(e):
     tmp = pasta() / "estado.json.parcial"
     tmp.write_text(json.dumps(e), encoding="utf-8")
-    os.replace(tmp, pasta() / "estado.json")
+    for tentativa in range(20):  # no Windows, trocar o arquivo falha enquanto outro processo o lê
+        try:
+            return os.replace(tmp, pasta() / "estado.json")
+        except PermissionError:
+            if tentativa == 19:
+                raise
+            time.sleep(0.1)
 
 
 def _maior_da_extracao():
@@ -69,6 +80,9 @@ def _maior_da_extracao():
 
 def ceder(agora=None):
     """Por que não é hora de usar o ProJuris agora, ou ''."""
+    from django.utils import timezone
+
+    from .management.commands.agendador import agendador_vivo
     h = (agora or dt.datetime.now()).time()
     if SILENCIO[0] <= h < SILENCIO[1]:
         return "janela da madrugada"
@@ -76,7 +90,7 @@ def ceder(agora=None):
         return "ProJuris pausado na tela"
     if atualizacao.ler_pedido():
         return "atualização pedida no botão"
-    if api.incremental_devido() and atualizacao.ler_trava() is None:
+    if api.incremental_devido(timezone.now() + FOLGA_BUSCA) and atualizacao.ler_trava() is None and agendador_vivo():
         return "busca de hora em hora"
     return api.extracao_rodando() or ""
 
@@ -95,41 +109,59 @@ def _guardar(linhas, e):
     _gravar_estado(e)
 
 
+def _nao_renova():
+    raise api.FalhaApi("a sessão do ProJuris caiu: a próxima fatia entra de novo")
+
+
 def _lote(cli, ex, start):
-    """PARALELO páginas seguidas: [(linhas, total)]. Cada uma com a sua cópia do cliente, na mesma sessão."""
+    """PARALELO páginas, cada uma começando no último registro da anterior: [(linhas, total)]. Cada uma com a sua cópia do
+    cliente, na mesma sessão; nenhuma cópia abre outra sessão (as quatro se derrubariam)."""
     def uma(i):
         c = copy.copy(cli)
-        regs = c.pagina(S, start + i * api.POR_PAGINA, decrescente=True, inteiro=True)
+        c.entrar = _nao_renova
+        regs = c.pagina(S, start + i * PASSO, decrescente=True, inteiro=True)
         return regs, c.ultimo_total
     return list(ex.map(uma, range(PARALELO)))
 
 
+def _ids(regs):
+    try:
+        ids = [int(r["id-processo-desdobramento"]) for r in regs]
+    except (KeyError, TypeError, ValueError):
+        raise api.DadosInconsistentes("desdobramento sem ID; parei")
+    if any(a <= b for a, b in zip(ids, ids[1:])):
+        raise api.DadosInconsistentes("desdobramentos fora da ordem decrescente")
+    return ids
+
+
 def fatia(cli, e, prazo_s=FATIA_S, dizer=print):
-    """Uma sessão: lê até o prazo, até ter de ceder a vez ou até o fim. Grava o que leu também se der erro."""
-    fim, pendentes, lotes, novo = time.monotonic() + prazo_s, [], 0, dict(e)
-    novo["start"] = max(0, e.get("start", 0) - RECUO)
+    """Uma sessão: lê até o prazo, até ter de ceder a vez ou até o fim. Grava o que leu também se der erro.
+    No estado, start é a posição do último registro lido e menor_id o ID dele: a próxima página tem de começar nele ou acima."""
+    fim, pendentes, lotes, recuos, novo = time.monotonic() + prazo_s, [], 0, 0, dict(e)
     try:
         with ThreadPoolExecutor(PARALELO) as ex:
-            while time.monotonic() < fim and not ceder():
-                anterior = None
+            while time.monotonic() < fim and not novo.get("fim") and not ceder():
                 for regs, total in _lote(cli, ex, novo["start"]):
-                    ids = [int(r["id-processo-desdobramento"]) for r in regs]
-                    if any(a <= b for a, b in zip(ids, ids[1:])):
-                        raise api.DadosInconsistentes("desdobramentos fora da ordem decrescente")
-                    pendentes += regs
-                    novo.update(start=novo["start"] + len(regs), total=total or novo.get("total"))
-                    if not regs or ids[-1] <= e["ate_id"]:
-                        novo["fim"] = True
+                    ids, menor = _ids(regs), novo.get("menor_id")
+                    if not ids or (menor and ids[0] < menor and novo["start"] > 0):
+                        # nada aqui, ou começa abaixo do último lido: pode haver registro no meio que ninguém leu
+                        recuos += 1
+                        if recuos > RECUOS or (not ids and novo["start"] == 0):
+                            raise api.DadosInconsistentes("a página não emenda com a anterior; parei")
+                        novo["start"] = max(0, novo["start"] - RECUO * 2 ** (recuos - 1))
                         break
-                    anterior = ids[-1]
-                    novo["menor_id"] = anterior
-                    if len(regs) < api.POR_PAGINA:  # página curta: as seguintes foram pedidas na posição errada
+                    recuos = 0
+                    pendentes += regs
+                    novo.update(start=novo["start"] + len(ids) - 1, total=total or novo.get("total"),
+                                menor_id=min(menor or ids[-1], ids[-1]), topo=max(novo.get("topo", 0), ids[0]))
+                    if ids[-1] <= e["ate_id"] or (total and novo["start"] + 1 >= total):
+                        novo.update(fim=True, completo_ate=max(novo["topo"], e["ate_id"]), em=f"{dt.datetime.now():%Y-%m-%d %H:%M}")
+                        break
+                    if len(ids) < api.POR_PAGINA:  # página curta: as seguintes foram pedidas na posição errada
                         break
                 api._renovar_trava()
                 lotes += 1
-                if novo.get("fim"):
-                    break
-                if lotes % LOTES_POR_PARTE == 0:
+                if lotes % LOTES_POR_PARTE == 0 and not novo.get("fim"):
                     _guardar(pendentes, novo)
                     pendentes = []
     finally:
@@ -140,12 +172,19 @@ def fatia(cli, e, prazo_s=FATIA_S, dizer=print):
     return e
 
 
+def _livre():
+    motivo = ceder()
+    if motivo:
+        raise api.ApiIndisponivel(f"cedi a vez: {motivo}")
+
+
 def completar(cliente=api.Cliente, dormir=time.sleep, dizer=print, prazo_s=None):
-    """Lê tudo o que falta, cedendo a vez quando preciso. Devolve o estado final."""
+    """Lê tudo o que falta, cedendo a vez quando preciso; se já terminou antes, lê os criados depois. Devolve o estado final."""
     pasta().mkdir(parents=True, exist_ok=True)
     e = estado()
-    if "ate_id" not in e:
-        e = {"start": 0, "fim": False, "ate_id": _maior_da_extracao(), "partes": 0}
+    if "ate_id" not in e or e.get("fim"):
+        e = {"start": 0, "fim": False, "ate_id": e.get("completo_ate") or _maior_da_extracao(), "partes": e.get("partes", 0),
+             **{k: e[k] for k in ("completo_ate", "em") if k in e}}
         _gravar_estado(e)
     inicio, falhas, dito = time.monotonic(), 0, ""
     while not e.get("fim") and (prazo_s is None or time.monotonic() - inicio < prazo_s):
@@ -158,17 +197,22 @@ def completar(cliente=api.Cliente, dormir=time.sleep, dizer=print, prazo_s=None)
             continue
         dito = ""
         try:
-            api._pegar_trava("desdobramentos que faltam")
+            api._pegar_trava(QUEM)
         except api.ApiIndisponivel:
             dormir(ESPERA_S)
             continue
         cli, antes = None, e.get("start", 0)
         try:
+            if ceder():  # a outra frente pode ter começado enquanto a trava era pega
+                continue
             cli = cliente()
+            cli.curto, cli.antes_de_repetir = True, _livre  # nada de esperar 20 minutos com a sessão na mão
             cli.entrar()
             fatia(cli, e, dizer=dizer)
             falhas = 0
         except (api.FalhaApi, api.ApiIndisponivel) as erro:
+            if ceder():  # parou para dar a vez: não é falha
+                continue
             falhas = falhas + 1 if e.get("start", 0) <= antes else 1
             dizer(f"{dt.datetime.now():%d/%m %H:%M} falha {falhas}: {str(erro)[:150]}")
             if falhas >= FALHAS_SEGUIDAS:
@@ -179,5 +223,5 @@ def completar(cliente=api.Cliente, dormir=time.sleep, dizer=print, prazo_s=None)
                     cli.sair()
             finally:
                 api._soltar_trava()
-        dormir(60 * falhas if falhas else 3)  # entre fatias, quem estiver esperando a trava entra
+        dormir(min(60 * falhas, 600) if falhas else 3)  # entre fatias, quem estiver esperando a trava entra
     return e

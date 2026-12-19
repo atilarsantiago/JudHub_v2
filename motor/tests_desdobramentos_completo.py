@@ -2,6 +2,7 @@
 import datetime as dt
 import gzip
 import json
+import threading
 from unittest import mock
 
 from django.test import TestCase, override_settings
@@ -12,8 +13,8 @@ from motor.tests import _pasta_teste
 
 
 class _Cliente:
-    """Tabela com os IDs 1..total; pagina() como a do ProJuris, em ordem decrescente."""
-    total, falhar_em, sessoes, abertas = 1000, (), 0, 0
+    """Tabela com os IDs 1..1000; pagina() como a do ProJuris, em ordem decrescente. mudar: {nº da chamada: função(ids)}."""
+    sessoes, abertas = 0, 0
 
     def entrar(self):
         type(self).sessoes += 1
@@ -24,12 +25,21 @@ class _Cliente:
 
     def pagina(self, servico, start=0, decrescente=False, inteiro=False):
         assert servico == "desdobramento" and decrescente and inteiro
-        if start in type(self).falhar_em:
-            type(self).falhar_em = ()
-            raise api.FalhaApi("rede")
-        self.ultimo_total = self.total
-        return [{"id-processo-desdobramento": str(i), "numero": str(i), "segredo": "x"}
-                for i in range(self.total - start, max(0, self.total - start - 50), -1)]
+        k = type(self)
+        with k.um:
+            k.chamadas += 1
+            muda = k.mudar.pop(k.chamadas, None)
+            if muda:
+                muda(k.ids)
+            if start in k.falhar_em:
+                k.falhar_em = ()
+                raise api.FalhaApi("rede")
+            if k.chamadas in k.vazias:
+                self.ultimo_total = None
+                return []
+            self.ultimo_total = len(k.ids)
+            ids = sorted(k.ids, reverse=True)[start:start + 50]
+            return [{"id-processo-desdobramento": str(i), "numero": str(i), "segredo": "x"} for i in ids]
 
 
 class CompletarTest(TestCase):
@@ -43,7 +53,8 @@ class CompletarTest(TestCase):
         ext.mkdir(parents=True)
         with gzip.open(ext / "desdobramento.parcial.jsonl.gz", "wt", encoding="utf-8") as f:
             f.writelines(json.dumps({"id-processo-desdobramento": str(i)}) + "\n" for i in range(1, 301))
-        self.cli = type("C", (_Cliente,), {})
+        self.cli = type("C", (_Cliente,), {"ids": set(range(1, 1001)), "mudar": {}, "vazias": (), "falhar_em": (), "chamadas": 0,
+                                       "um": threading.Lock()})
         for alvo, valor in (("extracao_rodando", None), ("incremental_devido", False)):
             p = mock.patch.object(api, alvo, return_value=valor)
             p.start()
@@ -65,10 +76,42 @@ class CompletarTest(TestCase):
         self.assertTrue(e["fim"])
         self.assertLessEqual(set(range(301, 1001)), self._ids())
         self.assertFalse(api.arq_sessao().exists())
-        self.assertEqual(self._completar(), e)  # chamar de novo não lê nada
+        self.assertEqual((e["completo_ate"], self.cli.abertas), (1000, 0))
+        self.cli.ids |= {1001, 1002}
+        antes = self.cli.chamadas
+        e = self._completar()  # de novo: só os criados depois
+        self.assertEqual((e["completo_ate"], self.cli.chamadas - antes), (1002, 4))
+        self.assertLessEqual(set(range(301, 1003)), self._ids())
+
+    def test_tabela_muda_no_meio_sem_buraco(self):
+        """Registro criado ou apagado em qualquer ponto, também entre as páginas de um lote: nada que existe fica sem ler."""
+        novos = iter(range(2000, 3000))
+        for nome, muda in (("cria", lambda ids: ids.add(next(novos))), ("apaga um do alto", lambda ids: ids.discard(max(ids))),
+                           ("apaga 120 do alto", lambda ids: ids.difference_update(sorted(ids)[-120:])),
+                           ("apaga o último lido", lambda ids: ids.discard(sorted(ids)[-50]))):
+            for quando in range(2, 13):
+                with self.subTest(nome, quando=quando):
+                    for a in dc.pasta().glob("*"):
+                        a.unlink()
+                    self.cli.ids, self.cli.chamadas, self.cli.mudar = set(range(1, 1001)), 0, {quando: muda, quando + 3: muda}
+                    self.assertTrue(self._completar()["fim"])
+                    self.assertLessEqual({i for i in self.cli.ids if 300 < i <= 1000}, self._ids())
+
+    def test_pagina_vazia_nao_e_o_fim(self):
+        self.cli.vazias = (6,)
+        self.assertTrue(self._completar()["fim"])
+        self.assertLessEqual(set(range(301, 1001)), self._ids())
+
+    def test_parte_gravada_sem_estado(self):
+        with mock.patch.object(dc, "LOTES_POR_PARTE", 1), mock.patch.object(dc, "_gravar_estado", side_effect=[None] + [OSError("disco")] * 5):
+            with self.assertRaises(OSError):
+                self._completar()
+        self.assertFalse(api.arq_sessao().exists())
+        self.assertTrue(self._completar()["fim"])
+        self.assertLessEqual(set(range(301, 1001)), self._ids())
 
     def test_falha_no_meio_retoma_sem_buraco(self):
-        self.cli.falhar_em = (450,)
+        self.cli.falhar_em = (49 * 9,)
         with mock.patch.object(dc, "LOTES_POR_PARTE", 1):
             self.assertTrue(self._completar()["fim"])
         self.assertLessEqual(set(range(301, 1001)), self._ids())
@@ -87,6 +130,15 @@ class CompletarTest(TestCase):
         with self.assertRaises(api.FalhaApi):
             self._completar()
         self.assertFalse(api.arq_sessao().exists())
+        self.assertEqual((self.cli.sessoes, self.cli.abertas), (dc.FALHAS_SEGUIDAS, 0))
+
+    def test_quem_precisa_espera_a_trava(self):
+        api._pegar_trava(dc.QUEM)
+        with mock.patch.object(api.time, "sleep", side_effect=lambda s: api._soltar_trava()):
+            api._pegar_trava("FarolJud (incremental da API)")  # espera, em vez de ficar sem a busca
+        with self.assertRaises(api.ApiIndisponivel):
+            api._pegar_trava("outra")
+        api._soltar_trava()
 
     def test_quando_ceder(self):
         meio_dia = dt.datetime(2026, 1, 5, 12)
@@ -97,3 +149,8 @@ class CompletarTest(TestCase):
             self.assertIn("botão", dc.ceder(meio_dia))
         api.pausar(True, "x")
         self.assertIn("pausado", dc.ceder(meio_dia))
+        api.pausar(False, "x")
+        with mock.patch.object(api, "incremental_devido", return_value=True):
+            self.assertEqual(dc.ceder(meio_dia), "")  # agendador parado: ninguém vai buscar, não há por que esperar
+            with mock.patch("motor.management.commands.agendador.agendador_vivo", return_value={"pid": 1}):
+                self.assertIn("hora em hora", dc.ceder(meio_dia))

@@ -260,12 +260,12 @@ class BaseProjurisTest(TestCase):
         with gzip.open(pasta / "parte_00001.jsonl.gz", "wt", encoding="utf-8") as f:
             f.writelines(json.dumps({**dict.fromkeys(completo.CAMPOS, ""), **x}) + "\n" for x in linhas)
         (pasta / "parte_00002.jsonl.gz.parcial").write_bytes(b"gravando")  # parte pela metade não é lida
-        (pasta / "estado.json").write_text(json.dumps({"fim": True}), encoding="utf-8")
+        (pasta / "estado.json").write_text(json.dumps({"fim": True, "ate_id": 90, "completo_ate": 110, "em": "2026-12-18 23:00"}), encoding="utf-8")
         bp.carregar()
         self.assertEqual(self._um("SELECT id_desdobramento, fase FROM pj_desdobramento WHERE id_desdobramento >= 102 ORDER BY 1"),
                          [(102, "Cumprimento"), (103, "Recursal")])
         self.assertEqual(self._um(f"SELECT id_processo FROM pj_pasta_numero WHERE numero = '{_n(52)}'"), [(2,)])
-        self.assertIn("completa", self._um("SELECT observacao FROM pj_carga WHERE base = 'pj_desdobramento'")[0][0])
+        self.assertIn("completos até o desdobramento 110", self._um("SELECT observacao FROM pj_carga WHERE base = 'pj_desdobramento'")[0][0])
 
     def test_comando_respeita_a_rotina(self):
         with mock.patch("motor.management.commands.carregar_base_projuris._agora") as agora:

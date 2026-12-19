@@ -273,6 +273,9 @@ def _trava_viva(d):
     return ini is not None and abs(ini - criado) < 2
 
 
+QUEM_DESDOBRAMENTOS = "desdobramentos que faltam"  # leitura longa que cede a vez em segundos
+
+
 def _pegar_trava(quem):
     """Uma consulta do FarolJud ao ProJuris por vez (criação exclusiva do arquivo). A outra frente pode conferir este
     arquivo para não entrar ao mesmo tempo. Trava de processo que já morreu é descartada."""
@@ -280,7 +283,9 @@ def _pegar_trava(quem):
     a = arq_sessao()
     dados = json.dumps({"pid": os.getpid(), "criado": _inicio(os.getpid()), "quem": quem,
                         "desde": dt.datetime.now().isoformat(timespec="seconds")})
-    for _ in range(2):
+    ate, tentativas = time.monotonic() + 30, 2
+    while tentativas:
+        tentativas -= 1
         try:
             fd = os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
@@ -289,6 +294,10 @@ def _pegar_trava(quem):
             except (OSError, ValueError):
                 d = {}
             if _trava_viva(d):
+                if d.get("quem") == QUEM_DESDOBRAMENTOS and quem != QUEM_DESDOBRAMENTOS and time.monotonic() < ate:
+                    time.sleep(1)  # está saindo: espera em vez de ficar sem a busca
+                    tentativas = 2
+                    continue
                 raise ApiIndisponivel(f"outra consulta do FarolJud ao ProJuris em andamento (processo {d.get('pid')})")
             try:
                 a.unlink()  # trava de processo que já morreu
