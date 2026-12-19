@@ -262,6 +262,26 @@ def buscar(con, termo, limite=50):
     return linhas[:limite], len(linhas) > limite
 
 
+def por_outro_numero(con, achados, res):
+    """Junta ao resultado da busca (res) os processos das pastas achadas por outro número (ficha_banco.pastas_do_numero), com o
+    número que levou a cada um. Número inteiro ou pasta vêm primeiro; havendo um deles, parte de outro número não entra."""
+    if any(r["exato"] for r in res) or any(a["exato"] for a in achados):
+        achados = [a for a in achados if a["exato"]]
+    pastas = sorted({a["pasta"] for a in achados})
+    r = {x["chave"]: dict(x) for x in res}
+    if pastas:
+        marcas = ", ".join("?" * len(pastas))
+        linhas = _dicts(con.execute(f"""SELECT DISTINCT p.pasta AS pasta_achada, i.* FROM processos p JOIN indice i ON i.chave = p.chave
+                                        WHERE p.pasta IN ({marcas}) ORDER BY p.pasta, i.chave""", pastas))
+        for a in achados:
+            for lin in linhas:
+                if lin["pasta_achada"] == a["pasta"]:
+                    ja = r.get(lin["chave"])
+                    if ja is None or (a["exato"] and not ja["exato"]):  # já veio, mas só por parte do número
+                        r[lin["chave"]] = {**lin, "exato": bool(a["exato"]), "por": a}
+    return sorted(r.values(), key=lambda x: not x["exato"])
+
+
 def _dicts(cur):
     nomes = [x[0] for x in cur.description]
     return [dict(zip(nomes, r)) for r in cur.fetchall()]

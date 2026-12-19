@@ -108,6 +108,7 @@ setor com o painel gerencial da mesma rodada e avisa se não baterem.
 ## Busca e ficha do processo
 
 - Menu **Busca de processos**. Digite o número do processo (com ou sem pontuação), a pasta ou parte do número, com pelo menos 3 dígitos. Nomes não são aceitos.
+- O número de um desdobramento (recurso, cumprimento de sentença) ou de origem também acha o processo da pasta, e a lista diz por qual número achou. Parte desse número, a partir de 5 dígitos. Enquanto a carga desses números não estiver completa, a tela avisa quando não acha nada.
 - A ficha junta: ProJuris (posição oficial), liminares como estão no painel, todo o dinheiro do processo, a linha do tempo (andamentos e valores),
   os números ligados à pasta, requisições, PBL e planilha da Judicialização.
 - O dinheiro vem separado em **Ligado**, **Ligável** (ligação provável, a conferir) e **Sem ligação** (aviso do banco com número do processo, sem pasta), e
