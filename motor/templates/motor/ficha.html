@@ -24,15 +24,31 @@
   {% empty %}<p>Nenhuma liminar deste processo entre os casos do painel (liminares de 2026 e backlog anterior).</p>{% endfor %}
   </div>
 
-  {% for t in tabelas %}
-  <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">{{ t.titulo }}</h3>
-    {% if t.linhas %}
+  {% if banco %}
+  <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">Dinheiro do processo</h3>
+    {% if banco.resumo %}
     <div style="overflow-x:auto"><table class="tabela">
-      <thead><tr>{% for c in t.colunas %}<th>{{ c }}</th>{% endfor %}</tr></thead>
-      <tbody>{% for l in t.linhas %}<tr>{% for v in l %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      <thead><tr><th>Origem</th><th>Tipo</th><th>Ligado</th><th>Ligável</th><th>Sem ligação</th></tr></thead>
+      <tbody>{% for r in banco.resumo %}<tr><td>{{ r.origem }}</td><td>{{ r.tipo }}</td>{% for v, n in r.grupos %}<td>{% if n %}{{ v }} <span class="suave">({{ n }})</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
     </table></div>
-    {% else %}<p class="suave">{{ t.vazio }}</p>{% endif %}
+    <p class="suave" style="font-size:12px">Ligado: certo, pelo ProJuris ou pelo documento do banco. Ligável: ligação provável, por inferência ou pelo universo da judicialização.
+      Sem ligação: aviso do banco com número deste processo que ainda não tem pasta. Não some linhas diferentes: o banco e o ProJuris mostram o mesmo dinheiro,
+      e o mesmo pagamento pode estar em mais de uma origem. Entre parênteses, quantos valores.</p>
+    {% else %}<p class="suave">Nenhum valor deste processo entra em soma.</p>{% endif %}
+    {% if banco.dinheiro.linhas %}<details><summary>{{ banco.dinheiro.titulo }} ({{ banco.dinheiro.linhas|length }})</summary>{% include "motor/_tabela.html" with t=banco.dinheiro %}</details>{% endif %}
   </div>
+  <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">{{ banco.linha.titulo }}</h3>
+    <p class="suave" style="font-size:12px">Andamentos e valores juntos, do mais novo para o mais antigo. Tabelas do ProJuris carregadas em {{ banco.carregada_em }}.{% if banco.cortada %} Faltam {{ banco.cortada }} linhas, as mais antigas.{% endif %}</p>
+    <div style="max-height:520px;overflow-y:auto">{% include "motor/_tabela.html" with t=banco.linha %}</div>
+  </div>
+  <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">{{ banco.numeros.titulo }}</h3>{% include "motor/_tabela.html" with t=banco.numeros %}</div>
+  <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">{{ banco.requisicoes.titulo }}</h3>
+    {% if banco.requisicoes.linhas %}<details><summary>Ver {{ banco.requisicoes.linhas|length }} requisições</summary>{% include "motor/_tabela.html" with t=banco.requisicoes %}</details>
+    {% else %}<p class="suave">{{ banco.requisicoes.vazio }}</p>{% endif %}</div>
+  {% endif %}
+
+  {% for t in tabelas %}
+  <div class="cartao" style="margin-top:12px"><h3 style="margin-top:0">{{ t.titulo }}</h3>{% include "motor/_tabela.html" %}</div>
   {% endfor %}
   <p class="suave" style="font-size:12px">ProJuris é a posição oficial dos processos. Quando as fontes divergem, vale o ProJuris. "Área devolveu" não quer dizer que a liminar foi cumprida.</p>
 </div>

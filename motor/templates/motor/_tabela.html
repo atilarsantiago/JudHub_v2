@@ -1,0 +1,6 @@
+{% if t.linhas %}
+<div style="overflow-x:auto"><table class="tabela">
+  <thead><tr>{% for c in t.colunas %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for l in t.linhas %}<tr>{% for v in l %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p class="suave">{{ t.vazio }}</p>{% endif %}
