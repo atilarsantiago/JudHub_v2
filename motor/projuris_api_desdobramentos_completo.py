@@ -46,10 +46,17 @@ def partes():
 
 
 def estado():
-    try:
-        return json.loads((pasta() / "estado.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    """{} só se a leitura nunca começou. Arquivo que não abre (em troca, no Windows) é tentado de novo e depois dá erro: tomar
+    isso por vazio recomeçaria do zero, por cima das partes gravadas."""
+    for tentativa in range(20):
+        try:
+            return json.loads((pasta() / "estado.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            if tentativa == 19:
+                raise
+            time.sleep(0.1)
 
 
 def _gravar_estado(e):
@@ -158,7 +165,7 @@ def fatia(cli, e, prazo_s=FATIA_S, dizer=print):
                     pendentes += regs
                     novo.update(start=novo["start"] + len(ids) - 1, total=total or novo.get("total"),
                                 menor_id=min(menor or ids[-1], ids[-1]), topo=max(novo.get("topo", 0), ids[0]))
-                    if ids[-1] <= e["ate_id"] or (total and novo["start"] + 1 >= total):
+                    if ids[-1] <= e["ate_id"] or (total and novo["start"] + 1 >= total and len(ids) < api.POR_PAGINA):
                         novo.update(fim=True, completo_ate=max(novo["topo"], e["ate_id"]), em=f"{dt.datetime.now():%Y-%m-%d %H:%M}")
                         break
                     if len(ids) < api.POR_PAGINA:  # página curta: as seguintes foram pedidas na posição errada

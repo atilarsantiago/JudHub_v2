@@ -201,7 +201,7 @@ def _pastas_e_desdobramentos(c, arq):
         c.execute(f"""INSERT INTO d2 SELECT {_id('id-processo-desdobramento')}, p.id_processo, x.atual = 'T', {_texto('id-uf-uf')},
             {_hora('ultima-modificacao')} FROM {_ler(arq['desdobramento'])} x LEFT JOIN pj_pasta p ON p.pasta = trim(CAST(x.pasta AS VARCHAR))""")
     c.execute("""CREATE TABLE pj_desdobramento AS SELECT * FROM (
-        SELECT id_desdobramento, CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.id_processo ELSE coalesce(d2.id_processo, d1.id_processo) END id_processo, d1.numero, d1.fase, CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.atual ELSE coalesce(d2.atual, d1.atual) END atual,
+        SELECT id_desdobramento, CASE WHEN d1.alterado_em > d2.alterado_em THEN coalesce(d1.id_processo, d2.id_processo) ELSE coalesce(d2.id_processo, d1.id_processo) END id_processo, d1.numero, d1.fase, CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.atual ELSE coalesce(d2.atual, d1.atual) END atual,
                CASE WHEN d1.alterado_em > d2.alterado_em THEN d1.uf ELSE coalesce(d2.uf, d1.uf) END uf, d1."data", greatest(d2.alterado_em, d1.alterado_em) alterado_em
         FROM d1 FULL JOIN d2 USING (id_desdobramento)) WHERE id_processo IN (SELECT id_processo FROM pj_pasta)""")
 
@@ -597,7 +597,10 @@ DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "
 
 
 def _extracao_dos_desdobramentos():
-    e = completo.estado()
+    try:
+        e = completo.estado()
+    except (OSError, ValueError):
+        return "extração dos números: situação não informada"
     if e.get("completo_ate"):
         return f"números completos até o desdobramento {e['completo_ate']} (lidos em {e.get('em')}); os criados ou renumerados depois podem estar sem o número novo"
     if e.get("menor_id"):
