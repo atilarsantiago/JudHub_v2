@@ -102,6 +102,26 @@ class CompletarTest(TestCase):
         self.assertTrue(self._completar()["fim"])
         self.assertLessEqual(set(range(301, 1001)), self._ids())
 
+    def test_posicao_sempre_vazia_para_com_erro(self):
+        """Nada de reler o mesmo trecho para sempre."""
+        pagina = self.cli.pagina
+        self.cli.pagina = lambda c, s, start=0, **k: [] if start >= 490 else pagina(c, s, start, **k)
+        self.cli.ultimo_total = 1000
+        with self.assertRaisesMessage(api.FalhaApi, "não emenda"):
+            self._completar()
+        self.assertLess(self.cli.chamadas, 1500)
+
+    def test_sessao_que_cai_nao_e_renovada_pelas_copias(self):
+        vistos = []
+
+        def pagina(c, s, start=0, **k):
+            vistos.append((c.curto, c.antes_de_repetir is dc._livre))
+            c.entrar()
+        self.cli.pagina = pagina
+        with self.assertRaisesMessage(api.FalhaApi, "a sessão do ProJuris caiu"):
+            self._completar()
+        self.assertEqual((set(vistos), self.cli.sessoes, self.cli.abertas), ({(True, True)}, dc.FALHAS_SEGUIDAS, 0))
+
     def test_parte_gravada_sem_estado(self):
         with mock.patch.object(dc, "LOTES_POR_PARTE", 1), mock.patch.object(dc, "_gravar_estado", side_effect=[None] + [OSError("disco")] * 5):
             with self.assertRaises(OSError):
@@ -136,6 +156,10 @@ class CompletarTest(TestCase):
         api._pegar_trava(dc.QUEM)
         with mock.patch.object(api.time, "sleep", side_effect=lambda s: api._soltar_trava()):
             api._pegar_trava("FarolJud (incremental da API)")  # espera, em vez de ficar sem a busca
+        self.assertFalse(api.esperando_a_trava())
+        api.arq_espera().touch()
+        self.assertIn("outra busca", dc.ceder(dt.datetime(2026, 1, 5, 12)))
+        api.arq_espera().unlink()
         with self.assertRaises(api.ApiIndisponivel):
             api._pegar_trava("outra")
         api._soltar_trava()

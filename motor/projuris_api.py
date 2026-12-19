@@ -276,6 +276,18 @@ def _trava_viva(d):
 QUEM_DESDOBRAMENTOS = "desdobramentos que faltam"  # leitura longa que cede a vez em segundos
 
 
+def arq_espera():
+    return pasta() / "sessao.espera"
+
+
+def esperando_a_trava():
+    """Outra busca está esperando a leitura longa soltar a trava (sinal dos últimos 60 s)."""
+    try:
+        return time.time() - arq_espera().stat().st_mtime < 60
+    except OSError:
+        return False
+
+
 def _pegar_trava(quem):
     """Uma consulta do FarolJud ao ProJuris por vez (criação exclusiva do arquivo). A outra frente pode conferir este
     arquivo para não entrar ao mesmo tempo. Trava de processo que já morreu é descartada."""
@@ -295,7 +307,8 @@ def _pegar_trava(quem):
                 d = {}
             if _trava_viva(d):
                 if d.get("quem") == QUEM_DESDOBRAMENTOS and quem != QUEM_DESDOBRAMENTOS and time.monotonic() < ate:
-                    time.sleep(1)  # está saindo: espera em vez de ficar sem a busca
+                    arq_espera().touch()  # pede a vez; a leitura sai em segundos
+                    time.sleep(1)
                     tentativas = 2
                     continue
                 raise ApiIndisponivel(f"outra consulta do FarolJud ao ProJuris em andamento (processo {d.get('pid')})")
@@ -306,6 +319,8 @@ def _pegar_trava(quem):
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(dados)
+        if quem != QUEM_DESDOBRAMENTOS:
+            arq_espera().unlink(missing_ok=True)
         return
     raise ApiIndisponivel("não consegui pegar a trava do ProJuris")
 

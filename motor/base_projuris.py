@@ -460,7 +460,7 @@ DE_ONDE = {"pj_pasta": "processo", "pj_numero": "consulta", "pj_pasta_numero": "
 def _extracao_dos_desdobramentos():
     e = completo.estado()
     if e.get("completo_ate"):
-        return f"números completos até o desdobramento {e['completo_ate']} (lidos em {e.get('em')}); os criados depois ainda sem número"
+        return f"números completos até o desdobramento {e['completo_ate']} (lidos em {e.get('em')}); os criados ou renumerados depois podem estar sem o número novo"
     if e.get("menor_id"):
         return f"parcial: faltam os números de cerca de {max(0, e.get('menor_id', 0) - e.get('ate_id', 0))} desdobramentos, dos mais antigos"
     try:

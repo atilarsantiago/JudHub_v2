@@ -28,7 +28,8 @@ FATIA_S = 10 * 60
 LOTES_POR_PARTE = 10
 PASSO = api.POR_PAGINA - 1  # cada página repete o último registro da anterior: é assim que se sabe que emendam
 RECUO = 100  # quando não emenda, volta estas linhas, e o dobro a cada nova tentativa
-RECUOS = 10
+RECUOS = 10  # recuos seguidos sem passar do último lido: parar e avisar
+MARGEM = 50  # ao ler os criados depois, volta estes IDs: registro gravado com atraso fica um pouco abaixo do topo
 QUEM = api.QUEM_DESDOBRAMENTOS
 FOLGA_BUSCA = dt.timedelta(minutes=2)  # sai antes de a busca de hora em hora vencer, para ela achar a trava livre
 SILENCIO = (dt.time(1, 20), dt.time(5, 40))  # releitura e rodada das 05:00
@@ -92,6 +93,8 @@ def ceder(agora=None):
         return "atualização pedida no botão"
     if api.incremental_devido(timezone.now() + FOLGA_BUSCA) and atualizacao.ler_trava() is None and agendador_vivo():
         return "busca de hora em hora"
+    if api.esperando_a_trava():
+        return "outra busca do FarolJud"
     return api.extracao_rodando() or ""
 
 
@@ -137,7 +140,7 @@ def _ids(regs):
 def fatia(cli, e, prazo_s=FATIA_S, dizer=print):
     """Uma sessão: lê até o prazo, até ter de ceder a vez ou até o fim. Grava o que leu também se der erro.
     No estado, start é a posição do último registro lido e menor_id o ID dele: a próxima página tem de começar nele ou acima."""
-    fim, pendentes, lotes, recuos, novo = time.monotonic() + prazo_s, [], 0, 0, dict(e)
+    fim, pendentes, lotes, novo = time.monotonic() + prazo_s, [], 0, dict(e)
     try:
         with ThreadPoolExecutor(PARALELO) as ex:
             while time.monotonic() < fim and not novo.get("fim") and not ceder():
@@ -145,12 +148,13 @@ def fatia(cli, e, prazo_s=FATIA_S, dizer=print):
                     ids, menor = _ids(regs), novo.get("menor_id")
                     if not ids or (menor and ids[0] < menor and novo["start"] > 0):
                         # nada aqui, ou começa abaixo do último lido: pode haver registro no meio que ninguém leu
-                        recuos += 1
+                        recuos = novo["recuos"] = novo.get("recuos", 0) + 1
                         if recuos > RECUOS or (not ids and novo["start"] == 0):
                             raise api.DadosInconsistentes("a página não emenda com a anterior; parei")
                         novo["start"] = max(0, novo["start"] - RECUO * 2 ** (recuos - 1))
                         break
-                    recuos = 0
+                    if not menor or ids[-1] < menor:  # só zera quando avança: reler o já lido não conta
+                        novo["recuos"] = 0
                     pendentes += regs
                     novo.update(start=novo["start"] + len(ids) - 1, total=total or novo.get("total"),
                                 menor_id=min(menor or ids[-1], ids[-1]), topo=max(novo.get("topo", 0), ids[0]))
@@ -183,7 +187,7 @@ def completar(cliente=api.Cliente, dormir=time.sleep, dizer=print, prazo_s=None)
     pasta().mkdir(parents=True, exist_ok=True)
     e = estado()
     if "ate_id" not in e or e.get("fim"):
-        e = {"start": 0, "fim": False, "ate_id": e.get("completo_ate") or _maior_da_extracao(), "partes": e.get("partes", 0),
+        e = {"start": 0, "fim": False, "ate_id": max(0, e["completo_ate"] - MARGEM) if e.get("completo_ate") else _maior_da_extracao(), "partes": e.get("partes", 0),
              **{k: e[k] for k in ("completo_ate", "em") if k in e}}
         _gravar_estado(e)
     inicio, falhas, dito = time.monotonic(), 0, ""
@@ -201,10 +205,14 @@ def completar(cliente=api.Cliente, dormir=time.sleep, dizer=print, prazo_s=None)
         except api.ApiIndisponivel:
             dormir(ESPERA_S)
             continue
-        cli, antes = None, e.get("start", 0)
+        cli, antes = None, 0
         try:
             if ceder():  # a outra frente pode ter começado enquanto a trava era pega
                 continue
+            e = estado()  # outra chamada deste comando pode ter avançado enquanto esta esperava
+            if e.get("fim"):
+                break
+            antes = e.get("start", 0)
             cli = cliente()
             cli.curto, cli.antes_de_repetir = True, _livre  # nada de esperar 20 minutos com a sessão na mão
             cli.entrar()
