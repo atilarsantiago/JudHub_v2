@@ -32,7 +32,7 @@ anterior.
 | `pj_requisicao` | requisição do ProJuris (cadastro, resultado, financeira...) | `id_requisicao` |
 | `pj_pagamento` | requisição financeira (pagamento pedido ao SAP): condenação, acordo, custas, multa, outros | `id_requisicao` |
 | `pj_evento` | nome de andamento e quantas vezes aparece; nome usado menos de 5 vezes vira "outro evento (raro)", porque pode ter sido digitado | `id_evento` (muda a cada carga) |
-| `pj_andamento` | andamento da pasta | `id_andamento` (muda a cada carga) |
+| `pj_andamento` | andamento da pasta. O relatório do ProJuris repete linhas inteiras (perto de 9%): `repetido` marca as cópias, e contagem deve usar `NOT repetido` | `id_andamento` (muda a cada carga) |
 | `pj_banco` | aviso do banco (bloqueio, DJO, desbloqueio, resgate, baixa contábil), copiado do banco do dinheiro; `mes` é o mês em que o painel conta | `id_lancamento` (muda a cada rodada: não guarde como referência) |
 | `pj_banco_pasta` | ligação do aviso do banco a cada pasta; `fracao` divide o valor quando há mais de uma | aviso e pasta |
 | `pj_carga` | tabela carregada: data da base, linhas e observação | |
@@ -73,6 +73,7 @@ Todo valor fica registrado. A coluna `soma` diz se ele conta e `motivo_fora` exp
 | sem a marca de liberada (a transferência para depósito judicial conta com qualquer marca) | liberações |
 | estornada; não paga | quitações |
 | não paga | custas |
+| sem valor; valor de R$ 50 milhões ou mais | pagamentos |
 | requisição não executada (em aberto, reprovada, cancelada...) | pagamentos |
 | repete um desbloqueio | avisos do banco |
 
@@ -100,7 +101,8 @@ SELECT count(*), sum(valor) FROM pj_garantia
  WHERE no_motor AND data >= '2022-01-01' AND upper(coalesce(classificacao, '')) NOT LIKE 'CONDENA%';
 ```
 
-**Quitações desde 2024:** os pagamentos passaram a ser registrados nas requisições financeiras, que estão em `pj_pagamento`. As duas tabelas podem ter o mesmo pagamento: não some uma com a outra.
+**Quitações desde 2024:** os pagamentos passaram a ser registrados nas requisições financeiras, que estão em `pj_pagamento`. O mesmo pagamento pode estar também em quitações, custas e garantias:
+não some pagamentos com elas. Pagamento sem pasta (raro) entra em soma, como no painel, mas não aparece em `pj_dinheiro_por_pasta`.
 
 ## Visões
 
@@ -111,7 +113,10 @@ SELECT count(*), sum(valor) FROM pj_garantia
 | `pj_numeros_em_varias_pastas` | números com 8 dígitos ou mais que aparecem em mais de uma pasta |
 
 **Requisições e andamentos** vêm dos relatórios do ProJuris completados com a API, que só existem durante a atualização do painel. Cada
-rodada guarda uma cópia enxuta em `base_projuris`, na pasta de dados. Texto livre e nome de pessoa ficam de fora.
+rodada guarda uma cópia enxuta em `base_projuris`, na pasta de dados. Texto livre e nome de pessoa ficam de fora (registro do SAP só
+quando é número). Se uma rodada não conseguir guardar, valem as bases da anterior e `pj_carga` avisa. Em `pj_andamento`,
+`data_a_conferir` marca data anterior a 1980, realização no futuro ou data a mais de 2 anos. `financeira` em `pj_requisicao` é o tipo
+que começa com "FINANCEIRO".
 
 ```sql
 -- todo o dinheiro de uma pasta, em ordem de data
@@ -119,6 +124,15 @@ SELECT d.* FROM pj_dinheiro d WHERE d.id_processo = (SELECT id_processo FROM pj_
 -- todos os números de uma pasta
 SELECT x.numero, x.papel, x.como_ligou FROM pj_pasta_numero x JOIN pj_pasta p USING (id_processo) WHERE p.pasta = '<pasta>';
 ```
+
+## Totais por mês
+
+Para relatório por período, use os totais prontos, que respondem em poucos milésimos de segundo em vez de somar milhões de linhas:
+
+| Tabela | O que tem |
+|---|---|
+| `pj_resumo_dinheiro` | quantidade e valor por mês, origem, tipo, `ligacao`, `soma` e `no_motor`, somados de `pj_dinheiro` (filtre `soma`) |
+| `pj_resumo_andamento` | quantidade de andamentos por mês, evento e se foi realizado |
 
 ## Conferência de cada carga
 

@@ -5,11 +5,15 @@ outro processo. Por isso a rodada guarda aqui, em JUDHUB_PASTA_DADOS/base_projur
 de nome de pessoa e de texto livre (título, detalhes, fase, responsável...)."""
 import json
 import os
+import shutil
+import time
 from pathlib import Path
 
 from django.conf import settings
 
 TABELAS = ("requisicoes", "requisicoes_financeiras", "andamentos")
+MIN_EVENTO = 5
+EVENTO_RARO = "outro evento (raro)"
 
 
 def pasta():
@@ -24,52 +28,64 @@ def _ultimo(prontas, tabela):
 
 
 def guardar(prontas, rodada, tmp):
-    """Grava requisicao.parquet, andamento.parquet e fontes.json {rodada, datas, linhas}. fontes.json sai primeiro e volta por
-    último: sem ele, quem lê sabe que a troca não terminou."""
+    """Grava requisicao.parquet e andamento.parquet na pasta da rodada e só então aponta fontes.json para ela. Quem lê usa sempre
+    os dois arquivos da mesma rodada; se algo falhar aqui, continua valendo a rodada anterior."""
     import duckdb
     a = {t: _ultimo(prontas, t) for t in TABELAS}
-    destino = pasta()
+    destino = pasta() / rodada
     destino.mkdir(parents=True, exist_ok=True)
     c = duckdb.connect()
     try:
         c.execute(f"SET memory_limit='900MB'; SET threads=2; SET temp_directory='{(Path(tmp) / 'duckdb_base_projuris').as_posix()}'")
+        and_ = a["andamentos"].as_posix()
         sql = {
+            # o registro do SAP é digitado: só vale se for um número (o resto são anotações)
             "requisicao": f"""
                 SELECT numero_requisicao, trim(CAST(r.pasta AS VARCHAR)) pasta, coalesce(f.tipo_requisicao, r.tipo_requisicao) tipo,
                     coalesce(f.status, r.status_2) status, CAST(coalesce(f.data_de_cadastro, r.data_de_cadastro) AS DATE) cadastrada_em,
-                    CAST(r.ultima_modificacao AS TIMESTAMP) alterada_em, f.numero_requisicao IS NOT NULL financeira,
-                    f.tipo_de_pagamento, f.valor, CAST(f.data_de_lancamento_sap AS DATE) lancada_sap_em,
-                    CAST(f.data_efetiva AS DATE) efetiva_em, CAST(f.numero_do_documento AS VARCHAR) documento, CAST(f.registro_sap AS VARCHAR) registro_sap
+                    CAST(r.ultima_modificacao AS TIMESTAMP) alterada_em, f.tipo_de_pagamento, f.valor,
+                    CAST(f.data_de_lancamento_sap AS DATE) lancada_sap_em,
+                    CASE WHEN regexp_full_match(trim(CAST(f.registro_sap AS VARCHAR)), '[0-9]{{1,12}}') THEN trim(CAST(f.registro_sap AS VARCHAR)) END registro_sap
                 FROM (SELECT * FROM '{a['requisicoes'].as_posix()}'
                       QUALIFY row_number() OVER (PARTITION BY numero_requisicao ORDER BY ultima_modificacao DESC NULLS LAST) = 1) r
                 FULL JOIN '{a['requisicoes_financeiras'].as_posix()}' f USING (numero_requisicao)""",
+            # nome de evento usado poucas vezes pode ter sido digitado: fica sem o nome já aqui
             "andamento": f"""
-                SELECT trim(CAST(pasta AS VARCHAR)) pasta, trim(evento) evento, CAST("data" AS DATE) "data", CAST(data_da_realizacao AS DATE) realizado_em,
-                    CAST(data_de_cadastro AS DATE) cadastrado_em, realizado = 'Sim' realizado, atual = 'Sim' atual, proximo = 'Sim' proximo,
-                    situacao, resultado FROM '{a['andamentos'].as_posix()}'"""}
+                WITH comuns AS (SELECT trim(evento) nome FROM '{and_}' GROUP BY 1 HAVING count(*) >= {MIN_EVENTO})
+                SELECT trim(CAST(x.pasta AS VARCHAR)) pasta,
+                    CASE WHEN trim(x.evento) IS NULL THEN 'sem nome' ELSE coalesce(k.nome, '{EVENTO_RARO}') END evento,
+                    CAST(x."data" AS DATE) "data", CAST(x.data_da_realizacao AS DATE) realizado_em, CAST(x.data_de_cadastro AS DATE) cadastrado_em,
+                    coalesce(x.realizado = 'Sim', false) realizado, coalesce(x.atual = 'Sim', false) atual, coalesce(x.proximo = 'Sim', false) proximo,
+                    x.situacao, x.resultado FROM '{and_}' x LEFT JOIN comuns k ON k.nome = trim(x.evento)"""}
         linhas = {}
         for nome, q in sql.items():
-            novo = destino / f"{nome}.parquet.novo"
-            c.execute(f"COPY ({q}) TO '{novo.as_posix()}' (FORMAT parquet, COMPRESSION zstd)")
-            linhas[nome] = c.execute(f"SELECT count(*) FROM read_parquet('{novo.as_posix()}')").fetchone()[0]
+            c.execute(f"COPY ({q}) TO '{(destino / nome).as_posix()}.parquet' (FORMAT parquet, COMPRESSION zstd)")
+            linhas[nome] = c.execute(f"SELECT count(*) FROM '{(destino / nome).as_posix()}.parquet'").fetchone()[0]
     finally:
         c.close()
-    (destino / "fontes.json").unlink(missing_ok=True)
-    for nome in sql:
-        os.replace(destino / f"{nome}.parquet.novo", destino / f"{nome}.parquet")
-    tmp_json = destino / "fontes.json.novo"
-    tmp_json.write_text(json.dumps({"rodada": rodada, "linhas": linhas, "datas": {t: p.stem for t, p in a.items()}}), encoding="utf-8")
-    os.replace(tmp_json, destino / "fontes.json")
+    novo = pasta() / "fontes.json.novo"
+    novo.write_text(json.dumps({"rodada": rodada, "linhas": linhas, "datas": {t: p.stem for t, p in a.items()}}), encoding="utf-8")
+    for tentativa in range(20):  # no Windows, trocar o arquivo falha enquanto outro processo o lê
+        try:
+            os.replace(novo, pasta() / "fontes.json")
+            break
+        except PermissionError:
+            if tentativa == 19:
+                raise
+            time.sleep(0.2)
+    for velha in sorted((p for p in pasta().iterdir() if p.is_dir() and p.name != rodada), key=lambda p: p.stat().st_mtime)[:-1]:
+        shutil.rmtree(velha, ignore_errors=True)  # fica a anterior: uma carga pode estar copiando dela
     return linhas
 
 
 def ler():
-    """{rodada, linhas, datas} do que está guardado, ou None."""
+    """{rodada, linhas, datas, arquivos} do que está guardado; None se nenhuma rodada guardou ainda. Estragado: erro, e não vazio."""
     try:
         d = json.loads((pasta() / "fontes.json").read_text(encoding="utf-8"))
-        return d if all((pasta() / f"{n}.parquet").is_file() for n in ("requisicao", "andamento")) else None
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return None
+    d["arquivos"] = {n: pasta() / d["rodada"] / f"{n}.parquet" for n in ("requisicao", "andamento")}
+    return d
 
 
 def pagamentos_do_painel(rodada):
