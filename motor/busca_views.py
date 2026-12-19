@@ -10,7 +10,7 @@ from django.views.decorators.cache import never_cache
 
 from auditoria.models import RegistroAuditoria, registrar
 
-from . import consulta, painel
+from . import consulta, ficha_banco, painel
 
 MSG_TERMO = ("Digite o número do processo (com ou sem pontuação), a pasta ou parte do número: só números, "
              "com pelo menos 3 dígitos. Nomes não são aceitos na busca.")
@@ -185,9 +185,61 @@ PLANILHA = [("aba", "Aba", ""), ("data_do_input", "Entrada", "data"), ("bloq_ou_
             ("parte_adversa", "Parte adversa", "")]
 ACERVO = [("categoria", "Categoria", ""), ("classificacao", "Classificação", ""), ("etapa_esteira", "Etapa da esteira", ""),
           ("fila_kanban", "Fila", "")]
+# banco novo (pj_*): só categorias, datas, números e valores
+NUMEROS = [("pasta", "Pasta", ""), ("numero", "Número", "processo"), ("papel", "Papel", ""), ("fase", "Fase do desdobramento", ""),
+           ("como_ligou", "Como foi ligado", ""), ("outras", "Observação", "")]
+DINHEIRO = [("pasta", "Pasta", ""), ("origem", "Origem", ""), ("tipo", "Tipo", ""), ("data", "Data", "data"), ("valor", "Valor", "reais"),
+            ("grupo", "Ligação", ""), ("como_ligou", "Como foi ligado", ""), ("obs", "Observação", "")]
+LINHA = [("pasta", "Pasta", ""), ("data", "Data", "data"), ("o_que", "O que", ""), ("descricao", "Descrição", ""), ("valor", "Valor", "reais"),
+         ("situacao", "Situação", "")]
+REQUISICOES = [("pasta", "Pasta", ""), ("cadastrada_em", "Cadastro", "data"), ("tipo", "Tipo", ""), ("status", "Status", "")]
 NOMES_FONTES = {"projuris/processos": "ProJuris (processos)", "projuris/andamentos": "ProJuris (andamentos)",
                 "projuris/garantias": "ProJuris (garantias)", "projuris/liberacoes": "ProJuris (liberações)",
                 "pbl/processos": "PBL", "planilha_judicializacao/acervo": "planilha (acervo)"}
+
+
+def _observacao(d):
+    """O que a pessoa precisa saber de um valor, em palavras."""
+    r = lambda v: _fmt(v, "reais")  # noqa: E731
+    partes = []
+    if d["origem"] == "liberação" and d.get("garantia"):
+        partes.append(f"libera {d['garantia']} de {_fmt(d['garantia_de'], 'data') or 'data não informada'}, {r(d['garantia_valor'])}")
+        if d["soma"] and float(d["valor_lancado"] or 0) - float(d["valor"] or 0) >= 0.005:  # um vem exato, o outro não
+            partes.append(f"lançada no ProJuris com {r(d['valor_lancado'])}, limitada ao valor da garantia")
+    if d["origem"] in ficha_banco.CONFERIVEIS:
+        partes.append(" · ".join(x for x in (d["classificacao"], d["tipo_bloqueio"]) if x))
+    if d["origem"] == "garantia":
+        partes.append(("liberada" + (f" ({r(d['valor_liberado'])})" if d["valor_liberado"] else "")) if d["liberada"]
+                      else f"sem a marca de liberada, mas com {r(d['valor_liberado'])} liberado no ProJuris" if d["valor_liberado"] else "não liberada")
+    if not d["soma"]:
+        partes.append(f"não conta: {d['motivo_fora']}")
+    elif d["origem"] in ficha_banco.CONFERIVEIS and not d["no_motor"]:
+        partes.append("o painel não conta: repete outro lançamento ou é de um tipo que ele não usa")
+    if d["fracao"] not in (None, 1):
+        partes.append(f"parte de {r(d['valor_inteiro'])}")
+    if d["data_a_conferir"]:
+        partes.append("data a conferir")
+    return "; ".join(x for x in partes if x)
+
+
+def _do_banco(b, pessoais, rodada):
+    """As partes da ficha que vêm do banco novo, prontas para a tela."""
+    for n in b["numeros"]:
+        n["numero"] = _mascara(n["numero"])
+        n["outras"] = f"também está em outra(s) {n['qtd_pastas'] - 1} pasta(s)" if (n["qtd_pastas"] or 0) > 1 else ""
+    for d in b["dinheiro"]:
+        d["obs"] = _observacao(d)
+        d["origem"] = ficha_banco.ORIGENS[d["origem"]]
+    resumo = [{"origem": ficha_banco.ORIGENS[x["origem"]], "tipo": x["tipo"], "confere": x["origem"] in ficha_banco.CONFERIVEIS,
+               "grupos": [(_fmt(x["grupos"][g][1], "reais"), x["grupos"][g][0]) for g in ficha_banco.GRUPOS],
+               "painel": _fmt(x["grupos"]["painel"][1], "reais")} for x in b["resumo"]]
+    quando = b["carregada_em"]
+    return {"resumo": resumo, "carregada_em": quando.strftime("%d/%m/%Y %H:%M") if isinstance(quando, dt.datetime) else str(quando)[:16],
+            "outra_rodada": b["rodada"] != rodada, "cortada": b["total_da_linha"] - len(b["linha"]),
+            "dinheiro": _tabela("Todo o dinheiro, valor por valor", b["dinheiro"], DINHEIRO, pessoais, "Nenhum valor nesta pasta."),
+            "linha": _tabela("Linha do tempo", b["linha"], LINHA, pessoais, "Nenhum andamento nem valor nesta pasta."),
+            "numeros": _tabela("Números do processo", b["numeros"], NUMEROS, pessoais, "Nenhum número ligado a esta pasta."),
+            "requisicoes": _tabela("Requisições", b["requisicoes"], REQUISICOES, pessoais, "Nenhuma requisição nesta pasta.")}
 
 
 @never_cache
@@ -209,10 +261,15 @@ def ficha(request, chave):
         con.close()
     if f is None:
         raise Http404("Processo não encontrado nas bases da última rodada.")
+    banco = ficha_banco.ler(chave, f["pastas"])  # None: sem o banco novo, valem as tabelas da base de consulta
     pes = request.user.has_perm("contas.ver_dados_pessoais")
     registrar(request, RegistroAuditoria.Evento.FICHA, processo=chave, rodada=pasta.name)
     br = lambda v: "/".join(reversed(v.split("-")))  # noqa: E731
     datas = {NOMES_FONTES[k]: br(v) for k, v in f["fontes"].items() if k in NOMES_FONTES}
+    if banco:  # garantias e liberações vêm das tabelas novas: a data é a delas
+        for base, nome in (("pj_garantia", "ProJuris (garantias)"), ("pj_liberacao", "ProJuris (liberações)")):
+            if base in banco["datas"]:
+                datas[nome] = _fmt(str(banco["datas"][base])[:10], "data")
     plan = [v for k, v in f["fontes"].items() if k.startswith("planilha_judicializacao/") and k != "planilha_judicializacao/acervo"]
     if plan:
         datas["planilha (abas de casos)"] = br(max(plan))
@@ -222,9 +279,10 @@ def ficha(request, chave):
         "processos": [_campos(p, PROCESSO, pes) for p in f["processos"]],
         "motor": [_campos(m, MOTOR, pes) for m in f["motor"]],
         "foto": _fmt(f["motor_meta"]["foto"], "data"), "gerado": f["motor_meta"]["gerado"],
-        "tabelas": [
+        "banco": _do_banco(banco, pes, pasta.name) if banco else None,
+        "tabelas": ([] if banco else [
             _tabela("Bloqueios e garantias (ProJuris)", f["garantias"], GARANTIAS, pes),
-            _tabela("Liberações (ProJuris)", f["liberacoes"], LIBERACOES, pes),
+            _tabela("Liberações (ProJuris)", f["liberacoes"], LIBERACOES, pes)]) + [
             _tabela(f"Últimos andamentos (ProJuris, até {consulta.ANDAMENTOS_POR_PASTA} por pasta)", f["andamentos"], ANDAMENTOS, pes),
             _tabela("PBL: processo", f["pbl"], PBL_PROC, pes, "Processo não encontrado na PBL."),
             _tabela("PBL: liminares", f["pbl_liminares"], PBL_LIM, pes),
