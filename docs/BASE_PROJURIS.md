@@ -2,7 +2,8 @@
 
 Fica no banco do FarolJud, ao lado das tabelas do banco do dinheiro (`docs/DADOS.md`), que não mudam. A **pasta** é o
 centro: todo número, garantia, liberação, quitação e custa aponta para ela pelo id do ProJuris, e o próprio banco impede
-um valor de apontar para uma pasta que não existe.
+um valor de apontar para uma pasta que não existe. As bases da API chegam em horas diferentes: valor cuja pasta ou garantia
+ainda não chegou fica registrado sem pasta, fora das somas, com o motivo.
 
 **Quando atualiza:** só com o comando abaixo, enquanto esta base está em conferência. Não faz parte da rodada do motor
 nem da rotina das 05:00. A data de cada base está em `pj_carga`.
@@ -24,8 +25,8 @@ O comando refaz tudo numa transação. Se a conferência não passar, fica a car
 | `pj_garantia` | garantia lançada na pasta | `id_garantia` |
 | `pj_liberacao` | liberação, ligada à garantia | `id_liberacao` |
 | `pj_quitacao` | quitação (condenação, acordo...) | `id_quitacao` |
-| `pj_custa` | lançamento de custas e outras despesas | `id_custa` |
-| `pj_banco` | aviso do banco (bloqueio, DJO, desbloqueio, resgate, baixa contábil), copiado do banco do dinheiro | `id_lancamento` |
+| `pj_custa` | lançamento de custas e outras despesas (também pensão mensal e apólice; mais da metade vem sem tipo do ProJuris) | `id_custa` |
+| `pj_banco` | aviso do banco (bloqueio, DJO, desbloqueio, resgate, baixa contábil), copiado do banco do dinheiro; `mes` é o mês em que o painel conta | `id_lancamento` (muda a cada rodada: não guarde como referência) |
 | `pj_banco_pasta` | ligação do aviso do banco a cada pasta; `fracao` divide o valor quando há mais de uma | aviso e pasta |
 | `pj_carga` | tabela carregada: data da base, linhas e observação | |
 
@@ -39,7 +40,14 @@ O comando refaz tudo numa transação. Se a conferência não passar, fica a car
   judicialização. Número com menos de 8 dígitos não é ligado, porque casaria por acaso.
 
 **Desdobramentos incompletos:** a extração que traz o número dos desdobramentos ainda não terminou no ProJuris. Pasta sem
-número de desdobramento aqui pode ter um lá. `pj_carga` diz quantas pastas já têm.
+número de desdobramento aqui pode ter um lá. `pj_carga` diz até onde a extração foi e quantas pastas já têm.
+
+## Datas
+
+- Garantia: `data` é a de inclusão (início da vigência), a mesma do motor. `cadastrada_em` é quando entrou no ProJuris: há
+  cadastros em massa muito depois.
+- Liberação: data da liberação. Quitação: data do pagamento. Custa: data do pagamento ou, sem ela, do lançamento.
+- `data_a_conferir`: data futura ou anterior a 1980, erro de digitação no ProJuris. O valor continua na soma; a data fica como está.
 
 ## Dinheiro: o que entra em soma
 
@@ -47,8 +55,9 @@ Todo valor fica registrado. A coluna `soma` diz se ele conta e `motivo_fora` exp
 
 | Motivo | Onde |
 |---|---|
-| valor de R$ 50 milhões ou mais, a conferir (o mesmo limite do motor) | todas |
-| sem valor | todas |
+| valor de R$ 50 milhões ou mais, a conferir (o mesmo limite do motor) | garantias, liberações, quitações e custas |
+| sem valor | garantias, liberações, quitações e custas |
+| a pasta ou a garantia ainda não está na base | garantias, liberações, quitações e custas |
 | duplicidade ou estorno marcado no ProJuris | garantias e as liberações delas |
 | sem a marca de liberada (a transferência para depósito judicial conta com qualquer marca) | liberações |
 | estornada; não paga | quitações |
@@ -57,12 +66,22 @@ Todo valor fica registrado. A coluna `soma` diz se ele conta e `motivo_fora` exp
 
 Na liberação, `valor` é limitado ao valor da garantia, como no motor, e `valor_lancado` guarda o que está no ProJuris.
 
+O tipo "baixa contábil além do ligado a processo" (avisos do banco) são totais do mês, sem processo: só o que a baixa do mês
+passa do despesamento já ligado. Por isso pode ter mais de R$ 50 milhões e entra em soma. O despesamento ligado a processo está
+nas liberações.
+
 `como_ligou` diz como cada valor chegou à pasta: pelo id do ProJuris, pela garantia liberada ou, nos avisos do banco, pela
 camada de ligação (`docs/DADOS.md`).
 
-**Não some tipos diferentes juntos.** Banco e ProJuris são duas visões do mesmo dinheiro, e há entradas e saídas. A garantia
-aqui inclui seguro, fiança e condenação, e não tira o mesmo dinheiro lançado duas vezes sem marca de duplicidade. Para os
-números do painel, use o banco do dinheiro.
+Nas visões, `ligacao` e `camada` separam o certo do provável: `ligado`, `ligado por inferência`, `ligado pelo universo` e
+`não ligado`. Para só o seguro, filtre `ligacao = 'ligado'`.
+
+**Não some tipos diferentes juntos.** Banco e ProJuris são duas visões do mesmo dinheiro, e há entradas e saídas.
+
+**Garantias: `soma` não é o número do painel.** Aqui entram também seguro, endosso de seguro e depósito recursal, e o depósito
+judicial que repete um bloqueio, que o motor tira. Em 18/12/2026, só bloqueio, depósito judicial e penhora somavam R$ 7,17 bi
+aqui e R$ 4,37 bi no motor. Para o número do motor, filtre `no_motor`, que marca cada garantia e liberação que ele conta. O motor
+guarda a condenação à parte: veja `classificacao`.
 
 **Quitações desde 2024:** os pagamentos passaram a ser registrados nas requisições financeiras, que ainda não estão aqui.
 
@@ -70,9 +89,9 @@ números do painel, use o banco do dinheiro.
 
 | Visão | O que tem |
 |---|---|
-| `pj_dinheiro` | todo o dinheiro, uma linha por valor e pasta, com origem, tipo, data, `soma` e `como_ligou` |
-| `pj_dinheiro_por_pasta` | soma por pasta, origem e tipo (só o que entra em soma) |
-| `pj_numeros_em_varias_pastas` | números que aparecem em mais de uma pasta |
+| `pj_dinheiro` | todo o dinheiro, uma linha por valor e pasta, com origem, tipo, data, `soma`, `como_ligou` e `ligacao`. Aviso do banco com mais de uma pasta: `valor` é a parte da pasta e `valor_inteiro` o valor cheio |
+| `pj_dinheiro_por_pasta` | soma por pasta, origem, tipo e ligação (só o que entra em soma) |
+| `pj_numeros_em_varias_pastas` | números com 8 dígitos ou mais que aparecem em mais de uma pasta |
 
 ```sql
 -- todo o dinheiro de uma pasta, em ordem de data
@@ -83,7 +102,9 @@ SELECT x.numero, x.papel, x.como_ligou FROM pj_pasta_numero x JOIN pj_pasta p US
 
 ## Conferência de cada carga
 
-- Linhas e centavos gravados iguais aos das bases lidas.
+- Linhas e centavos gravados iguais aos dos arquivos da API; linhas da extração dos desdobramentos lidas.
 - Avisos do banco iguais aos do banco do dinheiro, por tipo.
-- Cada garantia e liberação do banco do dinheiro existe aqui, na mesma pasta e com o mesmo valor (aceita até 0,5% de diferença,
-  porque a base da API muda entre uma rodada e outra).
+- Cada garantia e liberação do banco do dinheiro existe aqui, na mesma pasta, com o mesmo valor e a mesma data.
+- Quase nenhum valor sem pasta.
+
+As duas últimas aceitam até 0,5% de diferença, porque as bases da API mudam entre uma rodada e outra.
